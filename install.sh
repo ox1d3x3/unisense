@@ -185,6 +185,10 @@ backend_on() {
 			printf '%s\n' "$out" | sed -n '1,4s/^/     /p' >&2
 		fi
 	fi
+	# the block page: (re)start it with this release's script when it is switched on
+	if [ -x "$CONFIGCTL" ] && grep -q '"enabled": *true' /var/db/unisense/blockpage/conf.json 2>/dev/null; then
+		"$CONFIGCTL" unisense blockpage restart >/dev/null 2>&1 || warn "could not start the block page (configctl unisense blockpage start)"
+	fi
 	# first download in the background (about 40 MB on disk; takes a minute)
 	if [ ! -f "${DB_DIR}/meta.json" ] && [ -x "$CONFIGCTL" ]; then
 		"$CONFIGCTL" -dq unisense geoip update >/dev/null 2>&1 && \
@@ -448,6 +452,8 @@ do_install() {
 	[ -f "$SETUPSHIELD" ] && chmod 755 "$SETUPSHIELD"
 	[ -f "$SETUPPRIVACY" ] && chmod 755 "$SETUPPRIVACY"
 	[ -f "$PRIVACY" ] && chmod 755 "$PRIVACY"
+	# every UniSense script (the block page server and any added later), not only the ones named above
+	find "${BASE}/scripts/unisense" -type f \( -name '*.py' -o -name '*.php' -o -name '*.sh' \) -exec chmod 755 {} +
 
 	if [ -d "$THEME_DIR" ]; then
 		mv "$THEME_DIR" "${THEME_DIR}.old"

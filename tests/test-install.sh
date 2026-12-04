@@ -64,6 +64,7 @@ t "network map api installed" '[ -s "$B/mvc/app/controllers/OPNsense/Unisense/Ap
 t "menu + acl installed" '[ -s "$B/mvc/app/models/OPNsense/Unisense/Menu/Menu.xml" ] && [ -s "$B/mvc/app/models/OPNsense/Unisense/ACL/ACL.xml" ]'
 t "js + css installed" '[ -s "$B/www/js/unisense/networkmap.js" ] && [ -s "$B/www/css/unisense/networkmap.css" ]'
 t "helper is executable" '[ -x "$B/scripts/unisense/settheme.php" ]'
+t "every UniSense script is executable (configd runs them)" '[ -x "$B/scripts/unisense/blockpage.py" ] && [ -z "$(find "$B/scripts/unisense" -type f \( -name "*.py" -o -name "*.php" -o -name "*.sh" \) ! -perm -u+x)" ]'
 t "manifest lists every non-theme file" '[ "$(wc -l < "$B/www/themes/unisense/.files")" -eq "$(cd misc/theme-unisense/src/opnsense && find . -type f ! -path "./www/themes/*" ! -path "*/__pycache__/*" ! -name "*.pyc" | wc -l)" ]'
 t "theme activated" '[ "$(theme)" = unisense ]'
 t "menu and acl caches cleared" '[ ! -e "$R/var/lib/php/tmp/opnsense_menu_cache.xml" ] && [ ! -e "$R/var/lib/php/tmp/opnsense_acl_cache.json" ]'

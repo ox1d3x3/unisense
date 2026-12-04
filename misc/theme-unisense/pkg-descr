@@ -31,6 +31,7 @@ Plugin Changelog
 
 1.7
 
+* 1.7.2: block page script installed as runnable
 * 1.7.1: faster Shield / Privacy buttons, changes applied in the background
 * Shield: Overview / Privacy / Requests tabs; dismissible alerts
 * Block page with Request to unblock; approve or decline in Shield
