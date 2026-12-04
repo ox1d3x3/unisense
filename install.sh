@@ -522,7 +522,7 @@ do_uninstall() {
 			rm -f "${BASE}/$f"
 		done < "$MANIFEST"
 	fi
-	rm -rf "$DB_DIR" "${PREFIX}/tmp/unisense-trafficmap.json" "${BASE}/scripts/unisense/__pycache__"
+	rm -rf "$DB_DIR" "${DB_DIR}-blockpage" "${PREFIX}/tmp/unisense-trafficmap.json" "${BASE}/scripts/unisense/__pycache__"
 	[ -x "$SERVICE" ] && "$SERVICE" configd restart >/dev/null 2>&1
 	# remove the directories we created, if they are now empty
 	for d in mvc/app/views/OPNsense/Unisense mvc/app/models/OPNsense/Unisense/ACL \

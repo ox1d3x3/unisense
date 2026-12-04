@@ -417,10 +417,9 @@ class Privacy extends BaseModel
         if (($old === $conf && (string)$oldCrt === $crt) || (!$on && $old === false)) {
             return false;            // unchanged, or off and never set up
         }
-        @mkdir($dir, 0755, true);
-        @mkdir($dir . '/inbox', 0750, true);
-        @mkdir($dir . '/certs', 0755, true);
-        $files = ['conf.json' => [$conf, 0644], 'ca.crt' => [$crt, 0644], 'ca.key' => [$key, 0640]];
+        /* root's only: the block page reads the key as root before it runs as www */
+        @mkdir($dir, 0700, true);
+        $files = ['conf.json' => [$conf, 0644], 'ca.crt' => [$crt, 0644], 'ca.key' => [$key, 0600]];
         foreach ($files as $name => [$data, $mode]) {
             if ($data === '' && $name !== 'conf.json') {
                 @unlink($dir . '/' . $name);
@@ -429,25 +428,7 @@ class Privacy extends BaseModel
             @unlink($dir . '/' . $name . '.new');
             file_put_contents($dir . '/' . $name . '.new', $data);
             chmod($dir . '/' . $name . '.new', $mode);
-            if ($name === 'ca.key' && function_exists('posix_getgrnam') && ($gr = posix_getgrnam('www'))) {
-                @chgrp($dir . '/' . $name . '.new', $gr['gid']);       // the block page signs with it as www
-            }
             rename($dir . '/' . $name . '.new', $dir . '/' . $name);
-        }
-        /* a new CA: certificates signed by the old one must go */
-        if ((string)$oldCrt !== $crt) {
-            foreach (glob($dir . '/certs/*.pem') ?: [] as $f) {
-                @unlink($f);
-            }
-        }
-        /* the block page (www) may write only these two; everything else stays root's */
-        if (function_exists('posix_getpwnam') && ($pw = posix_getpwnam('www')) && posix_geteuid() === 0) {
-            foreach (['/inbox', '/certs'] as $f) {
-                if (file_exists($dir . $f)) {
-                    @chown($dir . $f, $pw['uid']);
-                    @chgrp($dir . $f, $pw['gid']);
-                }
-            }
         }
         return true;
     }

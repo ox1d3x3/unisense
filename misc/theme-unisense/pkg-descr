@@ -31,6 +31,7 @@ Plugin Changelog
 
 1.7
 
+* 1.7.4: block page HTTPS and requests work on a real firewall (CA key kept in memory)
 * 1.7.3: blocks apply at once (Unbound cache cleared); allow patterns cover subdomains
 * 1.7.2: block page script installed as runnable
 * 1.7.1: faster Shield / Privacy buttons, changes applied in the background

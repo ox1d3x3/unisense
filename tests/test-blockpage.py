@@ -88,6 +88,7 @@ def run(work):
     make_ca(bp_dir)
     os.environ.update(UNISENSE_BLOCKPAGE_USER='nobody', UNISENSE_DB_DIR=str(work / 'db'), UNISENSE_SHIELD_DIR=str(work / 'db/shield'),
                       UNISENSE_BLOCKPAGE_DIR=str(bp_dir), UNISENSE_BLOCKPAGE_INBOX=str(bp_dir / 'inbox'),
+                      UNISENSE_BLOCKPAGE_WWW=str(work / 'www'),
                       UNISENSE_CONFIG_XML=str(work / 'config.xml'))
     (work / 'config.xml').write_text('<?xml version="1.0"?><opnsense><OPNsense/></opnsense>')
     sys.path.insert(0, str(SCRIPTS))
@@ -177,7 +178,7 @@ def run(work):
         bad = True
     except (ssl.SSLError, OSError):
         bad = False
-    t('a name that is not a host name gets no certificate', not bad and not list(bp_dir.rglob('*evil*')))
+    t('a name that is not a host name gets no certificate', not bad and not list(work.rglob('*evil*')))
     for s in servers:
         s.shutdown()
         s.server_close()
@@ -186,21 +187,25 @@ def run(work):
     if os.getuid() == 0:
         import pwd
         user = 'nobody'
-        root_dir = work / 'asroot'
-        root_dir.mkdir()
+        # like the firewall: /var/db/unisense is closed to www, the CA key is root's alone
+        rdb = work / 'rdb'
+        root_dir = rdb / 'blockpage'
+        root_dir.mkdir(parents=True)
         make_ca(root_dir)
         hp3, sp3 = free_port(), free_port()
         (root_dir / 'conf.json').write_text(json.dumps({'enabled': True, 'address': '127.0.0.1', 'domain': 'lan.internal', 'ca': True}))
-        gid = pwd.getpwnam(user).pw_gid
-        os.chown(root_dir / 'ca.key', 0, gid)
-        os.chmod(root_dir / 'ca.key', 0o640)
+        os.chmod(rdb, 0o750)
+        os.chmod(root_dir, 0o700)
+        os.chmod(root_dir / 'ca.key', 0o600)
         os.chmod(work, 0o755)
-        env = dict(os.environ, UNISENSE_BLOCKPAGE_DIR=str(root_dir), UNISENSE_BLOCKPAGE_USER=user,
-                   UNISENSE_BLOCKPAGE_INBOX=str(root_dir / 'inbox'), PYTHONDONTWRITEBYTECODE='1')
+        www = work / 'rdb-blockpage'
+        env = {k: v for k, v in os.environ.items() if not k.startswith('UNISENSE_')}
+        env.update(UNISENSE_DB_DIR=str(rdb), UNISENSE_BLOCKPAGE_DIR=str(root_dir), UNISENSE_BLOCKPAGE_USER=user,
+                   UNISENSE_SHIELD_DIR=str(rdb / 'shield'), PYTHONDONTWRITEBYTECODE='1')
         code = ('import sys, threading; sys.path.insert(0, %r); import blockpage as B; '
                 'B.why = lambda h, c: "x"; c = B.load_conf(); '
                 'B.start_servers(c, %d, %d, before_serving=B.drop_privileges); threading.Event().wait()') % (str(SCRIPTS), hp3, sp3)
-        proc = subprocess.Popen([sys.executable, '-c', code], env=env, cwd=str(root_dir))
+        proc = subprocess.Popen([sys.executable, '-c', code], env=env, cwd='/')
         time.sleep(1.5)
         try:
             ctx3 = ssl.create_default_context(cafile=str(root_dir / 'ca.crt'))
@@ -210,11 +215,15 @@ def run(work):
         except (ssl.SSLError, OSError) as e:
             ok = str(e)
         st, body = post(hp3, 'ads.example', {'name': 'A', 'site': 'ads.example', 'reason': 'r'})
-        owner = sorted({pwd.getpwuid(p.stat().st_uid).pw_name for p in (root_dir / 'certs').iterdir()}) if (root_dir / 'certs').exists() else []
+        owner = sorted({pwd.getpwuid(p.stat().st_uid).pw_name for p in (www / 'certs').iterdir()}) if (www / 'certs').exists() else []
+        inbox = list((www / 'inbox').glob('*.json')) if (www / 'inbox').exists() else []
         proc.terminate()
         proc.wait(5)
-        t('HTTPS still works after the drop (certificates written by the ordinary user)', ok is True and owner == [user], (ok, owner))
-        t('…and requests too', st == 200, (st, body[:200]))
+        t('HTTPS works after the drop: certificates signed, written by the ordinary user in its own folder',
+          ok is True and owner == [user], (ok, owner))
+        t('…the CA key stays root-only, where that user cannot even look', oct((root_dir / 'ca.key').stat().st_mode & 0o777) == '0o600'
+          and (root_dir / 'ca.key').stat().st_uid == 0)
+        t('…and requests are saved', st == 200 and len(inbox) == 1, (st, body[:200], inbox))
     else:
         print('  (skipped: not root)')
 

@@ -277,48 +277,74 @@ class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
 
 # ------------------------------------------------------------------ HTTPS
 class CertStore:
-    """a certificate per site, signed by the chosen CA and kept on disk"""
+    """a certificate per site, signed by the chosen CA.
 
-    def __init__(self, base):
+    The CA's key is read as root before the drop to www and handed to openssl on
+    stdin: it never sits anywhere www can read. www only owns its own folder
+    (/var/db/unisense-blockpage): the site certificates, their key and a copy of
+    the CA certificate (public)."""
+
+    def __init__(self, base, work):
         self.base = base
-        self.dir = os.path.join(base, 'certs')
-        self.key = os.path.join(base, 'leaf.key')
+        self.work = work
+        self.dir = os.path.join(work, 'certs')
+        self.key = os.path.join(work, 'leaf.key')
+        self.ca_crt = os.path.join(work, 'ca.crt')
+        self.ca_key = b''
         self.lock = threading.Lock()
         self.ctx = collections.OrderedDict()
 
     def prepare(self):
-        """as root, before the drop: certs/ for www, the leaf key readable by group www"""
+        """as root, before the drop: keep the CA key in memory, give www its folder"""
+        with open(os.path.join(self.base, 'ca.key'), 'rb') as f:
+            self.ca_key = f.read()
+        with open(os.path.join(self.base, 'ca.crt'), 'rb') as f:
+            crt = f.read()
         os.makedirs(self.dir, exist_ok=True)
+        os.makedirs(shield.inbox_dir(), exist_ok=True)
+        os.chmod(self.work, 0o750)
+        old = b''
+        if os.path.exists(self.ca_crt):
+            with open(self.ca_crt, 'rb') as f:
+                old = f.read()
+        if old != crt:                    # another CA: certificates signed by the old one must go
+            for n in os.listdir(self.dir):
+                os.unlink(os.path.join(self.dir, n))
+            with open(self.ca_crt, 'wb') as f:
+                f.write(crt)
         if not os.path.exists(self.key):
             subprocess.run([OPENSSL, 'ecparam', '-genkey', '-name', 'prime256v1', '-noout', '-out', self.key],
                            check=True, capture_output=True, timeout=30)
-        os.chmod(self.key, 0o640)
+        os.chmod(self.key, 0o600)
         if os.getuid() == 0:
             import pwd
             pw = pwd.getpwnam(RUN_AS)
-            os.chown(self.key, 0, pw.pw_gid)
-            os.chown(self.dir, pw.pw_uid, pw.pw_gid)
-            os.makedirs(shield.inbox_dir(), exist_ok=True)
-            os.chown(shield.inbox_dir(), pw.pw_uid, pw.pw_gid)
+            for root, dirs, files in os.walk(self.work):
+                for n in [root] + [os.path.join(root, x) for x in files]:
+                    os.lchown(n, pw.pw_uid, pw.pw_gid)
 
     def mint(self, host):
         pem = os.path.join(self.dir, host + '.pem')
         if os.path.exists(pem):
             return pem
-        csr = subprocess.run([OPENSSL, 'req', '-new', '-key', self.key, '-subj', '/CN=' + host],
-                             check=True, capture_output=True, timeout=15).stdout
-        ext = os.path.join(self.dir, '.ext-' + secrets.token_hex(4))
-        with open(ext, 'w') as f:
+        tmp = os.path.join(self.dir, '.%s-%s' % (host, secrets.token_hex(4)))
+        with open(tmp + '.ext', 'w') as f:
             f.write('subjectAltName=DNS:%s\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature\n'
                     'extendedKeyUsage=serverAuth\n' % host)
         try:
-            crt = subprocess.run([OPENSSL, 'x509', '-req', '-days', '397', '-CA', os.path.join(self.base, 'ca.crt'),
-                                  '-CAkey', os.path.join(self.base, 'ca.key'), '-set_serial',
-                                  str(int.from_bytes(os.urandom(8), 'big')), '-extfile', ext],
-                                 input=csr, check=True, capture_output=True, timeout=15).stdout
+            subprocess.run([OPENSSL, 'req', '-new', '-key', self.key, '-subj', '/CN=' + host, '-out', tmp + '.csr'],
+                           check=True, capture_output=True, timeout=15)
+            crt = subprocess.run([OPENSSL, 'x509', '-req', '-days', '397', '-in', tmp + '.csr', '-CA', self.ca_crt,
+                                  '-CAkey', '/dev/stdin', '-set_serial', str(int.from_bytes(os.urandom(8), 'big')),
+                                  '-extfile', tmp + '.ext'],
+                                 input=self.ca_key, check=True, capture_output=True, timeout=15).stdout
         finally:
-            os.unlink(ext)
-        with open(os.path.join(self.base, 'ca.crt'), 'rb') as f:
+            for x in ('.ext', '.csr'):
+                try:
+                    os.unlink(tmp + x)
+                except OSError:
+                    pass
+        with open(self.ca_crt, 'rb') as f:
             chain = crt + f.read()
         with open(pem + '.tmp', 'wb') as f:
             f.write(chain)
@@ -378,7 +404,7 @@ def start_servers(conf, http_port=80, https_port=443, before_serving=None):
     """bind (as root), get ready, run before_serving (the drop to www), then answer"""
     servers = [Server((conf['address'], http_port), Handler)]
     if conf.get('ca'):
-        store = CertStore(DIR)
+        store = CertStore(DIR, shield.www_dir())
         store.prepare()
         servers.append(TLSServer((conf['address'], https_port), Handler, store))
     for s in servers:

@@ -470,7 +470,7 @@ def run(work):
     st = json.loads((work / 'db/shield/state.json').read_text())
     t('the cron job (update) ends timed website approvals, and tells Privacy', 's1.com' not in st.get('domain_allows', {})
       and len(hooks()) == n0 + 2 and hooks()[-1] == 'php sync apply', hooks()[n0:])
-    inbox = work / 'db/blockpage/inbox'
+    inbox = work / 'db-blockpage/inbox'
     inbox.mkdir(parents=True, exist_ok=True)
     victim = work / 'victim'
     victim.mkdir()
@@ -489,10 +489,10 @@ def run(work):
       any(x['site'] == 'good.com' for x in res['r']['requests']) and not any(x['site'] == 'bad-t.com' for x in res['r']['requests']), res)
     t('…they are dropped, and a symlink\'s target is left alone', not list(inbox.iterdir()) and (victim / 'keep.json').exists())
     shutil.rmtree(inbox)
-    (work / 'db/blockpage/inbox').symlink_to(victim)
+    (work / 'db-blockpage/inbox').symlink_to(victim)
     call('requests')
     t('an inbox that is a symlink is not read at all', (victim / 'keep.json').exists())
-    (work / 'db/blockpage/inbox').unlink()
+    (work / 'db-blockpage/inbox').unlink()
 
     print('dismiss alerts')
     a = call('alerts')['alerts'][0]

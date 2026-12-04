@@ -853,7 +853,7 @@ def cmd_alerts():
     ack = st.get('ack', 0)
     alerts = [dict(a, new=a['last'] > ack) for a in visible_alerts(st)]
     # "enabled": alerts only come from the threat lists; the menu badge stops polling without them
-    bp = load_json(os.path.join(os.path.dirname(inbox_dir()), 'conf.json'), {})
+    bp = load_json(os.path.join(os.environ.get('UNISENSE_BLOCKPAGE_DIR', os.path.join(tm.DB_DIR, 'blockpage')), 'conf.json'), {})
     return out({'ok': True, 'enabled': cfg['enabled'], 'unseen': len([a for a in alerts if a['new']]), 'alerts': alerts,
                 'requests': pending_count(), 'blockpage': bool(bp.get('enabled'))})
 
@@ -944,8 +944,14 @@ def add_request(req, now_ts=None):
     return 'ok'
 
 
+def www_dir():
+    """the block page's own folder (it runs as www): certificates and the request inbox.
+    Kept apart from /var/db/unisense, which www cannot enter."""
+    return os.environ.get('UNISENSE_BLOCKPAGE_WWW', tm.DB_DIR.rstrip('/') + '-blockpage')
+
+
 def inbox_dir():
-    return os.environ.get('UNISENSE_BLOCKPAGE_INBOX', os.path.join(tm.DB_DIR, 'blockpage', 'inbox'))
+    return os.environ.get('UNISENSE_BLOCKPAGE_INBOX', os.path.join(www_dir(), 'inbox'))
 
 
 def read_inbox(remove=True):
