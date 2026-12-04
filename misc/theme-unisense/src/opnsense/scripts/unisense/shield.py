@@ -1065,6 +1065,20 @@ def allow_list(st, cfg):
     return res
 
 
+def quick_exception(st, net, add):
+    """one '!address' exception added to / taken from the loaded tables, without rebuilding them
+    (an Allow click: milliseconds instead of re-reading every list); the next full apply re-checks"""
+    errors = []
+    for table, meta in st.get('tables', {}).items():
+        if not meta.get('n'):
+            continue                      # an empty table has no exceptions either
+        rc, _, se = pfctl('-t', table, '-T', 'add' if add else 'delete', '!' + net)
+        if rc != 0:
+            errors.append('%s: %s' % (table, (se.strip().splitlines() or ['pfctl failed'])[-1]))
+        meta['sha'] = ''                  # its content no longer matches the digest: the cron's apply resyncs
+    return errors
+
+
 def cmd_allow(addr, dur):
     """let an address through for a while (it stays on its lists; Shield just skips it)"""
     try:
@@ -1082,7 +1096,9 @@ def cmd_allow(addr, dur):
             'dur': dur, 'added': int(now()),
             'until': int(now() + DURATIONS[dur]) if DURATIONS[dur] else 0,
             'boot': boot_id() if dur == 'restart' else ''}
-        errors, _ = apply(cfg, st)
+        errors = quick_exception(st, str(net), True)
+        if errors:                        # pf refused the quick way: do it the full way
+            errors, _ = apply(cfg, st)
         save_json(STATE_FILE, st)
     return out({'ok': not errors, 'errors': errors, 'allows': allow_list(st, cfg)})
 
@@ -1096,7 +1112,11 @@ def cmd_unallow(addr):
     with Locked():
         st = load_json(STATE_FILE, {})
         found = st.get('allows', {}).pop(net, None) is not None
-        errors, _ = apply(cfg, st)
+        errors = []
+        if found and '!' + net not in allow_entries(cfg):     # still on the permanent list: keep its exception
+            errors = quick_exception(st, net, False)
+        if errors:
+            errors, _ = apply(cfg, st)
         save_json(STATE_FILE, st)
     return out({'ok': not errors, 'removed': found, 'errors': errors, 'allows': allow_list(st, cfg)})
 

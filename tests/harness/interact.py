@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -479,7 +480,13 @@ def main():
         pg.keyboard.press('Escape'); pg.wait_for_timeout(150)
         check(pg.locator('.ush-menu').count() == 0, 'Escape closes the menu')
         pg.click('[data-ush="alerts"] [data-ush-allow="50.16.16.211"]'); pg.wait_for_timeout(200)
+        pg.evaluate("fetch('/__slow', {method: 'POST', body: '1'})"); pg.wait_for_timeout(100)
+        t0 = time.time()
         pg.click('.ush-menu [data-ush-dur="24h"]')
+        pg.wait_for_function("document.querySelector('[data-ush=alerts]').innerText.includes('h left')", timeout=2000)
+        check(time.time() - t0 < 0.6, 'Allow shows at once on a slow firewall', round(time.time() - t0, 2))
+        pg.wait_for_timeout(2800)
+        pg.evaluate("fetch('/__slow', {method: 'POST', body: '0'})")
         try:
             pg.wait_for_function("document.querySelectorAll('[data-ush=allows] li').length === 1", timeout=5000)
         except Exception:
@@ -582,16 +589,33 @@ def main():
         sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/privacy/set')]
         check(sent[-1] == {'privacy': {'bp_ca': '6a1b2c3d4e5f6'}} and pg.is_visible('[data-upv="settings"] [data-upv-form="agh"]'),
               'AdGuard Home with no address: asks for it, does not switch')
+        # a busy firewall answers saves slowly: the page must still react at once
+        slow = lambda on: pg.evaluate("on => fetch('/__slow', {method: 'POST', body: on ? '1' : '0'})", on)  # noqa: E731
+        slow(True)
+        btn = pg.locator('[data-upv="top-domains"] [data-upv-act="block"]').first
+        dom = btn.get_attribute('data-upv-domain')
+        t0 = time.time(); btn.click()
+        pg.wait_for_selector('[data-upv="top-domains"] .upv-done.is-block', timeout=2000)
+        check(time.time() - t0 < 0.6 and dom in pg.inner_text('[data-upv="rules"]'),
+              'Block shows at once (chip and button), before the slow save answers', round(time.time() - t0, 2))
+        pg.wait_for_timeout(3000)
+        slow(False)
         pg.click('[data-ush-tab="requests"]'); pg.wait_for_timeout(1200)
         check(pg.locator('[data-usr-req]').count() == 3 and pg.inner_text('[data-ush-req-badge]') == '2', 'Requests tab: list and count')
         check('<b>urgent</b>' in pg.inner_text('#usr') and pg.locator('#usr b:text("urgent")').count() == 0, 'request text shown as text, never as markup')
+        slow(True)
+        pg.click('[data-usr-decline="b1b2c3d4e5f6"]')
+        t0 = time.time()
+        pg.wait_for_function("document.querySelector('[data-usr-req=\"b1b2c3d4e5f6\"]').innerText.includes('declined')", timeout=2000)
+        check(time.time() - t0 < 0.6, 'Decline shows at once on a slow firewall', round(time.time() - t0, 2))
+        pg.wait_for_timeout(3000)
+        slow(False)
         pg.click('[data-usr-menu="a1b2c3d4e5f6"]'); pg.wait_for_timeout(200)
         check(pg.locator('[data-usr-approve="a1b2c3d4e5f6"]').count() == 4, 'Approve offers 1 hour, 24 hours, 1 month, always')
         pg.click('[data-usr-approve="a1b2c3d4e5f6"][data-dur="24h"]'); pg.wait_for_timeout(1200)
         sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/shield/request')]
         check(sent and sent[-1] == {'id': 'a1b2c3d4e5f6', 'action': 'approve', 'duration': '24h'} and
               'left' in pg.inner_text('[data-usr-req="a1b2c3d4e5f6"]'), 'approve for 24 hours')
-        pg.click('[data-usr-decline="b1b2c3d4e5f6"]'); pg.wait_for_timeout(1200)
         check('declined' in pg.inner_text('[data-usr-req="b1b2c3d4e5f6"]') and pg.is_hidden('[data-ush-req-badge]'), 'decline; nothing waiting')
         check(pg.evaluate("location.hash") == '#requests', 'the tab is kept in the address')
         sw = pg.evaluate("document.documentElement.scrollWidth")

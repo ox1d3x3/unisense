@@ -56,6 +56,11 @@ elif a[:1] == ['-t']:
         open(path, 'w').write(''.join(lines))
     elif a[3] == 'flush':
         open(path, 'w').write('')
+    elif a[3] in ('add', 'delete'):
+        have = [l.strip() for l in open(path)] if os.path.exists(path) else []
+        e = a[4] if '/' in a[4] else a[4] + ('/128' if ':' in a[4] else '/32')
+        have = [l for l in have if l and l != e] + ([e] if a[3] == 'add' else [])
+        open(path, 'w').write(''.join(l + '\n' for l in have))
 '''
 
 U = {k: '11111111-1111-4111-8111-1111111111%02d' % i for i, k in enumerate(
@@ -368,7 +373,10 @@ def run(work):
 
     print('timed exceptions (Allow for …)')
     os.environ['UNISENSE_BOOT_ID'] = 'boot-A'
+    before = (pf / 'calls').read_text().count('-T replace')
     r = call('allow', '1.10.16.9', '1h')
+    t('Allow adds one exception, without rebuilding any table (fast)', (pf / 'calls').read_text().count('-T replace') == before
+      and '-T add !1.10.16.9/32' in (pf / 'calls').read_text())
     t('allow for an hour: taken out of every table at once', r['ok'] and '!1.10.16.9/32' in table('unisense_threats')
       and '!1.10.16.9/32' in table('unisense_geoblock'), r)
     c = call('check', '1.10.16.9')

@@ -90,8 +90,12 @@
         document.querySelectorAll('[data-ush-pane]').forEach(function (p) {
             p.hidden = p.getAttribute('data-ush-pane') !== name;
         });
-        if (name === 'privacy' && window.UniSense && window.UniSense.privacyStart) {
-            window.UniSense.privacyStart();
+        var U = window.UniSense || {};
+        if (name === 'privacy' && U.privacyStart) {
+            U.privacyStart();            // the first time; later it just refreshes
+        }
+        if (name === 'overview' && push && U.shieldRefresh) {
+            U.shieldRefresh();           // it paused while hidden
         }
         if (name === 'requests') {
             load();
@@ -99,7 +103,6 @@
         if (push) {
             history.replaceState(null, '', name === 'overview' ? location.pathname : '#' + name);
         }
-        window.dispatchEvent(new Event('resize'));       // charts and tables in a pane that was hidden
     }
 
     tabs.forEach(function (b) {
@@ -192,9 +195,30 @@
             return;
         }
         S.busy[id] = true;
+        // show the outcome at once; the firewall applies it in the background
+        var req = S.reqs && S.reqs.requests.filter(function (x) {
+            return x.id === id;
+        })[0];
+        var prev = req ? { status: req.status, dur: req.dur, until: req.until } : null;
+        if (req) {
+            req.status = action === 'approve' ? 'approved' : 'declined';
+            req.dur = dur || '';
+            req.until = dur && dur !== 'forever' ? Math.round(Date.now() / 1000) + { '1h': 3600, '24h': 86400, '1mo': 2592000 }[dur] : 0;
+            S.reqs.pending = S.reqs.requests.filter(function (x) {
+                return x.status === 'pending';
+            }).length;
+            badge(S.reqs.pending);
+            render();
+        }
         msg(action === 'approve' ? 'Approving…' : 'Declining…');
         post(API + 'request', { id: id, action: action, duration: dur || '' }).then(function (r) {
             S.busy[id] = false;
+            if (!(r && r.ok) && req && prev) {
+                req.status = prev.status;
+                req.dur = prev.dur;
+                req.until = prev.until;
+                render();
+            }
             msg(r && r.ok ? (action === 'approve' ? 'Approved.' : 'Declined.') : (r && r.error) || 'Could not save.', r && r.ok ? 'is-ok' : 'is-error');
             load();
         });

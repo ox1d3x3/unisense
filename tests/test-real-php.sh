@@ -438,7 +438,7 @@ t "save: domain cleaned, level changed, Unbound policy updated" 'printf "%s\n" "
 t "invalid level refused" '[ "$(printf "%s\n" "$out" | sed -n 3p)" = "failed privacy.level" ]' show
 t "password saved, never sent back" '[ "$(printf "%s\n" "$out" | sed -n 4p)" = "saved true" ] && grep -q "<agh_pass>pw1</agh_pass>" /conf/config.xml' show
 out="$(cat "$S/configd.log")"
-t "Unbound templates and blocklist reloaded through configd" 'grep -q "template reload OPNsense/Unbound/\*" "$S/configd.log" && grep -q "unbound dnsbl" "$S/configd.log"' show
+t "Unbound is reloaded in the background (one configd call, the save never waits)" 'grep -qE "unisense privacy apply .*dnsbl" "$S/configd.log" && ! grep -q "template reload OPNsense/Unbound" "$S/configd.log"' show
 
 echo "uninstall (real php)"
 out="$(UNISENSE_PREFIX=/ UNISENSE_PHP="$PHP" sh install.sh --uninstall --yes 2>&1)" || true

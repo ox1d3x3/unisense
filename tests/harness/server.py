@@ -759,9 +759,16 @@ class Handler(SimpleHTTPRequestHandler):
             return self.api()
         return super().do_GET()
 
+    SLOW = {'on': False}
+
     def do_POST(self):
         length = int(self.headers.get('Content-Length') or 0)
         self.body = self.rfile.read(length) if length else b''
+        if self.path == '/__slow':           # tests: answer saves like a busy firewall (2.5 s)
+            Handler.SLOW['on'] = self.body == b'1'
+            return self._json({'ok': True})
+        if Handler.SLOW['on'] and self.path.startswith('/api/unisense/'):
+            time.sleep(2.5)
         if self.path.startswith('/api/'):
             return self.api()
         self.send_error(405)

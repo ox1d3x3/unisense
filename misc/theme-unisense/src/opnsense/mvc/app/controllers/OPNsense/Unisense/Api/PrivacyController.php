@@ -158,27 +158,14 @@ class PrivacyController extends ApiControllerBase
         if (count($res['errors'])) {
             return ['result' => 'failed', 'error' => implode('; ', $res['errors'])];
         }
-        $backend = new Backend();
-        if ($res['dnsbl'] || $res['stats']) {
-            $backend->configdRun('template reload OPNsense/Unbound/*');
-            if ($res['stats']) {
-                $backend->configdRun('unbound restart');
-            }
-            // downloads the lists the first time: let it run in the background
-            $backend->configdRun('unbound dnsbl', true);
-        }
-        if ($res['filter'] || $res['nat']) {
-            $backend->configdRun('filter reload');
-        }
-        if ($res['vip']) {
-            $backend->configdRun('interface vip configure');
-        }
-        if ($res['blockpage']) {
-            $backend->configdRun('unisense blockpage restart');
-        }
-        return ['result' => 'saved', 'settings' => $this->settings(), 'applied' => array_keys(array_filter($res, function ($v, $k) {
+        $applied = array_keys(array_filter($res, function ($v, $k) {
             return $k !== 'errors' && $v;
-        }, ARRAY_FILTER_USE_BOTH))];
+        }, ARRAY_FILTER_USE_BOTH));
+        if (count($applied)) {
+            /* the saved settings are final; reloading Unbound and the firewall takes seconds: do it in the background */
+            (new Backend())->configdpRun('unisense privacy apply', [implode(',', $applied)], true);
+        }
+        return ['result' => 'saved', 'settings' => $this->settings(), 'applied' => $applied];
     }
 
     /**

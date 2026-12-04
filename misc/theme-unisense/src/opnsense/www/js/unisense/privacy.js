@@ -207,14 +207,20 @@
         if (!S.settings || !S.settings.bp_enabled) {
             return Promise.resolve();
         }
-        return new Promise(function (r) {
-            setTimeout(r, 800);       // give it a moment to (re)start
-        }).then(function () {
-            return fetchJson(API + 'blockpage', 15000);
-        }).then(function (d) {
-            S.bp = d || {};
-            renderBypass();
-        });
+        // it (re)starts in the background after a save: ask a few times until it answers
+        var tries = 0;
+        function ask() {
+            return fetchJson(API + 'blockpage', 15000).then(function (d) {
+                S.bp = d || {};
+                renderBypass();
+                if (S.settings.bp_enabled && !(d && d.running) && ++tries < 8) {
+                    return new Promise(function (r) {
+                        setTimeout(r, 1500);
+                    }).then(ask);
+                }
+            });
+        }
+        return ask();
     }
 
     function loadNames() {
@@ -361,15 +367,28 @@
                 '<i style="height:' + b + '%"></i></span>';
         }).join('') + '</div>' : '<div class="utm-empty">No queries yet.</div>');
         // tops
-        setHtml(q('top-blocked'), list(d.top_blocked, 'allow'));
-        setHtml(q('top-domains'), list(d.top_domains, 'block'));
         setHtml(q('clients'), (d.top_clients || []).length ? '<ul class="upv-list">' + d.top_clients.map(function (c) {
             return '<li>' + devLabel(c) + '<span class="upv-count">' + esc(num(c.count)) + '</span></li>';
         }).join('') + '</ul>' : '<div class="utm-empty">–</div>');
+        renderLists();
+    }
+
+    /* the lists and the log only (after an Allow / Block), not the whole dashboard */
+    function renderLists() {
+        var d = S.sum;
+        if (d && d.ok) {
+            setHtml(q('top-blocked'), list(d.top_blocked, 'allow'));
+            setHtml(q('top-domains'), list(d.top_domains, 'block'));
+        }
         renderLog();
     }
 
     function actBtn(dom, act, compact) {
+        var done = S.done && S.done[dom];
+        if (done) {                      // just allowed / blocked here: say so instead of offering it again
+            return '<span class="upv-done is-' + done + '"><i class="fa ' + (done === 'allow' ? 'fa-check' : 'fa-ban') + '"></i>' +
+                (compact ? '' : (done === 'allow' ? ' Allowed' : ' Blocked')) + '</span>';
+        }
         var label = (act === 'allow' ? 'Never block ' : 'Block ') + dom;
         return '<button type="button" class="btn btn-default btn-xs upv-act" data-upv-domain="' + esc(dom) + '" data-upv-act="' + act + '" title="' +
             esc(label) + '" aria-label="' + esc(label) + '">' + (act === 'allow' ? '<i class="fa fa-check"></i>' : '<i class="fa fa-ban"></i>') +
@@ -569,6 +588,26 @@
             msg('rules-msg', 'Type a domain such as example.com.', 'is-error');
             return Promise.resolve(false);
         }
+        dmn = dmn.toLowerCase();
+        // show it at once: the rule chips and the buttons for this domain; the firewall applies it in the background
+        var before = { allow: (S.settings.allow || []).slice(), block: (S.settings.block || []).slice() };
+        var without = function (arr) {
+            return arr.filter(function (x) {
+                return x !== dmn;
+            });
+        };
+        if (S.settings.provider === 'unbound') {
+            S.settings.allow = without(before.allow).concat(act === 'allow' ? [dmn] : []);
+            S.settings.block = without(before.block).concat(act === 'block' ? [dmn] : []);
+            renderRules();
+        }
+        S.done = S.done || {};
+        if (act === 'remove') {
+            delete S.done[dmn];
+        } else {
+            S.done[dmn] = act;
+        }
+        renderLists();
         msg('rules-msg', (act === 'allow' ? 'Allowing ' : act === 'block' ? 'Blocking ' : 'Removing ') + dmn + '…');
         return post(API + 'domain', { domain: dmn, action: act }).then(function (r) {
             if (r && r.ok) {
@@ -576,10 +615,15 @@
                     S.settings = r.settings;
                     renderRules();
                 }
-                msg('rules-msg', dmn + (act === 'allow' ? ' allowed.' : act === 'block' ? ' blocked.' : ' removed.'), 'is-ok');
-                setTimeout(loadData, 1500);
+                msg('rules-msg', dmn + (act === 'allow' ? ' allowed.' : act === 'block' ? ' blocked.' : ' removed.') +
+                    (S.settings.provider === 'unbound' ? ' Unbound picks it up in a few seconds.' : ''), 'is-ok');
                 return true;
             }
+            S.settings.allow = before.allow;
+            S.settings.block = before.block;
+            delete S.done[dmn];
+            renderRules();
+            renderLists();
             msg('rules-msg', errText(r), 'is-error');
             return false;
         });
@@ -647,6 +691,8 @@
         }
         var lv = c('[data-upv-level]');
         if (lv) {
+            S.settings.level = lv.getAttribute('data-upv-level');      // highlight it at once
+            renderSettings();
             save({ level: lv.getAttribute('data-upv-level') }, 'settings-msg');
             return;
         }
@@ -678,6 +724,9 @@
 
     function start() {
         if (started) {
+            if (!S.busy) {
+                loadData();              // back on the tab: fresh numbers
+            }
             return;
         }
         started = true;

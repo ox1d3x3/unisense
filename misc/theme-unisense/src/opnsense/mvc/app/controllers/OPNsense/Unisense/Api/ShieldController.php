@@ -382,8 +382,7 @@ class ShieldController extends ApiControllerBase
                         return ['ok' => false, 'error' => implode('; ', $res['errors'])];
                     }
                     if ($res['dnsbl']) {
-                        $b->configdRun('template reload OPNsense/Unbound/*');
-                        $b->configdRun('unbound dnsbl', true);
+                        $b->configdpRun('unisense privacy apply', ['dnsbl'], true);
                     }
                 }
             }

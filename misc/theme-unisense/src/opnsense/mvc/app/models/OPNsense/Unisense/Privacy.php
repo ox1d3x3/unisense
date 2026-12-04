@@ -320,6 +320,40 @@ class Privacy extends BaseModel
         }
     }
 
+    /**
+     * apply what a save changed (dnsbl stats filter nat vip blockpage), one at a time:
+     * Shield and the GUI run this in the background so a click never waits for Unbound
+     */
+    public static function applyChanges(array $flags)
+    {
+        $lock = fopen('/tmp/unisense-privacy-apply.lock', 'a+');
+        if ($lock) {
+            flock($lock, LOCK_EX);
+        }
+        $b = new \OPNsense\Core\Backend();
+        $on = array_flip($flags);
+        if (isset($on['dnsbl']) || isset($on['stats'])) {
+            $b->configdRun('template reload OPNsense/Unbound/*');
+            if (isset($on['stats'])) {
+                $b->configdRun('unbound restart');
+            }
+            $b->configdRun('unbound dnsbl', false, 600);
+        }
+        if (isset($on['filter']) || isset($on['nat'])) {
+            $b->configdRun('filter reload');
+        }
+        if (isset($on['vip'])) {
+            $b->configdRun('interface vip configure');
+        }
+        if (isset($on['blockpage'])) {
+            $b->configdRun('unisense blockpage restart');
+        }
+        if ($lock) {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
     /** the block page is on: built in only (it needs Unbound to answer with its address) */
     public function blockPageWanted($remove = false)
     {

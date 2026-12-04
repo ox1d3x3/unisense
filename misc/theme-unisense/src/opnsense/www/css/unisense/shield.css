@@ -459,3 +459,20 @@
 .usr-st.is-ok { color: var(--utm-ok-text, #2e9e5b); }
 .usr-st.is-off { color: var(--utm-text-3); }
 .ush .btn[hidden], .usr .btn[hidden] { display: none !important; }
+
+/* ---------------------------------------------------------------- feel: instant feedback, smooth switches */
+.ush .btn, .usr .btn, .upv .btn, .ush-tabs button, .usr-menu button, .ush-chip-x {
+  transition: background-color .12s ease, border-color .12s ease, color .12s ease, transform .08s ease, opacity .12s ease;
+}
+.ush .btn:active, .usr .btn:active, .upv .btn:active, .ush-tabs button:active, .ush-chip-x:active { transform: scale(.96); }
+[data-ush-pane]:not([hidden]) { animation: ush-pane-in .18s ease-out; }
+@keyframes ush-pane-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.ush-allowed, .usr-st, .upv-done { animation: ush-pop .2s ease-out; }
+@keyframes ush-pop { from { opacity: 0; transform: scale(.9); } to { opacity: 1; transform: none; } }
+.upv-done { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.upv-done.is-allow { color: var(--utm-ok-text, #2e9e5b); background: rgba(46, 158, 91, .12); }
+.upv-done.is-block { color: var(--utm-crit-text, #e5484d); background: rgba(229, 72, 77, .12); }
+@media (prefers-reduced-motion: reduce) {
+  [data-ush-pane]:not([hidden]), .ush-allowed, .usr-st, .upv-done { animation: none; }
+  .ush .btn:active, .usr .btn:active, .upv .btn:active, .ush-tabs button:active { transform: none; }
+}

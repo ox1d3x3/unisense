@@ -362,10 +362,15 @@
         });
     }
 
+    window.UniSense = window.UniSense || {};
+    window.UniSense.shieldRefresh = function () {
+        Promise.all([load(), loadHits(), loadAlerts()]);
+    };
+
     function poll() {
         clearTimeout(S.timer);
         S.timer = setTimeout(function () {
-            if (document.hidden) {
+            if (document.hidden || root.offsetParent === null) {    // tab in the background, or another Shield tab
                 poll();
                 return;
             }
@@ -778,28 +783,56 @@
         menu.querySelector('button').focus();
     }
 
+    var DUR_S = { '1h': 3600, '6h': 21600, '24h': 86400, '1mo': 2592000 };
+
+    /* show the new state at once; the firewall catches up in the background and its answer replaces it */
+    function setAllows(list) {
+        if (S.status) {
+            S.status.allows = list;
+            renderAllows();
+            renderAlerts();
+            renderRecent();
+        }
+    }
+
     function allow(ip, dur) {
         closeMenu();
+        var before = ((S.status && S.status.allows) || []).slice();
+        if (dur !== 'forever') {
+            setAllows(before.concat([{ addr: ip, net: ip, dur: dur, forever: false,
+                until: Math.round(Date.now() / 1000) + (DUR_S[dur] || 0), pending: true }]));
+        }
         post(API + 'allow', { address: ip, duration: dur }).then(function (r) {
             if (r && r.ok !== false && (r.ok || r.result === 'saved')) {
-                Promise.all([load(), loadHits(), loadAlerts()]).then(function () {
-                    if (S.check && S.check.ip === ip) {
-                        runCheck(ip);
-                    }
-                });
+                if (r.allows) {
+                    setAllows(r.allows);
+                } else {
+                    load();
+                }
+                if (S.check && S.check.ip === ip) {
+                    runCheck(ip);
+                }
             } else {
+                setAllows(before);
                 window.alert((r && (r.error || (r.errors || []).join(' '))) || 'Could not allow this address.');
             }
         });
     }
 
     function unallow(net) {
-        post(API + 'unallow', { address: net }).then(function () {
-            Promise.all([load(), loadHits(), loadAlerts()]).then(function () {
-                if (S.check && S.check.ip) {
-                    runCheck(S.check.ip);
-                }
-            });
+        var before = ((S.status && S.status.allows) || []).slice();
+        setAllows(before.filter(function (a) {
+            return a.net !== net && a.addr !== net;
+        }));
+        post(API + 'unallow', { address: net }).then(function (r) {
+            if (r && r.allows) {
+                setAllows(r.allows);
+            } else if (!r || r.ok === false) {
+                setAllows(before);
+            }
+            if (S.check && S.check.ip) {
+                runCheck(S.check.ip);
+            }
         });
     }
 
