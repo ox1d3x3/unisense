@@ -550,6 +550,10 @@ class Handler(SimpleHTTPRequestHandler):
                    'last': now - 95, 'count': 14, 'cc': 'US', 'org': 'AMAZON-AES', 'lists': ['feodo']},
                   {'device': '192.168.20.15', 'remote': '1.10.16.9', 'port': '8080', 'proto': 'tcp', 'first': now - 86400 * 2,
                    'last': now - 86400, 'count': 3, 'cc': 'CN', 'org': 'CHINANET', 'lists': ['spamhaus']}]
+        if Handler.SLOW.get('many'):         # tests: a device that keeps trying many bad addresses
+            alerts = [{'device': '10.10.0.20', 'remote': '85.203.46.%d' % i, 'port': '443', 'proto': 'tcp',
+                       'first': now - 7200, 'last': now - 60 - i * 30, 'count': 1, 'cc': 'GB', 'org': 'CDNEXT',
+                       'lists': ['spamhaus']} for i in range(60)] + alerts
         ack = self.SH['ack']
         alerts = [a for a in alerts if a['device'] + '|' + a['remote'] not in self.SH.setdefault('dismissed', set())]
         for a in alerts:
@@ -766,6 +770,9 @@ class Handler(SimpleHTTPRequestHandler):
         self.body = self.rfile.read(length) if length else b''
         if self.path == '/__slow':           # tests: answer saves like a busy firewall (2.5 s)
             Handler.SLOW['on'] = self.body == b'1'
+            return self._json({'ok': True})
+        if self.path == '/__many':           # tests: 60 alerts instead of 2
+            Handler.SLOW['many'] = self.body == b'1'
             return self._json({'ok': True})
         if Handler.SLOW['on'] and self.path.startswith('/api/unisense/'):
             time.sleep(2.5)

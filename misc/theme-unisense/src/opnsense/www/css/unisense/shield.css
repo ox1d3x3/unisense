@@ -476,3 +476,9 @@
   [data-ush-pane]:not([hidden]), .ush-allowed, .usr-st, .upv-done { animation: none; }
   .ush .btn:active, .usr .btn:active, .upv .btn:active, .ush-tabs button:active { transform: none; }
 }
+
+/* alerts: a fixed-height list, newest first, that scrolls; the header stays in view */
+.ush-alerts-wrap { max-height: 420px; overflow: auto; overscroll-behavior: contain; }
+.ush-alerts-wrap thead th { position: sticky; top: 0; z-index: 1; background: var(--utm-surface); }
+.ush-earlier .ush-alerts-wrap { max-height: 360px; }
+.ush-recent-wrap { overscroll-behavior: contain; }

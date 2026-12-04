@@ -76,8 +76,17 @@
 
     function setHtml(el, html) {
         if (el && el.__ushHtml !== html) {
+            // a refresh must not throw people back to the top of a list they are scrolling through
+            var keep = [].map.call(el.querySelectorAll('.utm-table-wrap'), function (w) {
+                return w.scrollTop;
+            });
             el.innerHTML = html;
             el.__ushHtml = html;
+            [].forEach.call(el.querySelectorAll('.utm-table-wrap'), function (w, i) {
+                if (keep[i]) {
+                    w.scrollTop = keep[i];
+                }
+            });
         }
     }
 
@@ -630,7 +639,7 @@
             feeds[f.id] = f.name;
         });
         function table(rows) {
-            return '<div class="utm-table-wrap"><table class="utm-table ush-table"><thead><tr><th>Device</th><th>Tried to reach</th>' +
+            return '<div class="utm-table-wrap ush-alerts-wrap"><table class="utm-table ush-table"><thead><tr><th>Device</th><th>Tried to reach</th>' +
                 '<th>List</th><th>Seen</th><th></th></tr></thead><tbody>' +
                 rows.map(function (x) {
                     return '<tr class="' + (x['new'] ? 'is-new' : '') + '"><td>' + devHtml(x.device) + '</td>' +

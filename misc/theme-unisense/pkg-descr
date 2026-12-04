@@ -31,6 +31,7 @@ Plugin Changelog
 
 1.7
 
+* 1.7.6: alerts box fixed height with scrolling; lists keep their scroll position
 * 1.7.5: block page notices unblocked sites; admin blocks named as such
 * 1.7.4: block page HTTPS and requests work on a real firewall (CA key kept in memory)
 * 1.7.3: blocks apply at once (Unbound cache cleared); allow patterns cover subdomains
