@@ -119,12 +119,30 @@ def run(work):
     st, body = get(hp, '<script>x</script>')
     t('a hostile Host header is never echoed raw', '<script>x</script>' not in body)
 
+    print('after the admin allows a site')
+    real_still = B.still_blocked
+    t('still blocked while the firewall still points it at the page', real_still('localhost', '127.0.0.1') is True)
+    t('…not once it resolves elsewhere', real_still('localhost', '198.18.0.80') is False)
+    t('…a name that does not resolve at all counts as blocked', real_still('nothing.invalid', '198.18.0.80') is True)
+    B.still_blocked = lambda h, a: h != 'allowed.example'
+    st, body = get(hp, 'allowed.example')
+    t('an allowed site that still lands here says so, instead of offering a request', st == 200 and
+      'This site is unblocked' in body and 'ipconfig /flushdns' in body and 'Request to unblock' not in body, body[:300])
+    (work / 'www').mkdir(exist_ok=True)
+    (work / 'www' / 'blocks.json').write_text(json.dumps(['ox1de.xyz']))
+    t('the admin\'s own blocks (and their subdomains) are named as such', B.admin_blocked('www.ox1de.xyz') and
+      B.admin_blocked('ox1de.xyz') and not B.admin_blocked('example.com') and not B.admin_blocked('xyz'))
+
     print('requests')
     st, body = post(hp, 'unblock.lan.internal', {'name': 'Mahabub', 'site': 'gigabyte.com', 'reason': 'BIOS update'})
     t('sent', st == 200 and 'Sent. The network admin will look at it soon.' in body, body[:300])
     r = json.loads(shell(['requests']))
     t('Shield takes it in from the inbox', r['pending'] == 1 and r['requests'][0]['site'] == 'gigabyte.com'
       and r['requests'][0]['ip'] == '127.0.0.1' and not list((bp_dir / 'inbox').glob('*.json')), r)
+    n0 = json.loads(shell(['requests']))['pending']
+    st, body = post(hp, 'allowed.example', {'name': 'A', 'site': 'allowed.example', 'reason': 'r'})
+    t('asking for a site that is already unblocked: told so, nothing stored', st == 200 and 'already unblocked' in body
+      and json.loads(shell(['requests']))['pending'] == n0, body[:300])
     st, body = post(hp, 'ads.example', {'name': '<script>alert(1)</script>', 'site': 'ads.example', 'reason': 'x'})
     t('a name with markup is kept as text, never as markup', st == 200 and '<script>alert(1)' not in body)
     st, body = post(hp, 'ads.example', {'name': 'A', 'site': 'ads.example', 'reason': 'word ' * 101})

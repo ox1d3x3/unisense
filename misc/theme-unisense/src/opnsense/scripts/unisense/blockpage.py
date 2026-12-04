@@ -48,6 +48,7 @@ import os
 import re
 import secrets
 import signal
+import socket
 import socketserver
 import ssl
 import subprocess
@@ -114,6 +115,52 @@ def load_conf():
 
 # ------------------------------------------------------------------ reasons
 _why_cache = {}
+_blocks = {'mtime': None, 'set': set()}
+_state = {}
+
+
+def admin_blocks():
+    """the domains the admin blocked by hand (Privacy writes them for us; re-read when they change)"""
+    path = os.path.join(shield.www_dir(), 'blocks.json')
+    try:
+        m = os.stat(path).st_mtime
+        if m != _blocks['mtime']:
+            with open(path) as f:
+                d = json.load(f)
+            _blocks.update(mtime=m, set={str(x).lower().strip('.') for x in d if isinstance(x, str)} if isinstance(d, list) else set())
+    except (OSError, ValueError):
+        _blocks.update(mtime=None, set=set())
+    return _blocks['set']
+
+
+def admin_blocked(host):
+    parts = host.split('.')
+    names = admin_blocks()
+    return any('.'.join(parts[i:]) in names for i in range(len(parts) - 1))
+
+
+def still_blocked(host, addr):
+    """ask the firewall's DNS again: is the site still pointed at the block page?
+    (an allowed site keeps reaching us for a while: devices remember the blocked answer for up to an hour)"""
+    hit = _state.get((host, addr))
+    if hit and time.time() - hit[0] < 20:
+        return hit[1]
+    res = {}
+
+    def look():
+        try:
+            res['ips'] = {a[4][0] for a in socket.getaddrinfo(host, None, socket.AF_INET)}
+        except (OSError, UnicodeError):
+            res['ips'] = set()
+    th = threading.Thread(target=look, daemon=True)
+    th.start()
+    th.join(3)
+    ips = res.get('ips')
+    blocked = ips is None or not ips or addr in ips or '0.0.0.0' in ips
+    if len(_state) > 500:
+        _state.clear()
+    _state[(host, addr)] = (time.time(), blocked)
+    return blocked
 
 
 def why(host, client):
@@ -123,6 +170,10 @@ def why(host, client):
     if hit and time.time() - hit[0] < 60:
         return hit[1]
     reason = 'it is on one of the block lists'
+    if admin_blocked(host):
+        reason = 'the network admin blocked it'
+        _why_cache[key] = (time.time(), reason)
+        return reason
     try:
         r = subprocess.run([sys.executable, PRIVACY_PY, 'why', host, client],
                            capture_output=True, text=True, timeout=4)
@@ -154,6 +205,9 @@ def submit(fields, client):
         r2 = shield.validate_request(x)
         if r2:
             known.append(dict(r2, t=x['t'], status='pending'))
+    if r['kind'] == 'domain' and not still_blocked(r['site'], CONF_ADDRESS.get('address', '')):
+        return 200, 'Good news: %s is already unblocked. Your device may remember the old answer for up to an hour: ' \
+            'close the browser and open it again, or on Windows run ipconfig /flushdns.' % r['site']
     res = shield.admit(known, r, now)
     if res in ('rate', 'full'):
         return 429, 'Too many requests from this device. Please try again later.'
@@ -177,6 +231,15 @@ def block_page(host, client):
         '<div class="why">Why: %s.</div>'
         '<p>If you need it, ask the network admin to unblock it.</p>'
         '<a class="btn" href="/?request=1">Request to unblock</a>') % (esc(host), esc(why(host, client))))
+
+
+def unblocked_page(host):
+    return page('Unblocked: ' + host, (
+        '<h1>This site is unblocked</h1>'
+        '<p class="ok"><b>%s</b> is allowed on this network again.</p>'
+        '<p>Your device still remembers the old, blocked answer for a while (up to an hour). To open it now, '
+        'close the browser and open it again, or on Windows run <b>ipconfig /flushdns</b>.</p>'
+        '<a class="btn" href="/">Try again</a>') % esc(host))
 
 
 def form_page(site='', msg='', ok=False, values=None):
@@ -244,6 +307,8 @@ class Handler(BaseHTTPRequestHandler):
                 'request=1' in (url.query or ''):
             site = '' if host.startswith('unblock.') or host == conf.get('address') or host == 'this site' else host
             return self.send(200, form_page(site))
+        if host != 'this site' and not still_blocked(host, conf.get('address', '')):
+            return self.send(200, unblocked_page(host))
         return self.send(200, block_page(host, self.client_address[0]))
 
     def do_POST(self):
@@ -400,8 +465,12 @@ class TLSServer(Server):
 
 
 # ------------------------------------------------------------------ running
+CONF_ADDRESS = {}
+
+
 def start_servers(conf, http_port=80, https_port=443, before_serving=None):
     """bind (as root), get ready, run before_serving (the drop to www), then answer"""
+    CONF_ADDRESS['address'] = conf.get('address', '')
     servers = [Server((conf['address'], http_port), Handler)]
     if conf.get('ca'):
         store = CertStore(DIR, shield.www_dir())

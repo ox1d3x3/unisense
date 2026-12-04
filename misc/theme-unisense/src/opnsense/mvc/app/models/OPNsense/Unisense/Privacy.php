@@ -412,6 +412,17 @@ class Privacy extends BaseModel
         }
         $conf = json_encode(['enabled' => $on, 'address' => (string)$this->bp_address,
             'domain' => self::systemDomain(), 'ca' => $key !== '', 'ca_refid' => $key !== '' ? (string)$this->bp_ca : '']);
+        /* the block page names the admin's own blocks as the reason (it cannot read the config) */
+        $www = getenv('UNISENSE_BLOCKPAGE_WWW') ?: '/var/db/unisense-blockpage';
+        if ($on && is_dir($www)) {
+            $blocks = json_encode(array_values(self::csv($this->block)));
+            if (@file_get_contents($www . '/blocks.json') !== $blocks) {
+                @unlink($www . '/blocks.json.new');
+                file_put_contents($www . '/blocks.json.new', $blocks);
+                chmod($www . '/blocks.json.new', 0644);
+                rename($www . '/blocks.json.new', $www . '/blocks.json');
+            }
+        }
         $old = @file_get_contents($dir . '/conf.json');
         $oldCrt = @file_get_contents($dir . '/ca.crt');
         if (($old === $conf && (string)$oldCrt === $crt) || (!$on && $old === false)) {

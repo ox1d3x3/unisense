@@ -374,6 +374,8 @@ class ShieldController extends ApiControllerBase
                             $allow[] = $site;
                             $mdl->allow = implode(',', $allow);
                         }
+                        /* allowed for good: no longer on the admin's own block list either */
+                        $mdl->block = implode(',', array_diff(array_filter(explode(',', (string)$mdl->block), 'strlen'), [$site]));
                         $res = $mdl->syncAndSave(false, sprintf('UniSense Privacy: allow %s (request)', $site));
                     } finally {
                         $cnf->unlock();
