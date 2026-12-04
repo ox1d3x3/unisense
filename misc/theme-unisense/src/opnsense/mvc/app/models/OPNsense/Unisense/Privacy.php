@@ -120,7 +120,8 @@ class Privacy extends BaseModel
     /** an allow-list pattern for a domain and its subdomains (Unbound's allowlist takes regular expressions) */
     public static function pattern($domain)
     {
-        return '(^|\.)' . preg_quote(strtolower(trim($domain, '.')), null) . '$';
+        /* Unbound's blocklist matches allow patterns from the start of the name (re.match): spell out the subdomains */
+        return '^(.+\.)?' . preg_quote(strtolower(trim($domain, '.')), null) . '$';
     }
 
     private static function csv($v)
@@ -347,6 +348,18 @@ class Privacy extends BaseModel
         }
         if (isset($on['blockpage'])) {
             $b->configdRun('unisense blockpage restart');
+        }
+        /* answers Unbound already cached skip the blocklist until they expire: clear them */
+        $ctl = '/usr/local/sbin/unbound-control -c /var/unbound/unbound.conf';
+        if (isset($on['flushall'])) {
+            exec($ctl . ' flush_zone . 2>&1');
+            exec($ctl . ' flush_bogus 2>&1');
+        } else {
+            foreach ($flags as $f) {
+                if (strpos($f, 'flush:') === 0 && preg_match('/^[a-z0-9_.-]{1,253}$/', substr($f, 6))) {
+                    exec($ctl . ' flush_zone ' . escapeshellarg(substr($f, 6)) . ' 2>&1');
+                }
+            }
         }
         if ($lock) {
             flock($lock, LOCK_UN);

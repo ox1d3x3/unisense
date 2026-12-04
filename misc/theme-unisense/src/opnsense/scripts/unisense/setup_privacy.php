@@ -71,12 +71,15 @@ try {
         }, ARRAY_FILTER_USE_BOTH));
         echo (count($changed) ? implode(' ', $changed) : ($action === 'remove' ? 'none' : 'unchanged')) . PHP_EOL;
         if (($argv[2] ?? '') === 'apply' && count($changed)) {
-            Privacy::applyChanges($changed);
+            /* from Shield: an approved website ended (or started); a cached answer would outlive it */
+            Privacy::applyChanges(in_array('dnsbl', $changed) ? array_merge($changed, ['flushall']) : $changed);
         }
     } elseif ($action === 'apply') {
         /* what a save in the GUI changed, applied in the background (configd: unisense privacy apply) */
-        Privacy::applyChanges(array_intersect(explode(',', $argv[2] ?? ''),
-            ['dnsbl', 'stats', 'filter', 'nat', 'vip', 'blockpage']));
+        Privacy::applyChanges(array_values(array_filter(explode(',', $argv[2] ?? ''), function ($f) {
+            return in_array($f, ['dnsbl', 'stats', 'filter', 'nat', 'vip', 'blockpage', 'flushall']) ||
+                preg_match('/^flush:[a-z0-9_.-]{1,253}$/', $f);
+        })));
     } else {
         $mdl = new Privacy();
         echo json_encode(['managed' => $mdl->managedIds(), 'provider' => (string)$mdl->provider]) . PHP_EOL;

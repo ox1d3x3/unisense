@@ -118,7 +118,8 @@ class PrivacyController extends ApiControllerBase
         $cnf->lock();
         try {
             $mdl = new Privacy();
-            $new = $change($this->settings($mdl));
+            $old = $this->settings($mdl);
+            $new = $change($old);
             $set = [];
             foreach (self::FIELDS as $f) {
                 if (!array_key_exists($f, $new)) {
@@ -161,9 +162,28 @@ class PrivacyController extends ApiControllerBase
         $applied = array_keys(array_filter($res, function ($v, $k) {
             return $k !== 'errors' && $v;
         }, ARRAY_FILTER_USE_BOTH));
+        /*
+         * Unbound answers from its cache without asking the blocklist: names it already knows
+         * would keep working until they expire. Clear the newly blocked ones, or everything
+         * when the lists themselves changed.
+         */
+        $flush = [];
+        if ($res['dnsbl']) {
+            $now = $this->settings(new Privacy());
+            foreach (['level', 'extras', 'provider', 'gaming'] as $f) {
+                if (($old[$f] ?? null) != ($now[$f] ?? null)) {
+                    $flush = ['flushall'];
+                }
+            }
+            if (!count($flush)) {
+                foreach (array_diff($now['block'] ?? [], $old['block'] ?? []) as $d) {
+                    $flush[] = 'flush:' . $d;
+                }
+            }
+        }
         if (count($applied)) {
             /* the saved settings are final; reloading Unbound and the firewall takes seconds: do it in the background */
-            (new Backend())->configdpRun('unisense privacy apply', [implode(',', $applied)], true);
+            (new Backend())->configdpRun('unisense privacy apply', [implode(',', array_merge($applied, $flush))], true);
         }
         return ['result' => 'saved', 'settings' => $this->settings(), 'applied' => $applied];
     }

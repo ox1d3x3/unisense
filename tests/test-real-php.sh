@@ -368,7 +368,17 @@ out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
 t "built in: policy, statistics, firewall rule (and port forward where supported) created" 'printf "%s" "$out" | grep -q "dnsbl" && printf "%s" "$out" | grep -q "stats" && printf "%s" "$out" | grep -q "filter"' show
 pol="$(pv policy)"
 t "policy: hagezi PRO + threat intel + extras this core has" 'printf "%s" "$pol" | grep -q "\"type\":\"hgz003,hgz011,hgz019,hgz014" && printf "%s" "$pol" | grep -q "\"enabled\":\"1\""' show
-t "policy: gaming-safe and your allows as patterns; your blocks as wildcards" 'printf "%s" "$pol" | grep -q "xboxlive" && printf "%s" "$pol" | grep -qF "(^|\\\\.)gigabyte\\\\.com$" && printf "%s" "$pol" | grep -q "\"wildcards\":\"tiktok.com\""' show
+t "policy: gaming-safe and your allows as patterns; your blocks as wildcards" 'printf "%s" "$pol" | grep -q "xboxlive" && printf "%s" "$pol" | grep -qF "^(.+\\\\.)?gigabyte\\\\.com$" && printf "%s" "$pol" | grep -q "\"wildcards\":\"tiktok.com\""' show
+# Unbound's dnsbl joins the allow patterns with "|" and tests them with re.match (anchored at the start)
+printf "%s" "$pol" > "$S/pol.json"
+t "allow patterns match subdomains the way Unbound's blocklist tests them" 'python3 -c "
+import json, re, sys
+p = json.load(open(sys.argv[1]))[\"allow\"]
+r = re.compile(\"|\".join([\".*localhost$\"] + p.split(\",\")), re.I)
+ok = all(r.match(d) for d in (\"gigabyte.com\", \"www.gigabyte.com\", \"store.steampowered.com\", \"xboxlive.com\"))
+bad = any(r.match(d) for d in (\"www.ox1de.xyz\", \"notgigabyte.com\", \"gigabyte.com.evil.net\"))
+sys.exit(0 if ok and not bad else 1)
+" "$S/pol.json"' show
 t "Unbound statistics switched on for the dashboard" 'printf "%s" "$pol" | grep -q "\"stats\":\"1\""'
 pf="$(pv pf)"
 t "pf: DNS-over-TLS to anything but the firewall refused on LAN" 'printf "%s" "$pf" | grep -E "block return in quick on em1 inet proto (tcp|\{ ?tcp udp ?\}|\{ ?tcp,? ?udp ?\})" >/dev/null && printf "%s" "$pf" | grep -qE "to ! ?\(self\)|to \{ ?! ?\(self\)" && printf "%s" "$pf" | grep -q "port 853\|port = 853\|port {853}"' show
@@ -430,6 +440,8 @@ $r = $change->invoke($c, function ($s) { $s['level'] = 'insane'; return $s; }, '
 echo $r['result'], ' ', implode(',', array_keys($r['validations'] ?? [])), "\n";
 $r = $change->invoke($c, function ($s) { $s['agh_pass'] = 'pw1'; return $s; }, 't');
 echo $r['result'], ' ', json_encode($r['settings']['agh_pass']), "\n";
+$r = $change->invoke($c, function ($s) { $s['block'][] = 'www.ox1de.xyz'; return $s; }, 't');
+echo $r['result'], "\n";
 PHP
 : > "$S/configd.log"
 out="$("$PHP" "$S/papi.php" 2>>"$S/priv.err")" || true
@@ -439,6 +451,7 @@ t "invalid level refused" '[ "$(printf "%s\n" "$out" | sed -n 3p)" = "failed pri
 t "password saved, never sent back" '[ "$(printf "%s\n" "$out" | sed -n 4p)" = "saved true" ] && grep -q "<agh_pass>pw1</agh_pass>" /conf/config.xml' show
 out="$(cat "$S/configd.log")"
 t "Unbound is reloaded in the background (one configd call, the save never waits)" 'grep -qE "unisense privacy apply .*dnsbl" "$S/configd.log" && ! grep -q "template reload OPNsense/Unbound" "$S/configd.log"' show
+t "a level change clears Unbound's whole cache; a new block clears just that name" 'grep -qE "unisense privacy apply .?dnsbl.*,flushall" "$S/configd.log" && grep -qE "unisense privacy apply .?dnsbl,flush:www.ox1de.xyz" "$S/configd.log" && [ "$(grep -c "flush" "$S/configd.log")" = 2 ]' show
 
 echo "uninstall (real php)"
 out="$(UNISENSE_PREFIX=/ UNISENSE_PHP="$PHP" sh install.sh --uninstall --yes 2>&1)" || true

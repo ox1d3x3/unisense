@@ -185,6 +185,11 @@ backend_on() {
 			printf '%s\n' "$out" | sed -n '1,4s/^/     /p' >&2
 		fi
 	fi
+	# Privacy: bring Unbound's policy in line with this release (e.g. corrected allow patterns) and apply it
+	if [ -x "$PHP" ] && [ -f "$SETUPPRIVACY" ]; then
+		out="$("$PHP" "$SETUPPRIVACY" sync apply 2>&1)" || warn "could not update the Privacy policy (Lobby > Shield > Privacy: save once)"
+		case "$out" in *dnsbl*) ok "Privacy: Unbound's blocklist policy updated" ;; esac
+	fi
 	# the block page: (re)start it with this release's script when it is switched on
 	if [ -x "$CONFIGCTL" ] && grep -q '"enabled": *true' /var/db/unisense/blockpage/conf.json 2>/dev/null; then
 		"$CONFIGCTL" unisense blockpage restart >/dev/null 2>&1 || warn "could not start the block page (configctl unisense blockpage start)"
