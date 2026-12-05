@@ -32,6 +32,14 @@ def main():
         page, _, frag = page.partition('#')
         pg.goto(f'{base}/{page}.html' + ('#' + frag if frag else ''))
         pg.wait_for_timeout(wait)
+        # never publish an empty page: wait for what each page is about, and stop if it never came
+        must = {'dashboard': '.grid-stack-item', 'networkmap': '.usn-netcard',
+                'trafficmap': 'svg path', 'shield': '.utm-stat-value'}.get(page)
+        if must and frag not in ('privacy', 'requests'):
+            try:
+                pg.wait_for_selector(must, timeout=15000)
+            except Exception:
+                raise SystemExit(f'{name}: the page stayed empty ({must} never appeared); not writing it')
         if action:
             action(pg)
         pg.mouse.move(size[0] - 5, size[1] - 5) if not action else None
