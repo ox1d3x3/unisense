@@ -375,7 +375,7 @@ t "allow patterns match subdomains the way Unbound's blocklist tests them" 'pyth
 import json, re, sys
 p = json.load(open(sys.argv[1]))[\"allow\"]
 r = re.compile(\"|\".join([\".*localhost$\"] + p.split(\",\")), re.I)
-ok = all(r.match(d) for d in (\"gigabyte.com\", \"www.gigabyte.com\", \"store.steampowered.com\", \"xboxlive.com\"))
+ok = all(r.match(d) for d in (\"gigabyte.com\", \"www.gigabyte.com\", \"store.steampowered.com\", \"xboxlive.com\", \"conn-service-us-04.allawnos.com\", \"connectivitycheck.gstatic.com\", \"www.msftconnecttest.com\"))
 bad = any(r.match(d) for d in (\"www.ox1de.xyz\", \"notgigabyte.com\", \"gigabyte.com.evil.net\"))
 sys.exit(0 if ok and not bad else 1)
 " "$S/pol.json"' show

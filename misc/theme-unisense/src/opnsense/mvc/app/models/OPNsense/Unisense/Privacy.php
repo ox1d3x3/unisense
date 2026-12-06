@@ -68,6 +68,14 @@ class Privacy extends BaseModel
     ];
 
     /* never blocked when "gaming-safe" is on: logins, stores, matchmaking, anti-cheat, voice */
+    /** how phones and PCs test a Wi-Fi for internet: blocked, they show "Sign in to network" (always allowed) */
+    const CONNECTIVITY = [
+        'connectivitycheck.gstatic.com', 'connectivitycheck.android.com', 'clients3.google.com',
+        'captive.apple.com', 'msftconnecttest.com', 'msftncsi.com', 'nmcheck.gnome.org',
+        'allawnos.com', 'allawntech.com', 'conn-service.coloros.com', 'connectivitycheck.platform.hicloud.com',
+        'connectivitycheck.samsung.com', 'connect.rom.miui.com', 'detectportal.firefox.com',
+    ];
+
     const GAMING = [
         'xboxlive.com', 'xbox.com', 'playstation.com', 'playstation.net', 'sonyentertainmentnetwork.com',
         'steampowered.com', 'steamcommunity.com', 'steamserver.net', 'steamcontent.com', 'steamstatic.com',
@@ -476,7 +484,7 @@ class Privacy extends BaseModel
             unset($ids['policy']);
             $res['dnsbl'] = true;
         } elseif (!$remove && ($provider === 'unbound' || $node !== null)) {
-            $allow = [];
+            $allow = array_map([self::class, 'pattern'], self::CONNECTIVITY);
             if ((string)$this->gaming === '1') {
                 foreach (self::GAMING as $d) {
                     $allow[] = self::pattern($d);
