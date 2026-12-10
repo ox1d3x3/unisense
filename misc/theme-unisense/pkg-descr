@@ -29,6 +29,12 @@ where people can ask for a site to be unblocked.
 Plugin Changelog
 ================
 
+1.8
+
+* Shield: status card with presets, Settings tab with folding sections
+* Shield: block VPN apps (optional)
+* Dashboard: UniSense Shield widget
+
 1.7
 
 * 1.7.7: phone and PC internet checks always allowed

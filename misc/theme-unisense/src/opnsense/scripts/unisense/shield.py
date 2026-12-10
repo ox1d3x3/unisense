@@ -75,8 +75,8 @@ LOG_DIR = os.environ.get('UNISENSE_FILTER_LOG_DIR', '/var/log/filter')
 CURL = os.environ.get('UNISENSE_CURL', '/usr/local/bin/curl')
 NOW = None  # tests pin the clock
 
-TABLES = {'country': 'unisense_geoblock', 'threat': 'unisense_threats', 'scanner': 'unisense_scanners'}
-KINDS = ('country-in', 'country-out', 'threat-in', 'threat-out', 'scanner-in')
+TABLES = {'country': 'unisense_geoblock', 'threat': 'unisense_threats', 'scanner': 'unisense_scanners', 'vpn': 'unisense_vpn'}
+KINDS = ('country-in', 'country-out', 'threat-in', 'threat-out', 'scanner-in', 'vpn-out', 'vpnport-out')
 
 M = 60
 H = 3600
@@ -105,6 +105,11 @@ FEEDS = [
      'about': 'Hosts reported for SSH, mail and web attacks in the last 48 hours.',
      'home': 'https://www.blocklist.de/',
      'urls': ['https://lists.blocklist.de/lists/all.txt']},
+    {'id': 'vpn', 'name': 'VPN apps', 'kind': 'vpn', 'default': False, 'every': 24 * H,
+     'about': 'Stops devices connecting to commercial VPN services (NordVPN, PIA, ExpressVPN, Mullvad …) and '
+              'the usual VPN ports. Game and party-chat traffic is not affected.',
+     'home': 'https://github.com/X4BNet/lists_vpn',
+     'urls': ['https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt']},
     {'id': 'tor', 'name': 'Tor exit nodes', 'kind': 'scanner', 'default': False, 'every': H,
      'about': 'Connections coming from the Tor network (your own Tor use is not affected).',
      'home': 'https://www.torproject.org/',
@@ -495,7 +500,7 @@ def own_public():
 def build_tables(cfg, own, temp=()):
     """-> {table: [entries]} for the current settings (countries and lists switch on separately)"""
     allow = allow_entries(cfg, own, temp)
-    lists = {'threat': [], 'scanner': []}
+    lists = {'threat': [], 'scanner': [], 'vpn': []}
     for fid in cfg['feeds'] if cfg['enabled'] else []:
         lists[FEED_BY_ID[fid]['kind']].extend(ipaddress.ip_network(x, strict=False) for x in read_lines(feed_path(fid)))
     res = {}

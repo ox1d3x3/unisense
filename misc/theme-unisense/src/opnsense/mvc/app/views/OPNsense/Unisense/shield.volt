@@ -28,10 +28,13 @@
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/shield.css') }}">
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/privacy.css') }}">
 
+<div id="ush-top" class="utm ush ush-top"></div>
+
 <nav class="ush-tabs" role="tablist" aria-label="{{ lang._('Shield') }}">
     <button type="button" role="tab" data-ush-tab="overview" aria-selected="true"><i class="fa fa-shield-halved"></i> {{ lang._('Overview') }}</button>
     <button type="button" role="tab" data-ush-tab="privacy" aria-selected="false"><i class="fa fa-user-shield"></i> {{ lang._('Privacy') }}</button>
     <button type="button" role="tab" data-ush-tab="requests" aria-selected="false"><i class="fa fa-inbox"></i> {{ lang._('Requests') }} <span class="ush-tab-badge" data-ush-req-badge hidden></span></button>
+    <button type="button" role="tab" data-ush-tab="settings" aria-selected="false"><i class="fa fa-sliders"></i> {{ lang._('Settings') }}</button>
 </nav>
 
 <section data-ush-pane="overview" role="tabpanel">

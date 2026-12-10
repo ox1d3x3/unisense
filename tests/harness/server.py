@@ -27,7 +27,7 @@ THEME = PLUGIN_WWW / 'themes/unisense'
 
 def dashboard_modules(core_www):
     mods = []
-    for f in sorted((core_www / 'js/widgets/Metadata').glob('*.xml')):
+    for f in sorted(list((core_www / 'js/widgets/Metadata').glob('*.xml')) + list((PLUGIN_WWW / 'js/widgets/Metadata').glob('*.xml'))):
         for node in ET.parse(f).getroot():
             tn = node.find('translations')
             tr = {c.tag: (c.text or '') for c in tn} if tn is not None else {}
@@ -38,6 +38,7 @@ def dashboard_modules(core_www):
 
 DASHBOARD = {'options': {}, 'widgets': [
     {'id': 'systeminformation', 'x': 0, 'y': 0, 'w': 4},
+    {'id': 'unisenseshield', 'x': 0, 'y': 4, 'w': 4},
     {'id': 'memory', 'x': 4, 'y': 0, 'w': 2},
     {'id': 'disk', 'x': 6, 'y': 0, 'w': 2},
     {'id': 'cpu', 'x': 8, 'y': 0, 'w': 4},

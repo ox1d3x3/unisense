@@ -38,3 +38,7 @@ VirusTotal and AbuseIPDB are used only when you add your own API key and check a
 ## Privacy block lists (downloaded by OPNsense's Unbound when switched on)
 
 Privacy uses the blocklists that ship with OPNsense's Unbound DNS: [hagezi DNS blocklists](https://github.com/hagezi/dns-blocklists) (GPL-3.0) and [OISD](https://oisd.nl) (adult content extra). They are downloaded and refreshed by Unbound itself; UniSense only selects them.
+
+## VPN networks (downloaded by Shield when *VPN apps* is switched on)
+
+[X4BNet lists_vpn](https://github.com/X4BNet/lists_vpn), `output/vpn/ipv4.txt`: known VPN provider networks. Downloaded and refreshed by the firewall itself; see the repository for its terms.

@@ -229,14 +229,26 @@ out="$(sh_ pf)"
 t "pf: drop countries from the Internet" 'printf "%s\n" "$out" | grep -E "^country-in block in log quick inet(46)? from \\\$unisense_geoblock to \\{any\\} label" >/dev/null' show
 t "pf: refuse your devices reaching them" 'printf "%s\n" "$out" | grep -E "^country-out block return in log quick inet(46)? from \\{any\\} to \\\$unisense_geoblock label" >/dev/null' show
 t "pf: threat lists both ways, scanners inbound only" 'printf "%s\n" "$out" | grep -qE "^threat-in block in .*from \\\$unisense_threats to \\{any\\}" && printf "%s\n" "$out" | grep -qE "^threat-out block return in .*to \\\$unisense_threats" && printf "%s\n" "$out" | grep -qE "^scanner-in block in .*from \\\$unisense_scanners to \\{any\\}" && ! printf "%s\n" "$out" | grep -q "to \\\$unisense_scanners"' show
-t "pf: every Shield rule labelled with its id (for the block counters)" '[ "$(printf "%s\n" "$out" | grep -c "label \"[0-9a-f-]\{36\}\"")" -eq 5 ]' show
+t "pf: every Shield rule labelled with its id (for the block counters)" '[ "$(printf "%s\n" "$out" | grep -v "^[a-z-]* #" | grep -c "label \"[0-9a-f-]\{36\}\"")" -eq 5 ]' show
+t "pf: VPN rules there but off until switched on" 'printf "%s\n" "$out" | grep -qE "^vpn-out # block return" && printf "%s\n" "$out" | grep -qE "^vpnport-out # block return in log quick inet proto \{tcp udp\} from \{any\} to \{any\} port \\\$unisense_vpn_ports"' show
 t "second sync changes nothing" '[ "$("$PHP" "$SETUPSHIELD" sync 2>&1)" = unchanged ]'
 sh_ set enabled 0 >/dev/null
 out="$("$PHP" "$SETUPSHIELD" sync 2>&1)"
 st="$("$PHP" "$SETUPSHIELD" 2>&1)"
 t "lists off: their rules off, country rules stay on" '[ "$out" = changed ] && [ "$(printf "%s" "$st" | grep -o "\"enabled\":true" | wc -l)" -eq 2 ]' show
 sh_ delrule country-out >/dev/null
-t "a deleted rule is put back" '[ "$("$PHP" "$SETUPSHIELD" sync 2>&1)" = changed ] && [ "$("$PHP" "$SETUPSHIELD" 2>&1 | grep -o "\"uuid\"" | wc -l)" -eq 5 ]'
+t "a deleted rule is put back" '[ "$("$PHP" "$SETUPSHIELD" sync 2>&1)" = changed ] && [ "$("$PHP" "$SETUPSHIELD" 2>&1 | grep -o "\"uuid\"" | wc -l)" -eq 7 ]'
+sh_ set feeds spamhaus,vpn enabled 1 >/dev/null
+"$PHP" "$SETUPSHIELD" sync >/dev/null 2>&1 || true
+out="$(sh_ pf)"
+t "VPN apps on: devices refused VPN networks and the VPN ports (not 500 / 4500 / 3544)" 'printf "%s\n" "$out" | grep -qF "vpn-out block return in log quick inet from {any} to \$unisense_vpn label" && printf "%s\n" "$out" | grep -qF "vpnport-out block return in log quick inet proto {tcp udp} from {any} to {any} port \$unisense_vpn_ports" && python3 -c "
+import sys, xml.etree.ElementTree as E
+a = [x for x in E.parse(\"/conf/config.xml\").iter(\"alias\") if x.findtext(\"name\") == \"unisense_vpn_ports\"][0]
+p = set(a.findtext(\"content\").split())
+sys.exit(0 if a.findtext(\"type\") == \"port\" and {\"1194\", \"51820\", \"1337\"} <= p and not p & {\"500\", \"4500\", \"3544\"} else 1)
+"' show
+sh_ set feeds spamhaus,feodo,et,cins,dshield enabled 0 >/dev/null
+"$PHP" "$SETUPSHIELD" sync >/dev/null 2>&1 || true
 sh_ set countries "" >/dev/null
 "$PHP" "$SETUPSHIELD" sync >/dev/null 2>&1
 t "no countries: country rules off" '[ "$("$PHP" "$SETUPSHIELD" 2>&1 | grep -o "\"enabled\":true" | wc -l)" -eq 0 ]'

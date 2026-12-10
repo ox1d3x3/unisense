@@ -725,7 +725,7 @@
     function start() {
         if (started) {
             if (!S.busy) {
-                loadData();              // back on the tab: fresh numbers
+                load().then(loadData);   // back on the tab: settings (a preset may have changed them) and numbers
             }
             return;
         }

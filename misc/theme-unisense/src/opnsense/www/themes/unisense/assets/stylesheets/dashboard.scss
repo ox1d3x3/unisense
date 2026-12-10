@@ -680,3 +680,17 @@ div {
 #cpu-usage-user,
 #cpu-usage-sys,
 #cpu-usage-intr { height: 72px !important; }
+
+// UniSense Shield widget (js/widgets/UnisenseShield.js)
+.uss-widget { display: flex; flex-direction: column; gap: 12px; padding: 2px 16px 16px; }
+.uss-state { display: flex; align-items: center; gap: 8px; color: var(--us-ok-text, var(--us-ok)); font-size: 14px; }
+.uss-state b { color: var(--us-heading); font-weight: 600; }
+.uss-state.is-off { color: var(--us-text-3); }
+.uss-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
+.uss-cell { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 10px; background: var(--us-surface-2);
+  color: var(--us-text); text-decoration: none; transition: background-color .12s ease; }
+.uss-cell:hover, .uss-cell:focus-visible { background: var(--us-surface-3); color: var(--us-text); text-decoration: none; }
+.uss-cell small { color: var(--us-text-3); font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.uss-cell b { color: var(--us-heading); font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.uss-cell b.is-alert { color: var(--us-crit); }
+.uss-split { color: var(--us-text-2); font-size: 12px; }

@@ -1,0 +1,21 @@
+<metadata>
+    <unisenseshield>
+        <filename>UnisenseShield.js</filename>
+        <link>/ui/unisense/shield</link>
+        <endpoints>
+            <endpoint>/api/unisense/shield/status</endpoint>
+            <endpoint>/api/unisense/shield/alerts</endpoint>
+        </endpoints>
+        <translations>
+            <title>UniSense Shield</title>
+            <protected>Protected</protected>
+            <off>Shield is off</off>
+            <blocked>Blocked today</blocked>
+            <internet>from the Internet</internet>
+            <devices>your devices</devices>
+            <alerts>New alerts</alerts>
+            <requests>Waiting requests</requests>
+            <open>Open Shield</open>
+        </translations>
+    </unisenseshield>
+</metadata>

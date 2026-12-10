@@ -148,6 +148,9 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - IP-to-country data is downloaded to the firewall and refreshed daily at 01:00 — lookups never leave your network
 
 **Shield** (Lobby → Shield)
+- **One clean page**: a status card (protected or not, blocked today, new alerts, waiting requests, one switch) with four presets, **Home**, **Gaming**, **Family** and **Strict**, then tabs: *Overview* (activity), *Privacy*, *Requests* and *Settings*, where every setting folds away and says how it is set
+- **Block VPN apps** (optional): known VPN networks and the usual VPN ports, with Xbox and PlayStation party chat left alone
+- **A Shield widget for the dashboard**: blocked today, new alerts and waiting requests
 - **Block countries** from the Traffic Map (one click on a country's connections) or the Shield page: connections from them are dropped and your devices get an instant refusal, so nothing hangs; open connections end straight away
 - **Threat lists that update themselves** — free public feeds of botnet command servers, hijacked/criminal networks and active attackers (Spamhaus DROP, abuse.ch Feodo Tracker, Emerging Threats, CINS Army, DShield; blocklist.de and Tor exits optional), checked every 15 minutes
 - **Alerts** when a device on your network tries to reach a known-bad address — usually the first sign of an infected device — with a red count on the menu
@@ -288,6 +291,19 @@ Access is a separate privilege, **Lobby: Traffic Map**.
 **Lobby → Shield** blocks countries and known-bad addresses for every device on your network, and tells you when one of them tries to reach something it shouldn't.
 
 **Blocking a country.** On the Traffic Map, open a country's connections and click **Block** (it warns first if games or voice chat are using that country right now), or add it on the Shield page. Connections *from* that country are dropped; connections *to* it from your devices are refused at once (an immediate error instead of a time-out), and the ones already open are ended. Blocked countries are shaded red on the map. Countries come from the same DB-IP database as the Traffic Map, so it must be downloaded first.
+
+**Presets.** The card at the top of Shield sets ad and tracker blocking in one click:
+
+| Preset | Privacy level | Extras |
+|---|---|---|
+| Home | Balanced | scams, pop-up ads |
+| Gaming | Light | scams |
+| Family | Balanced | scams, pop-up ads, gambling, adult content |
+| Strict | Strict | every extra |
+
+Gaming-safe stays on in all four. Changing a setting yourself shows *Custom*. Everything else lives in the **Settings** tab: each section folds and shows how it is set while folded.
+
+**VPN apps.** In *Settings → VPN apps*: devices can no longer reach known VPN networks ([X4BNet's VPN list](https://github.com/X4BNet/lists_vpn), refreshed daily) or the usual VPN ports (OpenVPN, WireGuard, PPTP, L2TP and PIA's own). Party chat ports for Xbox and PlayStation (UDP 500, 3544 and 4500) stay open, and blocks show as *VPN service* / *VPN port* under Recent blocks, not as alerts. Leave it off if you use a VPN yourself. A VPN that runs over port 443 to an unlisted server can still get through; the *DNS-over-HTTPS, VPN and proxy services* Privacy extra catches many of those by name.
 
 **Threat lists.** Switch them on with the switch on the *Threat lists* card; each list can be turned on or off:
 

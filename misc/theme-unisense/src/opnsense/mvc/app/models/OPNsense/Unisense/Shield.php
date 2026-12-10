@@ -51,7 +51,14 @@ class Shield extends BaseModel
         'unisense_geoblock' => 'UniSense Shield: blocked countries',
         'unisense_threats' => 'UniSense Shield: botnet and criminal networks',
         'unisense_scanners' => 'UniSense Shield: scanners and attackers (inbound)',
+        'unisense_vpn' => 'UniSense Shield: VPN services (your devices)',
     ];
+
+    /*
+     * the usual VPN ports (OpenVPN, WireGuard, PPTP, L2TP, PIA's own). Not 500, 4500 or 3544:
+     * Xbox and PlayStation party chat use those.
+     */
+    const VPN_PORTS = ['1194', '1195', '1197', '1198', '1337', '1701', '1723', '501', '502', '51820'];
 
     /* kind => [alias, source or destination, action, description] */
     const RULES = [
@@ -60,6 +67,8 @@ class Shield extends BaseModel
         'threat-in' => ['unisense_threats', 'source_net', 'block', 'UniSense Shield: threat lists (from the Internet)'],
         'threat-out' => ['unisense_threats', 'destination_net', 'reject', 'UniSense Shield: threat lists (your devices)'],
         'scanner-in' => ['unisense_scanners', 'source_net', 'block', 'UniSense Shield: scanner lists (from the Internet)'],
+        'vpn-out' => ['unisense_vpn', 'destination_net', 'reject', 'UniSense Shield: VPN services (your devices)'],
+        'vpnport-out' => ['unisense_vpn_ports', 'destination_port', 'reject', 'UniSense Shield: VPN ports (your devices)'],
     ];
 
     /**
@@ -84,6 +93,9 @@ class Shield extends BaseModel
     {
         if (strpos($kind, 'country') === 0) {
             return trim((string)$this->countries) !== '';
+        }
+        if (strpos($kind, 'vpn') === 0) {
+            return (string)$this->enabled === '1' && in_array('vpn', explode(',', (string)$this->feeds));
         }
         return (string)$this->enabled === '1';
     }
@@ -149,6 +161,19 @@ class Shield extends BaseModel
                 $changed = true;
             }
         }
+        /* the VPN ports: a port alias Shield keeps up to date */
+        $content = implode("\n", self::VPN_PORTS);
+        $node = $have['unisense_vpn_ports'] ?? null;
+        if ($node === null) {
+            $node = $alias->aliases->alias->Add();
+            $node->setNodes(['enabled' => '1', 'name' => 'unisense_vpn_ports', 'type' => 'port',
+                'content' => $content, 'description' => 'UniSense Shield: VPN ports']);
+            $changed = true;
+        } elseif ((string)$node->content !== $content || (string)$node->type !== 'port') {
+            $node->type = 'port';
+            $node->content = $content;
+            $changed = true;
+        }
         if ($changed) {
             $alias->serializeToConfig(false, true);
         }
@@ -178,9 +203,10 @@ class Shield extends BaseModel
                 'interface' => '',
                 'direction' => 'in',
                 'ipprotocol' => 'inet46',
-                'protocol' => 'any',
+                'protocol' => $field === 'destination_port' ? 'TCP/UDP' : 'any',
                 'source_net' => $field === 'source_net' ? $table : 'any',
                 'destination_net' => $field === 'destination_net' ? $table : 'any',
+                'destination_port' => $field === 'destination_port' ? $table : '',
                 'log' => '1',
                 'description' => $descr,
             ];
@@ -193,7 +219,7 @@ class Shield extends BaseModel
                 $changed = true;
             } else {
                 // only what Shield decides; anything else the user changed stays
-                foreach (['enabled', 'action', 'source_net', 'destination_net'] as $key) {
+                foreach (['enabled', 'action', 'source_net', 'destination_net', 'destination_port', 'protocol'] as $key) {
                     if ((string)$node->$key !== $want[$key]) {
                         $node->$key = $want[$key];
                         $changed = true;
@@ -246,7 +272,8 @@ class Shield extends BaseModel
         $alias = new Alias();
         $changed = false;
         foreach ($alias->aliases->alias->iterateItems() as $uuid => $node) {
-            if (isset(self::ALIASES[(string)$node->name]) && !isset($used[(string)$node->name])) {
+            if ((isset(self::ALIASES[(string)$node->name]) || (string)$node->name === 'unisense_vpn_ports') &&
+                    !isset($used[(string)$node->name])) {
                 $alias->aliases->alias->del($uuid);
                 $changed = true;
             }

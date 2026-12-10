@@ -14,7 +14,7 @@
         </countries>
         <feeds type="TextField">
             <Default>spamhaus,feodo,et,cins,dshield</Default>
-            <Mask>/^((spamhaus|feodo|et|cins|dshield|blocklistde|tor)(,(spamhaus|feodo|et|cins|dshield|blocklistde|tor)){0,6})?$/</Mask>
+            <Mask>/^((spamhaus|feodo|et|cins|dshield|blocklistde|tor|vpn)(,(spamhaus|feodo|et|cins|dshield|blocklistde|tor|vpn)){0,7})?$/</Mask>
             <ValidationMessage>Unknown threat list.</ValidationMessage>
         </feeds>
         <allowlist type="NetworkField">

@@ -87,14 +87,20 @@
         if (!found) {
             return show('overview', push);
         }
+        // Settings is Shield's own page with its settings shown instead of its activity
+        var pane = name === 'settings' ? 'overview' : name;
         document.querySelectorAll('[data-ush-pane]').forEach(function (p) {
-            p.hidden = p.getAttribute('data-ush-pane') !== name;
+            p.hidden = p.getAttribute('data-ush-pane') !== pane;
         });
+        var sh = document.getElementById('ush');
+        if (sh) {
+            sh.classList.toggle('is-settings', name === 'settings');
+        }
         var U = window.UniSense || {};
         if (name === 'privacy' && U.privacyStart) {
             U.privacyStart();            // the first time; later it just refreshes
         }
-        if (name === 'overview' && push && U.shieldRefresh) {
+        if ((name === 'overview' || name === 'settings') && push && U.shieldRefresh) {
             U.shieldRefresh();           // it paused while hidden
         }
         if (name === 'requests') {

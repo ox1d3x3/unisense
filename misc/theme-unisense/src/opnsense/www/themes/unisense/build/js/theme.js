@@ -20,7 +20,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.7.7';   /* stamped from VERSION by scripts/build.mjs */
+    var VERSION = '1.8.0';   /* stamped from VERSION by scripts/build.mjs */
     var REPO_URL = 'https://github.com/ox1d3x3/unisense';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
@@ -1532,7 +1532,8 @@
      * for accounts without the Shield privilege.
      */
     function shieldLinks() {
-        return document.querySelectorAll('a[href="/ui/unisense/shield"]');
+        /* the menu's entries only (not links to Shield on a page, like the dashboard widget's) */
+        return document.querySelectorAll('#mainmenu a[href="/ui/unisense/shield"], .us-search-results a[href="/ui/unisense/shield"]');
     }
 
     function shieldBadge(n) {

@@ -64,7 +64,7 @@ elif a[:1] == ['-t']:
 '''
 
 U = {k: '11111111-1111-4111-8111-1111111111%02d' % i for i, k in enumerate(
-    ('country-in', 'country-out', 'threat-in', 'threat-out', 'scanner-in'))}
+    ('country-in', 'country-out', 'threat-in', 'threat-out', 'scanner-in', 'vpn-out', 'vpnport-out'))}
 
 
 def config_xml(enabled=True, countries='SG', feeds='spamhaus,feodo,cins', allow='23.10.5.5,10.0.0.1,bogus',
@@ -201,6 +201,8 @@ def run(work):
     S.FEED_BY_ID['feodo']['urls'] = [(feeds / 'feodo.txt').as_uri()]
     S.FEED_BY_ID['cins']['urls'] = [(feeds / 'cins.txt').as_uri()]
     S.FEED_BY_ID['dshield']['urls'] = [(feeds / 'dshield.txt').as_uri()]
+    (feeds / 'vpn.txt').write_text('# VPN networks\n104.200.128.0/19\n185.159.156.0/22\n')
+    S.FEED_BY_ID['vpn']['urls'] = [(feeds / 'vpn.txt').as_uri()]
 
     def call(*args):
         import io
@@ -231,7 +233,7 @@ def run(work):
     cfg = S.settings()
     t('countries, lists and allow list read from config.xml',
       cfg['enabled'] and cfg['countries'] == ['SG'] and cfg['feeds'] == ['spamhaus', 'feodo', 'cins'], cfg)
-    t('rule ids mapped to what they block', cfg['rules'].get(U['threat-out']) == 'threat-out' and len(cfg['rules']) == 5)
+    t('rule ids mapped to what they block', cfg['rules'].get(U['threat-out']) == 'threat-out' and len(cfg['rules']) == 7)
     (work / 'config2.xml').write_text(config_xml().replace('<feeds>spamhaus,feodo,cins</feeds>', ''))
     os.environ['UNISENSE_CONFIG_XML'] = str(work / 'config2.xml')
     importlib.reload(trafficmap)
@@ -493,6 +495,23 @@ def run(work):
     call('requests')
     t('an inbox that is a symlink is not read at all', (victim / 'keep.json').exists())
     (work / 'db-blockpage/inbox').unlink()
+
+    print('VPN apps')
+    (work / 'config.xml').write_text(config_xml(feeds='spamhaus,feodo,cins,vpn'))
+    r = call('update')
+    vt = table('unisense_vpn')
+    t('VPN apps on: their own table, kept apart from the threat lists', r['ok'] and vt is not None and
+      '104.200.128.0/19' in vt and '104.200.128.0/19' not in (table('unisense_threats') or []), (r, vt))
+    n0 = len(call('alerts')['alerts'])
+    ts = time.strftime('%Y-%m-%dT%H:%M:%S+08:00', time.localtime(S.NOW))
+    with (logs / ('filter_%s.log' % time.strftime('%Y%m%d', time.localtime(S.NOW)))).open('a') as f:
+        f.write(filterlog(ts, U['vpn-out'], 'igc1', 'in', '10.10.0.20', '104.200.130.5'))
+    st = call('status')
+    t('a VPN block is counted, but is no "device may be infected" alert', len(call('alerts')['alerts']) == n0 and
+      st['ok'], st.get('stats'))
+    (work / 'config.xml').write_text(config_xml())
+    call('update')
+    t('VPN apps off: its table emptied', not [x for x in (table('unisense_vpn') or []) if not x.startswith('!')])
 
     print('dismiss alerts')
     a = call('alerts')['alerts'][0]

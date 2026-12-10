@@ -50,6 +50,9 @@ def main():
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}, color_scheme='light')
         pg = ctx.new_page(); errs = []; watch(pg, errs)
         pg.goto(f'{base}/dashboard.html'); pg.wait_for_timeout(2500)
+        pg.wait_for_selector('.uss-widget .uss-today:not(:empty)', timeout=8000)
+        check(pg.inner_text('.uss-widget .uss-today') not in ('', '–') and 'Protected' in pg.inner_text('.uss-widget')
+              and pg.locator('.uss-widget .us-alert-badge').count() == 0, 'Shield widget on the dashboard: today, alerts, requests')
         check(pg.evaluate("document.documentElement.getAttribute('data-us-theme')") is None, 'default mode is auto (no attribute)')
         bg_light = pg.evaluate("getComputedStyle(document.body).backgroundColor")
         pg.click('.us-appearance-btn')
@@ -437,7 +440,9 @@ def main():
         pg.on('request', lambda r: r.method == 'POST' and posts.append((r.url, r.headers.get('x-csrftoken'), r.post_data)))
         pg.on('dialog', lambda d: d.accept())
         pg.goto(f'{base}/shield.html'); pg.wait_for_timeout(3500)
-        check('Protected' in pg.inner_text('[data-ush="state"]'), 'protection state shown')
+        check('Protected' in pg.inner_text('#ush-top') and 'blocked today' in pg.inner_text('#ush-top') and
+              pg.locator('[data-ush-preset]').count() == 4, 'status card: state, today, four presets')
+        check(pg.is_hidden('[data-ush="lists-card"]') and pg.is_visible('[data-ush="alerts-card"]'), 'Overview shows activity, not settings')
         check(pg.locator('.ush-stat').count() == 4, 'four counters')
         check(pg.is_visible('[data-ush="alerts-card"]') and pg.locator('[data-ush="alerts"] tbody tr').count() == 2, 'device alerts listed')
         badge = pg.locator('#mainmenu a[href="/ui/unisense/shield"] .us-alert-badge')
@@ -446,6 +451,14 @@ def main():
         pg.click('[data-ush-filter="out"]'); pg.wait_for_timeout(200)
         rows = pg.locator('[data-ush="recent"] tbody tr').count()
         check(0 < rows < 5, f'filter: only your devices ({rows})')
+        pg.click('[data-ush-tab="settings"]'); pg.wait_for_timeout(400)
+        check(pg.is_hidden('[data-ush="alerts-card"]') and pg.is_visible('[data-ush="lists-card"]') and
+              pg.is_hidden('[data-ush="lists"]') and pg.inner_text('[data-ush="countries-sum"]') == '2 blocked',
+              'Settings: folded sections that say how they are set')
+        pg.click('[data-ush="lists-card"] .utm-card-head b'); pg.wait_for_timeout(300)
+        check(pg.is_visible('[data-ush="lists"]') and pg.get_attribute('[data-ush="lists-card"] .utm-card-head', 'aria-expanded') == 'true',
+              'a section opens in place')
+        pg.evaluate("document.querySelectorAll('.ush-sec').forEach(function (c) { c.classList.add('is-open'); })")
         check(pg.locator('.ush-feed').count() == 7 and pg.locator('.ush-feed.is-on').count() == 5, 'threat lists with their switches')
         check(pg.locator('.ush-chip').count() == 2, 'blocked countries as chips')
         pg.fill('[data-ush="add-cc"]', 'China (CN)')
@@ -457,6 +470,14 @@ def main():
         pg.click('.ush-feed:not(.is-on) .ush-switch'); pg.wait_for_timeout(800)
         sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/shield/set')]
         check(sent and 'blocklistde' in sent[-1]['shield']['feeds'], f'switching a list on saves it ({sent[-1:] })')
+        pg.click('[data-ush="vpn-card"] .ush-switch'); pg.wait_for_timeout(800)
+        sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/shield/set')]
+        check(sent and 'vpn' in sent[-1]['shield']['feeds'], 'VPN apps switch saves the VPN list')
+        pg.click('[data-ush-tab="overview"]'); pg.wait_for_timeout(400)
+        pg.click('[data-ush-preset="gaming"]'); pg.wait_for_timeout(800)
+        sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/privacy/set')]
+        check(sent and sent[-1]['privacy']['level'] == 'light' and sent[-1]['privacy']['gaming'] == '1' and
+              pg.get_attribute('[data-ush-preset="gaming"]', 'aria-checked') == 'true', 'a preset sets Privacy and shows as chosen', sent[-1:])
         pg.fill('[data-ush="check-ip"]', '50.16.16.211')
         pg.click('[data-ush="check-form"] button'); pg.wait_for_timeout(800)
         res = pg.inner_text('[data-ush="check-result"]')
@@ -508,6 +529,7 @@ def main():
         check(sent and sent[-1] == {'address': '50.16.16.211', 'duration': '24h'}, f'allow posted ({sent[-1:]})')
         check('h left' in pg.inner_text('[data-ush="alerts"]') and pg.locator('[data-ush="allows"] li').count() == 1,
               'alert shows the time left; listed under Allowed addresses')
+        pg.click('[data-ush-tab="settings"]'); pg.wait_for_timeout(300)
         pg.click('[data-ush="allows"] [data-ush-unallow]')
         try:
             pg.wait_for_function("document.querySelectorAll('[data-ush=allows] li').length === 0 && "
@@ -516,6 +538,7 @@ def main():
             pass
         check(any(u.endswith('/shield/unallow') for u, _, _ in posts) and pg.locator('[data-ush="allows"] li').count() == 0
               and pg.locator('[data-ush="alerts"] [data-ush-allow="50.16.16.211"]').count() == 1, 'block again')
+        pg.click('[data-ush-tab="overview"]'); pg.wait_for_timeout(300)
         sw = pg.evaluate("document.documentElement.scrollWidth")
         check(sw <= 1440, f'no horizontal overflow ({sw})')
         check(not errs, 'no console errors: ' + '; '.join(errs))

@@ -21,4 +21,12 @@ export default [
       'no-dupe-keys': 'error',
     },
   },
+  {
+    // dashboard widgets: ES modules that OPNsense's dashboard imports, on its BaseWidget class
+    files: ['misc/theme-unisense/src/opnsense/www/js/widgets/*.js'],
+    languageOptions: {
+      sourceType: 'module',
+      globals: { BaseWidget: 'readonly' },
+    },
+  },
 ];

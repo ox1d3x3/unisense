@@ -166,6 +166,8 @@
         'country-in': { icon: 'fa-earth-americas', label: 'Country', dir: 'in' },
         'country-out': { icon: 'fa-earth-americas', label: 'Country', dir: 'out' },
         'threat-in': { icon: 'fa-skull-crossbones', label: 'Threat list', dir: 'in' },
+        'vpn-out': { icon: 'fa-user-secret', label: 'VPN service', dir: 'out' },
+        'vpnport-out': { icon: 'fa-user-secret', label: 'VPN port', dir: 'out' },
         'threat-out': { icon: 'fa-skull-crossbones', label: 'Threat list', dir: 'out' },
         'scanner-in': { icon: 'fa-satellite-dish', label: 'Scanner list', dir: 'in' }
     };
@@ -229,6 +231,8 @@
             '<div class="ush-col">' +
             card('lists', t('lists', 'Threat lists'), t('listsHelp', 'Free public lists of botnet servers, criminal networks and attackers, refreshed automatically.'), '',
                 '<label class="ush-switch" title="Threat lists on or off"><input type="checkbox" data-ush="enabled"><span></span></label>') +
+            card('vpn', t('vpn', 'VPN apps'), t('vpnHelp', 'Stops devices using commercial VPN services (NordVPN, PIA, ExpressVPN, Mullvad …) by their networks and the usual VPN ports. Xbox and PlayStation party chat ports stay open. Leave it off if you use a VPN yourself.'), '',
+                '<label class="ush-switch" title="VPN apps blocked"><input type="checkbox" data-ush-feed="vpn"><span></span></label>') +
             card('countries', t('countries', 'Blocked countries'), t('countriesHelp', 'Connections from these countries are dropped, and your devices cannot connect to them.'),
                 '<div class="ush-chips" data-ush="chips"></div>' +
                 '<form class="ush-add" data-ush="add-form"><input type="text" class="form-control" list="ush-cc" data-ush="add-cc" ' +
@@ -264,6 +268,13 @@
         }).join('');
 
         root.addEventListener('click', onClick);
+        root.addEventListener('keydown', function (e) {
+            var sec = e.target.classList && e.target.classList.contains('utm-card-head') && e.target.closest('.ush-sec');
+            if (sec && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                toggleSection(e.target);
+            }
+        });
         document.addEventListener('click', function (e) {
             if (menu && !root.contains(e.target)) {
                 closeMenu();
@@ -329,6 +340,7 @@
                 S.alerts = d;
                 renderAlerts();
                 renderStats();
+                renderTop();
             }
         });
     }
@@ -400,6 +412,177 @@
         renderLists();
         renderCountries();
         renderForms();
+        renderSummaries();
+        renderTop();
+    }
+
+    /* ------------------------------------------------------------ settings sections and the status card */
+    var SECTIONS = ['lists', 'vpn', 'countries', 'allow', 'keys'];
+
+    function sections() {
+        // the side column becomes Settings: each card folds, and says how it is set while folded
+        SECTIONS.forEach(function (name) {
+            var c = q(name + '-card');
+            if (!c || c.classList.contains('ush-sec')) {
+                return;
+            }
+            c.classList.add('ush-sec');
+            var head = c.querySelector('.utm-card-head');
+            head.setAttribute('role', 'button');
+            head.setAttribute('tabindex', '0');
+            head.setAttribute('aria-expanded', 'false');
+            head.insertAdjacentHTML('beforeend', '<span class="ush-sec-sum" data-ush="' + name + '-sum"></span><i class="fa fa-chevron-down ush-sec-chev" aria-hidden="true"></i>');
+        });
+        var cols = root.querySelectorAll('.ush-grid > .ush-col');
+        if (cols.length === 2) {
+            cols[0].classList.add('ush-main');
+            cols[1].classList.add('ush-side');
+        }
+    }
+
+    function toggleSection(head, open) {
+        var c = head.closest('.ush-sec');
+        open = open === undefined ? !c.classList.contains('is-open') : open;
+        c.classList.toggle('is-open', open);
+        head.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+
+    function renderSummaries() {
+        var s = S.settings;
+        if (!s) {
+            return;
+        }
+        var lists = s.feeds.filter(function (f) {
+            return f !== 'vpn';
+        }).length;
+        var allows = ((S.status || {}).allows || []).length + (s.allow || []).length;
+        var sums = {
+            lists: s.enabled ? lists + ' on' : 'off',
+            vpn: s.enabled && s.feeds.indexOf('vpn') !== -1 ? 'blocked' : 'off',
+            countries: s.countries.length ? s.countries.length + ' blocked' : 'none',
+            allow: allows ? allows + ' allowed' : 'none',
+            keys: s.vtkey || s.abuseipdbkey ? 'set' : 'not set'
+        };
+        Object.keys(sums).forEach(function (k) {
+            var el = q(k + '-sum');
+            if (el && el.textContent !== sums[k]) {
+                el.textContent = sums[k];
+            }
+        });
+    }
+
+    var top = document.getElementById('ush-top');
+    var PRESETS = [
+        { id: 'home', icon: 'fa-house', name: 'Home', level: 'balanced', extras: ['scams', 'popups'] },
+        { id: 'gaming', icon: 'fa-gamepad', name: 'Gaming', level: 'light', extras: ['scams'] },
+        { id: 'family', icon: 'fa-users', name: 'Family', level: 'balanced', extras: ['scams', 'popups', 'gambling', 'adult'] },
+        { id: 'strict', icon: 'fa-lock', name: 'Strict', level: 'strict', extras: null }
+    ];
+
+    function presetOf(p, avail) {
+        if (!p || p.provider !== 'unbound') {
+            return '';
+        }
+        var have = (p.extras || []).slice().sort().join(',');
+        var hit = PRESETS.filter(function (x) {
+            var want = (x.extras || avail).filter(function (e) {
+                return avail.indexOf(e) !== -1;
+            }).sort().join(',');
+            return x.level === p.level && want === have && p.gaming;
+        })[0];
+        return hit ? hit.id : 'custom';
+    }
+
+    function renderTop() {
+        if (!top || !S.settings) {
+            return;
+        }
+        var s = S.settings;
+        var st = S.status || {};
+        var today = st.stats ? Object.keys(st.stats.today || {}).reduce(function (a, k) { return a + (st.stats.today[k] || 0); }, 0) : 0;
+        var al = S.alerts || {};
+        var pv = S.privacy;
+        var avail = (S.privacyInfo && S.privacyInfo.extras) || [];
+        var cur = presetOf(pv, avail);
+        var bits = [num(today) + ' blocked today', plural(al.unseen || 0, 'new alert', 'new alerts')];
+        if (al.requests) {
+            bits.push(plural(al.requests, 'request', 'requests') + ' waiting');
+        }
+        var html = '<div class="ush-top-row"><i class="fa ' + (s.enabled ? 'fa-shield-halved is-on' : 'fa-shield is-off') + ' ush-top-icon" aria-hidden="true"></i>' +
+            '<div class="ush-top-text"><b>' + esc(s.enabled ? 'Protected' : 'Shield is off') + '</b><small>' + esc(bits.join(' · ')) + '</small></div>' +
+            '<label class="ush-switch" title="Shield on or off"><input type="checkbox" data-ush-top="enabled"' + (s.enabled ? ' checked' : '') + '><span></span></label></div>';
+        if (pv && pv.provider === 'adguard') {
+            html += '<p class="utm-muted ush-top-note">Blocking levels are managed in AdGuard Home.</p>';
+        } else if (pv) {
+            html += '<div class="ush-presets" role="radiogroup" aria-label="Protection preset">' + PRESETS.map(function (x) {
+                return '<button type="button" role="radio" aria-checked="' + (cur === x.id) + '" class="ush-preset' + (cur === x.id ? ' is-on' : '') +
+                    '" data-ush-preset="' + x.id + '"><i class="fa ' + x.icon + '" aria-hidden="true"></i> ' + esc(x.name) + '</button>';
+            }).join('') + '</div>' + (cur === 'custom' ? '<p class="utm-muted ush-top-note">Custom: your own choice of lists in Privacy.</p>' :
+                pv.provider === 'off' ? '<p class="utm-muted ush-top-note">Ad and tracker blocking is off: pick one to switch it on.</p>' : '') +
+                '<div class="ush-msg" data-ush-top="msg"></div>';
+        }
+        if (top.__html !== html) {
+            top.innerHTML = html;
+            top.__html = html;
+        }
+    }
+
+    function loadPrivacy() {
+        return fetchJson('/api/unisense/privacy/get').then(function (d) {
+            if (d && d.settings) {
+                S.privacy = d.settings;
+                S.privacyInfo = d.info;
+                renderTop();
+            }
+        });
+    }
+
+    function applyPreset(id) {
+        var x = PRESETS.filter(function (p) {
+            return p.id === id;
+        })[0];
+        var avail = (S.privacyInfo && S.privacyInfo.extras) || [];
+        var body = { level: x.level, gaming: '1', extras: (x.extras || avail).filter(function (e) {
+            return avail.indexOf(e) !== -1;
+        }) };
+        if (!S.privacy || S.privacy.provider === 'off') {
+            body.provider = 'unbound';
+        }
+        var before = S.privacy;
+        S.privacy = Object.assign({}, S.privacy, body, { provider: body.provider || S.privacy.provider, gaming: true });
+        renderTop();                       // show the choice at once
+        post('/api/unisense/privacy/set', { privacy: body }).then(function (r) {
+            var m = top.querySelector('[data-ush-top="msg"]');
+            if (r && r.result === 'saved') {
+                S.privacy = r.settings;
+                renderTop();
+                m = top.querySelector('[data-ush-top="msg"]');
+                if (m) {
+                    m.textContent = x.name + ' applied. Unbound picks it up in a few seconds.';
+                    m.className = 'ush-msg is-ok';
+                }
+            } else {
+                S.privacy = before;
+                renderTop();
+                window.alert((r && (r.message || r.error)) || 'Could not apply the preset.');
+            }
+        });
+    }
+
+    if (top) {
+        top.addEventListener('click', function (e) {
+            var b = e.target.closest && e.target.closest('[data-ush-preset]');
+            if (b) {
+                applyPreset(b.getAttribute('data-ush-preset'));
+            }
+        });
+        top.addEventListener('change', function (e) {
+            if (e.target.getAttribute('data-ush-top') === 'enabled') {
+                var sw = q('enabled');           // the same switch as in Settings: one way to save it
+                sw.checked = e.target.checked;
+                sw.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        });
     }
 
     function renderHead() {
@@ -461,7 +644,7 @@
         var today = st.stats.today;
         var week = st.stats.week;
         var inK = ['country-in', 'threat-in', 'scanner-in'];
-        var outK = ['country-out', 'threat-out'];
+        var outK = ['country-out', 'threat-out', 'vpn-out', 'vpnport-out'];
         var sum = function (o, ks) {
             return ks.reduce(function (a, k) { return a + (o[k] || 0); }, 0);
         };
@@ -492,6 +675,22 @@
             setHtml(q('lists'), '<div class="utm-empty">…</div>');
             return;
         }
+        var vpn = feeds.filter(function (f) {
+            return f.id === 'vpn';
+        })[0];
+        var vpnOn = s.feeds.indexOf('vpn') !== -1;
+        var vin = root.querySelector('[data-ush-feed="vpn"]');
+        if (vin) {
+            vin.checked = vpnOn;
+            vin.disabled = !s.enabled;
+        }
+        vpn = vpn || {};
+        setHtml(q('vpn'), '<p class="utm-muted">' + (!s.enabled ? esc(t('vpnNeeds', 'Switch Shield on first.')) : vpnOn ?
+            esc((vpn.entries ? num(vpn.entries) + ' VPN networks blocked' : 'Downloading the list…') + (vpn.updated ? ' · updated ' + ago(vpn.updated) : '')) :
+            esc(t('vpnOff', 'Off: VPN apps work as normal.'))) + '</p>');
+        feeds = feeds.filter(function (f) {
+            return f.id !== 'vpn';
+        });
         setHtml(q('lists'), '<ul class="ush-feeds' + (s.enabled ? '' : ' is-off') + '">' + feeds.map(function (f) {
             var on = s.feeds.indexOf(f.id) !== -1;
             var meta = [];
@@ -506,7 +705,7 @@
                 (s.enabled ? '' : ' disabled') + '><span></span></label>' +
                 '<span class="ush-feed-body"><span class="ush-feed-name"><a href="' + esc(f.home) + '" target="_blank" rel="noopener">' + esc(f.name) + '</a>' +
                 '<span class="ush-tag ' + (f.kind === 'threat' ? 'is-both' : 'is-in') + '">' +
-                esc(f.kind === 'threat' ? t('both', 'Both ways') : t('inbound', 'Inbound only')) + '</span>' +
+                esc(f.kind === 'threat' ? t('both', 'Both ways') : f.kind === 'vpn' ? t('yourdevices', 'Your devices') : t('inbound', 'Inbound only')) + '</span>' +
                 (f['default'] ? '' : '<span class="ush-tag">optional</span>') + '</span>' +
                 '<small>' + esc(f.about) + '</small>' +
                 (meta.length ? '<small class="ush-feed-meta">' + esc(meta.join(' · ')) + '</small>' : '') +
@@ -1002,6 +1201,11 @@
     }
 
     function onClick(e) {
+        var sec = e.target.closest && e.target.closest('.ush-sec > .utm-card-head');
+        if (sec && !(e.target.closest('label, a, input, button'))) {
+            toggleSection(sec);
+            return;
+        }
         var ab = e.target.closest && e.target.closest('[data-ush-allow]');
         if (ab) {
             if (menu && menu.__ip === ab.getAttribute('data-ush-allow')) {
@@ -1106,7 +1310,8 @@
 
     /* ------------------------------------------------------------- start */
     build();
-    Promise.all([load(), loadHits(), loadAlerts()]).then(function () {
+    sections();
+    Promise.all([load(), loadHits(), loadAlerts(), loadPrivacy()]).then(function () {
         poll();
         var m = /[#&]check=([0-9a-fA-F:.]+)/.exec(location.hash);
         if (m) {
