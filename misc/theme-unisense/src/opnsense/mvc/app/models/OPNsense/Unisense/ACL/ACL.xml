@@ -18,6 +18,7 @@
         <patterns>
             <pattern>ui/unisense/shield*</pattern>
             <pattern>api/unisense/shield/*</pattern>
+            <pattern>api/unisense/profiles/*</pattern>
             <pattern>ui/unisense/privacy*</pattern>
             <pattern>api/unisense/privacy/*</pattern>
         </patterns>

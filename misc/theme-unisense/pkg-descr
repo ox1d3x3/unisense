@@ -26,8 +26,18 @@ through Unbound's blocklists (or a connected AdGuard Home), keeps game
 services working, stops devices from going around it, and shows a block page
 where people can ask for a site to be unblocked.
 
+Device profiles add stricter browsing, a bedtime or a pause for chosen
+devices, new devices can be quarantined, and notifications go out by ntfy
+or email.
+
 Plugin Changelog
 ================
+
+1.9
+
+* Shield: device profiles (stricter browsing, bedtime, pause)
+* Shield: new-device alerts with quarantine
+* Notifications by ntfy and email
 
 1.8
 

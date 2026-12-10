@@ -2,8 +2,9 @@
  * UniSense for OPNsense — Lobby: Shield, tabs and unblock requests
  * (c) Ox1d3x3 — BSD 2-Clause License
  *
- * Shield's page has three tabs: Overview (shield.js), Privacy (privacy.js,
- * started the first time its tab opens) and Requests: what people asked for
+ * Shield's page has five tabs: Overview (shield.js), Privacy (privacy.js,
+ * started the first time its tab opens), Profiles (profiles.js), Settings and
+ * Requests: what people asked for
  * from the block page, to approve for a while or for good, or decline.
  *
  * Data: /api/unisense/shield/requests, /api/unisense/shield/request.
@@ -105,6 +106,18 @@
         }
         if (name === 'requests') {
             load();
+        }
+        if (name === 'profiles' && U.profilesShow) {
+            U.profilesShow();
+        }
+        // new devices belong to Overview, notifications to Settings
+        var nd = document.getElementById('upr-new');
+        if (nd) {
+            nd.classList.toggle('is-off', name !== 'overview');
+        }
+        var nf = document.getElementById('upr-notify');
+        if (nf) {
+            nf.classList.toggle('is-off', name !== 'settings');
         }
         if (push) {
             history.replaceState(null, '', name === 'overview' ? location.pathname : '#' + name);

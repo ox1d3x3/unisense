@@ -1,0 +1,62 @@
+/*
+ * UniSense for OPNsense — Lobby: Shield, device profiles, new devices and notifications
+ * (c) Ox1d3x3 — BSD 2-Clause License
+ *
+ * Builds on trafficmap.css and shield.css (cards, switches, chips, menus).
+ */
+.upr-newbox[hidden], .upr-newbox.is-off, .upr-notifybox.is-off { display: none; }
+.upr-newbox { margin-bottom: 16px; }
+.upr-notifybox { max-width: 900px; margin-top: 16px; }
+.upr .ush-card + .ush-card { margin-top: 16px; }
+/* card bodies: the same 16px inset as Shield's own cards */
+.upr .ush-card, .upr-newcard, .upr-notify { padding-bottom: 14px; }
+.upr .ush-card > :not(.utm-card-head):not(.ush-help),
+.upr-newcard > :not(.utm-card-head):not(.ush-help),
+.upr-notify > :not(.utm-card-head):not(.ush-help) { margin-left: 16px; margin-right: 16px; }
+.upr .ush-card > .utm-card-head + :not(.ush-help), .upr .ush-card > .ush-help + * , .upr-newcard > .ush-help + *,
+.upr-notify > .ush-help + * { margin-top: 12px; }
+.upr .ush-card > .ush-msg:empty { margin: 0; }
+.upr .utm-card-head > .btn { margin-left: auto; }
+.upr-prof { overflow: visible; }      /* the Pause menu opens below the card */
+
+.upr-st { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.upr-st.is-on { background: var(--utm-ok-soft); color: color-mix(in srgb, var(--utm-ok) 70%, var(--utm-heading)); }
+.upr-st.is-paused { background: var(--utm-warn-soft); color: var(--utm-warn-text); }
+.upr-st.is-bed { background: var(--utm-accent-soft); color: var(--utm-accent); }
+.upr-devs { margin-bottom: 8px; }
+.upr-rules { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--utm-text-2); font-size: 13px; }
+.upr-rules .fa { color: var(--utm-text-3); }
+.upr-dot { color: var(--utm-text-3); }
+.upr-acts { flex-wrap: wrap; margin-top: 12px; }
+.upr .btn.upr-danger, .upr-newbox .btn.upr-danger { color: var(--utm-crit-text); }
+
+.upr-line { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--utm-line); }
+.upr-line:first-of-type { border-top: 0; }
+.upr-line .utm-dev { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.upr-line .utm-dev small { color: var(--utm-text-3); font-size: 11.5px; overflow-wrap: anywhere; }
+.upr-line .usr-act { display: inline-flex; gap: 6px; flex: none; }
+
+.upr-picker { max-height: 280px; overflow-y: auto; margin-top: 6px; border: 1px solid var(--utm-line); border-radius: 10px; }
+.upr-pick { display: flex; align-items: center; gap: 10px; margin: 0; padding: 8px 12px; border-top: 1px solid var(--utm-line); font-weight: 400; cursor: pointer; }
+.upr-pick:first-child { border-top: 0; }
+.upr-pick:hover { background: var(--utm-surface-2); }
+.upr-pick span { display: flex; flex-direction: column; min-width: 0; }
+.upr-pick b { color: var(--utm-heading); font-weight: 600; }
+.upr-pick small { color: var(--utm-text-3); font-size: 11.5px; }
+.upr-pick input, .upr-opt input { flex: none; margin: 0; accent-color: var(--utm-accent); }
+
+.upr-opt { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 12px; font-weight: 400; cursor: pointer; }
+.upr-opt input { margin-top: 3px; }
+.upr-opt span { display: flex; flex-direction: column; gap: 2px; }
+.upr-opt b { color: var(--utm-heading); font-weight: 600; }
+.upr-opt small { color: var(--utm-text-3); font-size: 12px; }
+.upr-times { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 24px; margin-bottom: 12px; padding-left: 24px; }
+.upr-times[hidden] { display: none; }
+.upr-times > div { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.upr-tlabel { grid-column: 1 / -1; margin-bottom: 6px; color: var(--utm-text-2); font-size: 12.5px; font-weight: 600; }
+.upr-time { margin-bottom: 0; }
+
+.upr-ev { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0 20px; }
+.upr-h { margin: 14px 0 10px; color: var(--utm-heading); font-size: 14px; font-weight: 600; }
+.upr-h small { font-size: 12px; font-weight: 400; }
+.upr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 16px; }

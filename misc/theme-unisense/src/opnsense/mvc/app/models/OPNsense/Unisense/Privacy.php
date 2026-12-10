@@ -333,6 +333,82 @@ class Privacy extends BaseModel
      * apply what a save changed (dnsbl stats filter nat vip blockpage), one at a time:
      * Shield and the GUI run this in the background so a click never waits for Unbound
      */
+    /** the extra lists a profile's stricter browsing adds (those this core knows are used) */
+    const PROFILE_EXTRAS = ['adult', 'gambling', 'social', 'bypass'];
+
+    /**
+     * One more blocklist policy per profile with stricter browsing, for its devices' current
+     * addresses only (Unbound blocks a name when any policy for that client lists it, so a
+     * profile can only add blocks). Addresses come from profiles.py, which re-syncs when they change.
+     */
+    private function syncProfiles($remove, $provider, &$ids, &$res, $unbound)
+    {
+        $want = [];
+        if (!$remove && $provider === 'unbound' && class_exists('\OPNsense\Unisense\Profiles')) {
+            $profiles = new Profiles();
+            $addrs = Profiles::addresses();
+            $known = array_keys($unbound->dnsbl->blocklist->getTemplateNode()->type->getNodeData());
+            $codes = $this->listCodes($unbound);
+            foreach (self::PROFILE_EXTRAS as $x) {
+                $codes = array_merge($codes, self::EXTRAS[$x]);
+            }
+            $codes = array_values(array_intersect(array_unique($codes), $known));
+            $allow = array_map([self::class, 'pattern'], array_merge(self::CONNECTIVITY, self::GAMING,
+                self::csv($this->allow), self::approvedDomains()));
+            foreach ($profiles->strictProfiles() as $uuid => $p) {
+                $ips = [];
+                foreach ($p['macs'] as $mac) {
+                    $ips = array_merge($ips, $addrs[strtolower($mac)] ?? []);
+                }
+                $ips = array_values(array_unique($ips));
+                sort($ips);
+                /* Unbound wants one address family per policy: IPv4 here, IPv6 (when there is any) in a second one */
+                $v6 = array_values(array_filter($ips, function ($ip) {
+                    return strpos($ip, ':') !== false;
+                }));
+                $v4 = array_values(array_diff($ips, $v6));
+                foreach (['prof-' => $v4, 'prof6-' => $v6] as $prefix => $list) {
+                    if ($prefix === 'prof6-' && !count($list)) {
+                        continue;
+                    }
+                    $want[$prefix . $uuid] = [
+                        /* no address known yet: off (a policy without addresses would cover everyone) */
+                        'enabled' => count($list) ? '1' : '0',
+                        'type' => implode(',', $codes),
+                        'allowlists' => implode(',', $allow),
+                        'wildcards' => '',
+                        'source_nets' => implode(',', $list),
+                        'description' => 'UniSense profile: ' . $p['name'] . ($prefix === 'prof6-' ? ' (IPv6)' : ''),
+                        'address' => $this->blockPageWanted($remove) ? (string)$this->bp_address : '',
+                    ];
+                }
+            }
+        }
+        foreach ($ids as $k => $uuid) {
+            if ((strpos($k, 'prof-') === 0 || strpos($k, 'prof6-') === 0) && !isset($want[$k])) {
+                $unbound->dnsbl->blocklist->del($uuid);
+                unset($ids[$k]);
+                $res['dnsbl'] = true;
+            }
+        }
+        foreach ($want as $k => $w) {
+            $node = isset($ids[$k]) ? $unbound->getNodeByReference('dnsbl.blocklist.' . $ids[$k]) : null;
+            if ($node === null) {
+                $node = $unbound->dnsbl->blocklist->Add();
+                $ids[$k] = $node->getAttribute('uuid');
+                $node->setNodes($w);
+                $res['dnsbl'] = true;
+                continue;
+            }
+            foreach ($w as $f => $v) {
+                if ((string)$node->$f !== $v) {
+                    $node->$f = $v;
+                    $res['dnsbl'] = true;
+                }
+            }
+        }
+    }
+
     public static function applyChanges(array $flags)
     {
         $lock = fopen('/tmp/unisense-privacy-apply.lock', 'a+');
@@ -519,6 +595,7 @@ class Privacy extends BaseModel
                 }
             }
         }
+        $this->syncProfiles($remove, $provider, $ids, $res, $unbound);
         if ($provider === 'unbound' && (string)$unbound->general->stats !== '1') {
             /* the dashboard reads Unbound's own query statistics */
             $unbound->general->stats = '1';

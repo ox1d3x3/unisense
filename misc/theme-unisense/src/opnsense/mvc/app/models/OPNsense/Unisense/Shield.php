@@ -52,6 +52,7 @@ class Shield extends BaseModel
         'unisense_threats' => 'UniSense Shield: botnet and criminal networks',
         'unisense_scanners' => 'UniSense Shield: scanners and attackers (inbound)',
         'unisense_vpn' => 'UniSense Shield: VPN services (your devices)',
+        'unisense_paused' => 'UniSense: paused, bedtime and quarantined devices',
     ];
 
     /*
@@ -69,6 +70,8 @@ class Shield extends BaseModel
         'scanner-in' => ['unisense_scanners', 'source_net', 'block', 'UniSense Shield: scanner lists (from the Internet)'],
         'vpn-out' => ['unisense_vpn', 'destination_net', 'reject', 'UniSense Shield: VPN services (your devices)'],
         'vpnport-out' => ['unisense_vpn_ports', 'destination_port', 'reject', 'UniSense Shield: VPN ports (your devices)'],
+        /* filled every minute by profiles.py: these devices still reach the firewall (DNS, the block page) */
+        'pause-out' => ['unisense_paused', 'source_net', 'reject', 'UniSense: paused devices (no Internet)'],
     ];
 
     /**
@@ -91,6 +94,9 @@ class Shield extends BaseModel
      */
     public function wanted($kind)
     {
+        if ($kind === 'pause-out') {
+            return true;   // an empty table matches nothing
+        }
         if (strpos($kind, 'country') === 0) {
             return trim((string)$this->countries) !== '';
         }
@@ -205,9 +211,10 @@ class Shield extends BaseModel
                 'ipprotocol' => 'inet46',
                 'protocol' => $field === 'destination_port' ? 'TCP/UDP' : 'any',
                 'source_net' => $field === 'source_net' ? $table : 'any',
-                'destination_net' => $field === 'destination_net' ? $table : 'any',
+                'destination_net' => $field === 'destination_net' ? $table : ($kind === 'pause-out' ? '(self)' : 'any'),
+                'destination_not' => $kind === 'pause-out' ? '1' : '0',
                 'destination_port' => $field === 'destination_port' ? $table : '',
-                'log' => '1',
+                'log' => $kind === 'pause-out' ? '0' : '1',
                 'description' => $descr,
             ];
             $uuid = $ids[$kind] ?? null;
@@ -219,7 +226,7 @@ class Shield extends BaseModel
                 $changed = true;
             } else {
                 // only what Shield decides; anything else the user changed stays
-                foreach (['enabled', 'action', 'source_net', 'destination_net', 'destination_port', 'protocol'] as $key) {
+                foreach (['enabled', 'action', 'source_net', 'destination_net', 'destination_not', 'destination_port', 'protocol'] as $key) {
                     if ((string)$node->$key !== $want[$key]) {
                         $node->$key = $want[$key];
                         $changed = true;

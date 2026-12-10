@@ -148,7 +148,10 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - IP-to-country data is downloaded to the firewall and refreshed daily at 01:00 — lookups never leave your network
 
 **Shield** (Lobby → Shield)
-- **One clean page**: a status card (protected or not, blocked today, new alerts, waiting requests, one switch) with four presets, **Home**, **Gaming**, **Family** and **Strict**, then tabs: *Overview* (activity), *Privacy*, *Requests* and *Settings*, where every setting folds away and says how it is set
+- **One clean page**: a status card (protected or not, blocked today, new alerts, waiting requests, one switch) with four presets, **Home**, **Gaming**, **Family** and **Strict**, then tabs: *Overview* (activity), *Privacy*, *Profiles*, *Requests* and *Settings*, where every setting folds away and says how it is set
+- **Device profiles**: pick devices from the Network Map, then add **stricter browsing** (adult, gambling, social, VPN/proxy), a **bedtime** (school nights and weekends) or **pause** them (1 hour, until tomorrow, until you resume). Followed by MAC address, so new IPs change nothing
+- **New-device alerts**: a device UniSense has never seen shows on Overview: *It's mine* or *Quarantine* (no Internet)
+- **Notifications** to your phone ([ntfy](https://ntfy.sh)) and/or by email: bad-address alerts, unblock requests, new devices, at most one message per kind each hour
 - **Block VPN apps** (optional): known VPN networks and the usual VPN ports, with Xbox and PlayStation party chat left alone
 - **A Shield widget for the dashboard**: blocked today, new alerts and waiting requests
 - **Block countries** from the Traffic Map (one click on a country's connections) or the Shield page: connections from them are dropped and your devices get an instant refusal, so nothing hangs; open connections end straight away
@@ -327,7 +330,21 @@ Gaming-safe stays on in all four. Changing a setting yourself shows *Custom*. Ev
 
 **Security checkup.** A read-only look at a few settings that matter on a home firewall: HTTPS for the GUI, SSH root password login, private/bogon blocking on WAN, DNSSEC, a DNS blocklist for malware domains, the threat lists, and what is open to the whole Internet. Each item links to the page where it is set.
 
-Access is a separate privilege, **Lobby: Shield**. Uninstalling UniSense removes the Shield rules and aliases.
+**Profiles.** The *Profiles* tab groups devices you pick from the Network Map (for example the tablets your kids use). A profile can have:
+
+- **Stricter browsing:** on top of your home blocking, it also blocks adult sites, gambling, social media, and VPN or proxy apps, for those devices only. Gaming services and the phone/PC connectivity checks stay allowed. This needs Privacy's built-in blocking (Unbound): it is one more Unbound blocklist policy per profile, named **UniSense profile: …**, for the profile's addresses only.
+- **Bedtime:** no Internet between two times, with separate times for school nights (Sunday to Thursday) and weekends (Friday and Saturday). A window can run past midnight.
+- **Pause:** for 1 hour, until tomorrow morning (06:00), or until you resume.
+
+Devices are followed by their MAC address (ARP and NDP, every minute), so a new IP address changes nothing; DHCP reservations are not needed. A paused device stays on the Wi-Fi and can still reach the firewall itself (DNS, the block page), but nothing else, and its open connections are ended. This is one more floating rule, **UniSense: paused devices (no Internet)**, using the `unisense_paused` table.
+
+**New devices.** The first time it runs, UniSense learns the devices already on your network without alerting. After that, a device it has never seen shows in a *New devices* card on Overview: **It's mine**, or **Quarantine** (no Internet until you let it back on from the Profiles tab).
+
+**Notifications.** In *Settings → Notifications*: push to your phone with [ntfy](https://ntfy.sh) (a topic address, and an access token if your server needs one) and/or email over SMTP (STARTTLS, SSL/TLS or none). Choose what to hear about: a device tried to reach a known-bad address, someone asked to unblock a website, a new device joined. You get at most one message per kind each hour; more are grouped into the next one. *Send test* checks both channels. Passwords and tokens are never sent back to the browser.
+
+A cron job, **UniSense: device profiles, new devices and notifications**, runs every minute.
+
+Access is a separate privilege, **Lobby: Shield**. Uninstalling UniSense removes the Shield and profile rules, policies and aliases.
 
 ## Privacy
 

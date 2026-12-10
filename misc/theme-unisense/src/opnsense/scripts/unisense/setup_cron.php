@@ -52,6 +52,7 @@ const JOBS = [
     'unisense geoip update' => ['UniSense: update IP-to-country databases (Traffic Map)', '0', '1'],
     'unisense trafficmap sample' => ['UniSense: record Traffic Map history (every minute)', '*', '*'],
     'unisense shield update' => ['UniSense: refresh the Shield threat lists (every 15 minutes)', '*/15', '*'],
+    'unisense profiles tick' => ['UniSense: device profiles, new devices and notifications (every minute)', '*', '*'],
 ];
 
 function find_jobs($mdl)

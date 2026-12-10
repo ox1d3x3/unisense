@@ -1,0 +1,87 @@
+<model>
+    <mount>//OPNsense/unisense/profiles</mount>
+    <version>1.0.0</version>
+    <description>UniSense device profiles, new-device alerts and notifications</description>
+    <items>
+        <profiles>
+            <profile type="ArrayField">
+                <name type="TextField">
+                    <Required>Y</Required>
+                    <Mask>/^[^\x00-\x1f\x7f&lt;&gt;,]{1,40}$/u</Mask>
+                    <ValidationMessage>Use 1 to 40 characters (no &lt;, &gt; or commas).</ValidationMessage>
+                </name>
+                <!-- devices by MAC address, comma separated -->
+                <devices type="TextField">
+                    <Mask>/^(([0-9a-f]{2}:){5}[0-9a-f]{2}(,([0-9a-f]{2}:){5}[0-9a-f]{2}){0,63})?$/</Mask>
+                    <ValidationMessage>Choose devices from the Network Map.</ValidationMessage>
+                </devices>
+                <strict type="BooleanField">
+                    <Default>0</Default>
+                    <Required>Y</Required>
+                </strict>
+                <bedtime type="BooleanField">
+                    <Default>0</Default>
+                    <Required>Y</Required>
+                </bedtime>
+                <wd_from type="TextField"><Default>21:00</Default><Mask>/^([01][0-9]|2[0-3]):[0-5][0-9]$/</Mask><ValidationMessage>Use a time like 21:30.</ValidationMessage></wd_from>
+                <wd_to type="TextField"><Default>06:30</Default><Mask>/^([01][0-9]|2[0-3]):[0-5][0-9]$/</Mask><ValidationMessage>Use a time like 06:30.</ValidationMessage></wd_to>
+                <we_from type="TextField"><Default>22:30</Default><Mask>/^([01][0-9]|2[0-3]):[0-5][0-9]$/</Mask><ValidationMessage>Use a time like 22:30.</ValidationMessage></we_from>
+                <we_to type="TextField"><Default>08:00</Default><Mask>/^([01][0-9]|2[0-3]):[0-5][0-9]$/</Mask><ValidationMessage>Use a time like 08:00.</ValidationMessage></we_to>
+                <!-- 0 not paused, -1 until resumed, otherwise until this time (epoch) -->
+                <paused_until type="IntegerField">
+                    <Default>0</Default>
+                    <Required>Y</Required>
+                    <MinimumValue>-1</MinimumValue>
+                </paused_until>
+            </profile>
+        </profiles>
+        <!-- devices cut off from the Internet after a new-device alert -->
+        <quarantine type="TextField">
+            <Mask>/^(([0-9a-f]{2}:){5}[0-9a-f]{2}(,([0-9a-f]{2}:){5}[0-9a-f]{2})*)?$/</Mask>
+        </quarantine>
+        <newdevices type="BooleanField">
+            <Default>1</Default>
+            <Required>Y</Required>
+        </newdevices>
+        <!-- notifications -->
+        <ntfy_url type="TextField">
+            <Mask>/^(https?:\/\/[^\s"'&lt;&gt;]{3,250})?$/</Mask>
+            <ValidationMessage>Use the full topic address, like https://ntfy.sh/your-topic.</ValidationMessage>
+        </ntfy_url>
+        <ntfy_token type="TextField">
+            <Mask>/^[A-Za-z0-9_.:-]{0,128}$/</Mask>
+            <ValidationMessage>That does not look like an ntfy access token.</ValidationMessage>
+        </ntfy_token>
+        <smtp_host type="TextField">
+            <Mask>/^([A-Za-z0-9.-]{1,253})?$/</Mask>
+            <ValidationMessage>Use a host name, like smtp.gmail.com.</ValidationMessage>
+        </smtp_host>
+        <smtp_port type="IntegerField">
+            <Default>587</Default>
+            <MinimumValue>1</MinimumValue>
+            <MaximumValue>65535</MaximumValue>
+        </smtp_port>
+        <smtp_security type="OptionField">
+            <Default>starttls</Default>
+            <Required>Y</Required>
+            <OptionValues>
+                <starttls>STARTTLS</starttls>
+                <ssl>SSL/TLS</ssl>
+                <none>None</none>
+            </OptionValues>
+        </smtp_security>
+        <smtp_user type="TextField"><Mask>/^[^\s"'&lt;&gt;]{0,128}$/</Mask></smtp_user>
+        <smtp_pass type="TextField"><Mask>/^[^\r\n]{0,256}$/</Mask></smtp_pass>
+        <smtp_from type="TextField">
+            <Mask>/^([^\s@&lt;&gt;]+@[^\s@&lt;&gt;]+)?$/</Mask>
+            <ValidationMessage>Use an email address.</ValidationMessage>
+        </smtp_from>
+        <smtp_to type="TextField">
+            <Mask>/^([^\s@&lt;&gt;,]+@[^\s@&lt;&gt;,]+(,[^\s@&lt;&gt;,]+@[^\s@&lt;&gt;,]+){0,4})?$/</Mask>
+            <ValidationMessage>Use one to five email addresses, separated by commas.</ValidationMessage>
+        </smtp_to>
+        <ev_alerts type="BooleanField"><Default>1</Default><Required>Y</Required></ev_alerts>
+        <ev_requests type="BooleanField"><Default>1</Default><Required>Y</Required></ev_requests>
+        <ev_devices type="BooleanField"><Default>1</Default><Required>Y</Required></ev_devices>
+    </items>
+</model>

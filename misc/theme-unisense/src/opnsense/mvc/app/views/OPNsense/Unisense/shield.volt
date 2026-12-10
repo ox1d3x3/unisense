@@ -27,17 +27,20 @@
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/trafficmap.css') }}">
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/shield.css') }}">
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/privacy.css') }}">
+<link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/profiles.css') }}">
 
 <div id="ush-top" class="utm ush ush-top"></div>
 
 <nav class="ush-tabs" role="tablist" aria-label="{{ lang._('Shield') }}">
     <button type="button" role="tab" data-ush-tab="overview" aria-selected="true"><i class="fa fa-shield-halved"></i> {{ lang._('Overview') }}</button>
     <button type="button" role="tab" data-ush-tab="privacy" aria-selected="false"><i class="fa fa-user-shield"></i> {{ lang._('Privacy') }}</button>
+    <button type="button" role="tab" data-ush-tab="profiles" aria-selected="false"><i class="fa fa-user-group"></i> {{ lang._('Profiles') }}</button>
     <button type="button" role="tab" data-ush-tab="requests" aria-selected="false"><i class="fa fa-inbox"></i> {{ lang._('Requests') }} <span class="ush-tab-badge" data-ush-req-badge hidden></span></button>
     <button type="button" role="tab" data-ush-tab="settings" aria-selected="false"><i class="fa fa-sliders"></i> {{ lang._('Settings') }}</button>
 </nav>
 
 <section data-ush-pane="overview" role="tabpanel">
+<div id="upr-new" class="utm ush upr-newbox" hidden></div>
 <div id="ush" class="utm ush"
      data-t-on="{{ lang._('Protected') }}"
      data-t-off="{{ lang._('Threat lists off') }}"
@@ -80,6 +83,7 @@
      data-t-error="{{ lang._('Could not read Shield. Check your privileges or try again.') }}">
     <div class="utm-loading"><i class="fa fa-spinner fa-pulse fa-fw"></i></div>
 </div>
+<div id="upr-notify" class="utm ush upr-notifybox is-off"></div>
 </section>
 
 <section data-ush-pane="privacy" role="tabpanel" hidden>
@@ -107,6 +111,14 @@
 </div>
 </section>
 
+<section data-ush-pane="profiles" role="tabpanel" hidden>
+<div id="upr" class="utm ush upr"
+     data-t-title="{{ lang._('Profiles') }}"
+     data-t-help="{{ lang._('Group devices, for example the tablets your kids use. A profile can add stricter browsing, a bedtime with no Internet, and a pause button. Devices are followed by their hardware address, so a new IP address changes nothing.') }}"
+     data-t-none="{{ lang._('No profiles yet. Make one and pick its devices from the Network Map.') }}">
+    <div class="utm-loading"><i class="fa fa-spinner fa-pulse fa-fw"></i></div>
+</div>
+</section>
 <section data-ush-pane="requests" role="tabpanel" hidden>
 <div id="usr" class="utm ush usr"
      data-t-title="{{ lang._('Unblock requests') }}"
@@ -120,4 +132,5 @@
 
 <script src="{{ cache_safe('/ui/js/unisense/shield.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/privacy.js') }}"></script>
+<script src="{{ cache_safe('/ui/js/unisense/profiles.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/requests.js') }}"></script>

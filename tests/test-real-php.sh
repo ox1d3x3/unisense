@@ -72,7 +72,7 @@ chmod +x "$S/service" "$S/configctl"
 export UNISENSE_SERVICE="$S/service" UNISENSE_CONFIGCTL="$S/configctl"
 # the cron model validates commands against configd's action list; core
 # caches that list here until configd restarts (no socket here: never stale)
-printf '%s' '{"unisense geoip update": {"description": "UniSense: update IP-to-country databases (Traffic Map)"}, "unisense trafficmap sample": {"description": "UniSense: record Traffic Map history (every minute)"}, "unisense shield update": {"description": "UniSense: refresh the Shield threat lists (every 15 minutes)"}, "firmware poll": {"description": "Firmware update check"}}' \
+printf '%s' '{"unisense geoip update": {"description": "UniSense: update IP-to-country databases (Traffic Map)"}, "unisense trafficmap sample": {"description": "UniSense: record Traffic Map history (every minute)"}, "unisense shield update": {"description": "UniSense: refresh the Shield threat lists (every 15 minutes)"}, "unisense profiles tick": {"description": "UniSense: device profiles, new devices and notifications (every minute)"}, "firmware poll": {"description": "Firmware update check"}}' \
     > /var/lib/php/tmp/configdmodelfield.data
 SETUPCRON=/usr/local/opnsense/scripts/unisense/setup_cron.php
 SETTHEME=/usr/local/opnsense/scripts/unisense/settheme.php
@@ -224,20 +224,21 @@ out="$("$PHP" "$SETUPSHIELD" sync 2>&1)" || true
 t "aliases and rules created" '[ "$out" = changed ]' show
 st="$("$PHP" "$SETUPSHIELD" 2>&1)"
 t "three External aliases" 'printf "%s" "$st" | grep -q "\"unisense_geoblock\":\"external\",\"unisense_threats\":\"external\",\"unisense_scanners\":\"external\""' show
-t "five rules, all on" '[ "$(printf "%s" "$st" | grep -o "\"enabled\":true" | wc -l)" -eq 5 ]'
+t "six rules on (five Shield rules and the paused-devices rule)" '[ "$(printf "%s" "$st" | grep -o "\"enabled\":true" | wc -l)" -eq 6 ]'
 out="$(sh_ pf)"
 t "pf: drop countries from the Internet" 'printf "%s\n" "$out" | grep -E "^country-in block in log quick inet(46)? from \\\$unisense_geoblock to \\{any\\} label" >/dev/null' show
 t "pf: refuse your devices reaching them" 'printf "%s\n" "$out" | grep -E "^country-out block return in log quick inet(46)? from \\{any\\} to \\\$unisense_geoblock label" >/dev/null' show
 t "pf: threat lists both ways, scanners inbound only" 'printf "%s\n" "$out" | grep -qE "^threat-in block in .*from \\\$unisense_threats to \\{any\\}" && printf "%s\n" "$out" | grep -qE "^threat-out block return in .*to \\\$unisense_threats" && printf "%s\n" "$out" | grep -qE "^scanner-in block in .*from \\\$unisense_scanners to \\{any\\}" && ! printf "%s\n" "$out" | grep -q "to \\\$unisense_scanners"' show
-t "pf: every Shield rule labelled with its id (for the block counters)" '[ "$(printf "%s\n" "$out" | grep -v "^[a-z-]* #" | grep -c "label \"[0-9a-f-]\{36\}\"")" -eq 5 ]' show
+t "pf: every Shield rule labelled with its id (for the block counters)" '[ "$(printf "%s\n" "$out" | grep -v "^[a-z-]* #" | grep -c "label \"[0-9a-f-]\{36\}\"")" -eq 6 ]' show
+t "pf: paused devices refused everything but the firewall itself, not logged" 'printf "%s\n" "$out" | grep -qF "pause-out block return in quick inet from \$unisense_paused to {!(self)} label" && ! printf "%s\n" "$out" | grep -E "^pause-out" | grep -q " log "' show
 t "pf: VPN rules there but off until switched on" 'printf "%s\n" "$out" | grep -qE "^vpn-out # block return" && printf "%s\n" "$out" | grep -qE "^vpnport-out # block return in log quick inet proto \{tcp udp\} from \{any\} to \{any\} port \\\$unisense_vpn_ports"' show
 t "second sync changes nothing" '[ "$("$PHP" "$SETUPSHIELD" sync 2>&1)" = unchanged ]'
 sh_ set enabled 0 >/dev/null
 out="$("$PHP" "$SETUPSHIELD" sync 2>&1)"
 st="$("$PHP" "$SETUPSHIELD" 2>&1)"
-t "lists off: their rules off, country rules stay on" '[ "$out" = changed ] && [ "$(printf "%s" "$st" | grep -o "\"enabled\":true" | wc -l)" -eq 2 ]' show
+t "lists off: their rules off, country rules stay on" '[ "$out" = changed ] && [ "$(printf "%s" "$st" | grep -o "\"enabled\":true" | wc -l)" -eq 3 ]' show
 sh_ delrule country-out >/dev/null
-t "a deleted rule is put back" '[ "$("$PHP" "$SETUPSHIELD" sync 2>&1)" = changed ] && [ "$("$PHP" "$SETUPSHIELD" 2>&1 | grep -o "\"uuid\"" | wc -l)" -eq 7 ]'
+t "a deleted rule is put back" '[ "$("$PHP" "$SETUPSHIELD" sync 2>&1)" = changed ] && [ "$("$PHP" "$SETUPSHIELD" 2>&1 | grep -o "\"uuid\"" | wc -l)" -eq 8 ]'
 sh_ set feeds spamhaus,vpn enabled 1 >/dev/null
 "$PHP" "$SETUPSHIELD" sync >/dev/null 2>&1 || true
 out="$(sh_ pf)"
@@ -251,7 +252,7 @@ sh_ set feeds spamhaus,feodo,et,cins,dshield enabled 0 >/dev/null
 "$PHP" "$SETUPSHIELD" sync >/dev/null 2>&1 || true
 sh_ set countries "" >/dev/null
 "$PHP" "$SETUPSHIELD" sync >/dev/null 2>&1
-t "no countries: country rules off" '[ "$("$PHP" "$SETUPSHIELD" 2>&1 | grep -o "\"enabled\":true" | wc -l)" -eq 0 ]'
+t "no countries: country rules off (the paused-devices rule stays)" '[ "$("$PHP" "$SETUPSHIELD" 2>&1 | grep -o "\"enabled\":true" | wc -l)" -eq 1 ]'
 sh_ set countries CN >/dev/null
 "$PHP" "$SETUPSHIELD" sync >/dev/null 2>&1
 
@@ -408,6 +409,103 @@ t "AdGuard Home: DNS-over-TLS allowed only to that server" 'printf "%s" "$pf" | 
 pv set provider unbound >/dev/null
 "$PHP" "$SETUPPRIV" sync >/dev/null 2>&1 || true
 
+echo "Profiles: stricter browsing per device (real Unbound model)"
+export UNISENSE_PROFILES_DIR="$S/profiles"
+mkdir -p "$S/profiles"
+cat > "$S/prof.php" <<'PHP'
+<?php
+ini_set('display_errors', 'stderr');
+require_once('script/load_phalcon.php');
+use OPNsense\Core\Config;
+$m = new \OPNsense\Unisense\Profiles();
+$cmd = $argv[1];
+if ($cmd === 'add' || $cmd === 'valid') {
+    $n = $m->profiles->profile->Add();
+    $set = [];
+    for ($i = 2; $i + 1 < count($argv); $i += 2) {
+        $set[$argv[$i]] = $argv[$i + 1];
+    }
+    $n->setNodes($set);
+    $errs = [];
+    foreach ($m->performValidation() as $e) {
+        $errs[] = basename(str_replace('.', '/', $e->getField()));
+    }
+    if ($cmd === 'valid' || count($errs)) {
+        echo count($errs) ? 'invalid:' . implode(',', $errs) : 'valid', "\n";
+        exit(0);
+    }
+    $m->serializeToConfig();
+    Config::getInstance()->save();
+    echo $n->getAttribute('uuid'), "\n";
+} elseif ($cmd === 'del') {
+    $m->profiles->profile->del($argv[2]);
+    $m->serializeToConfig();
+    Config::getInstance()->save();
+    echo "deleted\n";
+} elseif ($cmd === 'policy') {
+    $p = new \OPNsense\Unisense\Privacy();
+    $u = new \OPNsense\Unbound\Unbound();
+    $id = $p->managedIds()[($argv[3] ?? 'prof-') . $argv[2]] ?? '';
+    $n = $id ? $u->getNodeByReference('dnsbl.blocklist.' . $id) : null;
+    echo json_encode($n === null ? null : ['enabled' => (string)$n->enabled, 'type' => (string)$n->type,
+        'src' => (string)$n->source_nets, 'allow' => (string)$n->allowlists, 'descr' => (string)$n->description,
+        'address' => (string)$n->address]), "\n";
+}
+PHP
+pr() { "$PHP" "$S/prof.php" "$@" 2>>"$S/priv.err"; }
+t "profile fields validated" '[ "$(pr valid name Kids devices aa:aa:aa:aa:aa:01 wd_from 21:00)" = valid ] && [ "$(pr valid name "<b>")" = invalid:name ] && [ "$(pr valid name Kids devices nope)" = invalid:devices ] && [ "$(pr valid name Kids wd_from 25:00)" = invalid:wd_from ]' show
+uuid="$(pr add name Kids devices aa:aa:aa:aa:aa:01,aa:aa:aa:aa:aa:02 strict 1)"
+out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
+pol="$(pr policy "$uuid")"
+t "no address known yet: the profile policy is there but off (it would cover everyone)" 'printf "%s" "$pol" | grep -q "\"enabled\":\"0\"" && printf "%s" "$pol" | grep -q "\"src\":\"\""' show
+printf '{"devices":{"aa:aa:aa:aa:aa:01":{"ips":{"10.0.0.50":1,"2001:db8::50":1}},"aa:aa:aa:aa:aa:02":{"ips":{"10.0.0.51":1,"bogus":1}}}}' > "$S/profiles/state.json"
+out="$("$PHP" "$SETUPPRIV" sync 2>&1)" || true
+pol="$(pr policy "$uuid")"
+pol6="$(pr policy "$uuid" prof6-)"
+t "addresses known: policy on, for those addresses only (one policy per IP family, as Unbound wants)" 'printf "%s" "$out" | grep -q dnsbl && printf "%s" "$pol" | grep -q "\"enabled\":\"1\"" && printf "%s" "$pol" | grep -qF "\"src\":\"10.0.0.50,10.0.0.51\"" && printf "%s" "$pol6" | grep -qF "\"src\":\"2001:db8::50\"" && printf "%s" "$pol6" | grep -q "(IPv6)"' show
+t "stricter: home lists plus adult, gambling and VPN/proxy (social where the core has it)" 'printf "%s" "$pol" | grep -q "hgz011" && printf "%s" "$pol" | grep -q "oisd2" && printf "%s" "$pol" | grep -q "hgz019" && printf "%s" "$pol" | grep -q "hgz014"' show
+t "games and connectivity checks stay allowed; same block page" 'printf "%s" "$pol" | grep -q "xboxlive" && printf "%s" "$pol" | grep -q "allawnos" && printf "%s" "$pol" | grep -q "\"descr\":\"UniSense profile: Kids\""' show
+t "second sync changes nothing" '[ "$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")" = unchanged ]'
+pr del "$uuid" >/dev/null
+out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
+t "profile deleted: its policies go too" 'printf "%s" "$out" | grep -q dnsbl && [ "$(pr policy "$uuid")" = null ] && [ "$(pr policy "$uuid" prof6-)" = null ] && ! grep -q "UniSense profile: Kids" /conf/config.xml' show
+uuid="$(pr add name Teens devices aa:aa:aa:aa:aa:01 strict 1)"
+"$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+
+echo "Profiles API controller (real models, configd stand-in)"
+cat > "$S/prapi.php" <<'PHP'
+<?php
+ini_set('display_errors', 'stderr');
+require_once('script/load_phalcon.php');
+$c = new \OPNsense\Unisense\Api\ProfilesController();
+$change = new ReflectionMethod($c, 'change');
+$change->setAccessible(true);
+$r = $change->invoke($c, function ($m) {
+    $n = $m->profiles->profile->Add();
+    $n->setNodes(['name' => 'Kids', 'devices' => 'aa:aa:aa:aa:aa:03', 'bedtime' => '1']);
+    return null;
+}, 't');
+echo $r['result'], ' ', count($r['settings']['profiles']), ' ', json_encode(end($r['settings']['profiles'])['bedtime']), "\n";
+$r = $change->invoke($c, function ($m) {
+    $m->setNodes(['ntfy_url' => 'https://ntfy.sh/unisense-test', 'smtp_pass' => 'secret1', 'smtp_to' => 'a@example.com']);
+    return null;
+}, 't');
+echo $r['result'], ' ', json_encode($r['settings']['notify']['smtp_pass']), ' ', $r['settings']['notify']['ntfy_url'], "\n";
+$r = $change->invoke($c, function ($m) {
+    $m->setNodes(['ntfy_url' => 'javascript:alert(1)']);
+    return null;
+}, 't');
+echo $r['result'], ' ', implode(',', array_keys($r['validations'] ?? [])), "\n";
+PHP
+sh_ delrule pause-out >/dev/null
+: > "$S/configd.log"
+out="$("$PHP" "$S/prapi.php" 2>>"$S/priv.err")" || true
+t "profile saved through the controller" '[ "$(printf "%s\n" "$out" | sed -n 1p)" = "saved 2 true" ]' show
+t "the paused-devices rule is put back when missing, and the firewall reloaded" '"$PHP" "$SETUPSHIELD" 2>&1 | grep -q "\"pause-out\":{" && grep -q "^filter reload" "$S/configd.log"' show
+t "the tick runs in the background after a save" 'grep -q "unisense profiles tick" "$S/configd.log"' show
+t "email password saved, never sent back" '[ "$(printf "%s\n" "$out" | sed -n 2p)" = "saved true https://ntfy.sh/unisense-test" ] && grep -q "<smtp_pass>secret1</smtp_pass>" /conf/config.xml' show
+t "a bad ntfy address refused" '[ "$(printf "%s\n" "$out" | sed -n 3p)" = "failed profiles.ntfy_url" ]' show
+
 echo "Block page (real Vip / Filter / Unbound / NAT models)"
 # a real firewall has the loopback interface and, here, a CA with its key
 grep -q "<lo0>" /conf/config.xml || sed -i 's:</interfaces>:<lo0><internal_dynamic>1</internal_dynamic><descr>Loopback</descr><enable>1</enable><if>lo0</if><ipaddr>127.0.0.1</ipaddr><subnet>8</subnet><type>none</type><virtual>1</virtual></lo0></interfaces>:' /conf/config.xml
@@ -470,7 +568,8 @@ out="$(UNISENSE_PREFIX=/ UNISENSE_PHP="$PHP" sh install.sh --uninstall --yes 2>&
 t "uninstall finishes without warnings" '! printf "%s" "$out" | grep -q -E "^ ! |Fatal|Warning|Deprecated"' show
 t "theme switched back to opnsense" '[ "$(theme)" = opnsense ]'
 t "device labels kept in config" 'grep -q "Kitchen speaker" /conf/config.xml'
-t "cron jobs removed" '! grep -q "unisense geoip update" /conf/config.xml && ! grep -q "unisense trafficmap sample" /conf/config.xml && ! grep -q "unisense shield update" /conf/config.xml'
+t "cron jobs removed" '! grep -q "unisense geoip update" /conf/config.xml && ! grep -q "unisense trafficmap sample" /conf/config.xml && ! grep -q "unisense shield update" /conf/config.xml && ! grep -q "unisense profiles tick" /conf/config.xml'
+t "profile policies removed" '! grep -q "UniSense profile:" /conf/config.xml'
 t "Privacy policy and rules removed" '! grep -q "UniSense Privacy" /conf/config.xml || ! grep -q "<description>UniSense Privacy</description>" /conf/config.xml'
 t "block page address, rules and unblock name removed" '! grep -q "UniSense block page" /conf/config.xml && ! grep -q "UniSense: block page" /conf/config.xml && ! grep -q "UniSense: unblock requests" /conf/config.xml'
 t "Shield rules and aliases removed" '! grep -q "<name>unisense_" /conf/config.xml && ! grep -q "UniSense Shield: blocked countries (" /conf/config.xml && ! grep -q "unisense_geoblock" /conf/config.xml'

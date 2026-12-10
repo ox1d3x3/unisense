@@ -18,7 +18,7 @@ import time
 import xml.etree.ElementTree as ET
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 HERE = Path(__file__).resolve().parent
 PLUGIN_WWW = HERE.parents[1] / 'misc/theme-unisense/src/opnsense/www'
@@ -264,6 +264,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.privacy_api(path[len('/api/unisense/privacy/'):])
         if path.startswith('/api/unisense/shield/'):
             return self.shield_api(path[len('/api/unisense/shield/'):])
+        if path.startswith('/api/unisense/profiles/'):
+            return self.profiles_api(path[len('/api/unisense/profiles/'):])
         if path.startswith('/api/unisense/networkmap/'):
             return self.labels_api(path[len('/api/unisense/networkmap/'):])
         if path in NOT_FOUND:
@@ -751,6 +753,81 @@ class Handler(SimpleHTTPRequestHandler):
         if action == 'gaming':
             return self._json({'ok': True, 'added': 31})
         return self._json({'ok': False, 'error': 'unknown action'})
+
+    PR = {
+        'profiles': [{'uuid': '7a1c0000-0000-4000-8000-000000000001', 'name': 'Kids', 'paused_until': 0,
+                      'devices': ['3c:5a:b4:77:88:99', '8c:85:90:00:00:09'], 'strict': True, 'bedtime': True,
+                      'wd_from': '21:00', 'wd_to': '06:30', 'we_from': '22:30', 'we_to': '08:00'}],
+        'quarantine': [],
+        'notify': {'newdevices': True, 'ntfy_url': 'https://ntfy.sh/x1wall-demo', 'ntfy_token': False, 'smtp_host': '',
+                   'smtp_port': '587', 'smtp_security': 'starttls', 'smtp_user': '', 'smtp_pass': False, 'smtp_from': '',
+                   'smtp_to': '', 'ev_alerts': True, 'ev_requests': True, 'ev_devices': True},
+        'new': [{'mac': 'de:ad:be:ef:00:42', 'ips': ['192.168.1.88'], 't': int(time.time()) - 420},
+                {'mac': '7c:2e:0d:de:ad:01', 'ips': ['192.168.1.42'], 't': int(time.time()) - 3600}],
+    }
+
+    def pr_status(self):
+        pr = self.PR
+        now = int(time.time())
+        profs = []
+        for p in pr['profiles']:
+            pu = p['paused_until']
+            state = 'paused' if pu == -1 or pu > now else 'on'
+            profs.append({'uuid': p['uuid'], 'state': state, 'until': pu, 'ips': []})
+        return {'ok': True, 'now': now, 'profiles': profs, 'new': pr['new'], 'quarantine': pr['quarantine'],
+                'devices': {'de:ad:be:ef:00:42': {'ips': ['192.168.1.88'], 'last': now, 'name': ''}},
+                'learned': True, 'channels': ['ntfy'] if pr['notify']['ntfy_url'] else []}
+
+    def pr_settings(self):
+        return {k: self.PR[k] for k in ('profiles', 'quarantine', 'notify')}
+
+    def profiles_api(self, action):
+        pr = self.PR
+        parts = [unquote(x) for x in action.split('/')]
+        if parts[0] == 'get':
+            return self._json({'settings': self.pr_settings(), 'status': self.pr_status()})
+        if self.command != 'POST':
+            return self._json({'result': 'failed', 'error': 'POST required'})
+        b = self.sh_body()
+        if parts[0] == 'save':
+            p = b.get('profile') or {}
+            if not str(p.get('name', '')).strip() or '<' in str(p.get('name', '')):
+                return self._json({'result': 'failed', 'validations': {'profiles.profiles.profile.name': 'Use 1 to 40 characters.'}})
+            row = next((x for x in pr['profiles'] if x['uuid'] == p.get('uuid')), None)
+            if row is None:
+                row = {'uuid': '7a1c0000-0000-4000-8000-%012d' % (len(pr['profiles']) + 1), 'paused_until': 0}
+                pr['profiles'].append(row)
+            for k in ('name', 'devices', 'strict', 'bedtime', 'wd_from', 'wd_to', 'we_from', 'we_to'):
+                if k in p:
+                    row[k] = p[k]
+            return self._json({'result': 'saved', 'settings': self.pr_settings()})
+        if parts[0] == 'del':
+            pr['profiles'] = [x for x in pr['profiles'] if x['uuid'] != parts[1]]
+            return self._json({'result': 'saved', 'settings': self.pr_settings()})
+        if parts[0] == 'pause':
+            row = next((x for x in pr['profiles'] if x['uuid'] == parts[1]), None)
+            row['paused_until'] = {'1h': int(time.time()) + 3600, 'tomorrow': int(time.time()) + 50000,
+                                   'forever': -1, 'resume': 0}[parts[2]]
+            return self._json({'result': 'saved', 'settings': self.pr_settings()})
+        if parts[0] == 'ack':
+            pr['new'] = [] if parts[1] == 'all' else [n for n in pr['new'] if n['mac'] != parts[1]]
+            return self._json({'ok': True})
+        if parts[0] == 'quarantine':
+            pr['new'] = [n for n in pr['new'] if n['mac'] != parts[1]]
+            pr['quarantine'] = [m for m in pr['quarantine'] if m != parts[1]] + ([parts[1]] if parts[2] == '1' else [])
+            return self._json({'result': 'saved', 'settings': self.pr_settings()})
+        if parts[0] == 'notify':
+            n = b.get('notify') or {}
+            for k, v in n.items():
+                if k in ('ntfy_token', 'smtp_pass'):
+                    if v:
+                        pr['notify'][k] = True
+                elif k in pr['notify']:
+                    pr['notify'][k] = v
+            return self._json({'result': 'saved', 'settings': self.pr_settings()})
+        if parts[0] == 'test':
+            return self._json({'ok': True, 'results': {'ntfy': 'ok'}})
+        return self._json({'result': 'failed'})
 
     def tm_db(self):
         if os.environ.get('UNISENSE_HARNESS_NODB'):

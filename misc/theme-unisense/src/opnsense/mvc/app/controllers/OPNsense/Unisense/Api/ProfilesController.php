@@ -1,0 +1,305 @@
+<?php
+
+/*
+ * Copyright (C) 2026 Ox1d3x3
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES,
+ * INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
+ * AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+ * AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY,
+ * OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
+namespace OPNsense\Unisense\Api;
+
+use OPNsense\Base\ApiControllerBase;
+use OPNsense\Core\Backend;
+use OPNsense\Core\Config;
+use OPNsense\Firewall\Filter;
+use OPNsense\Unisense\Profiles;
+use OPNsense\Unisense\Shield;
+
+/**
+ * UniSense device profiles, new devices and notifications
+ * (model: models/OPNsense/Unisense/Profiles.php, work: scripts/unisense/profiles.py)
+ * @package OPNsense\Unisense
+ */
+class ProfilesController extends ApiControllerBase
+{
+    const PROFILE_FIELDS = ['name', 'devices', 'strict', 'bedtime', 'wd_from', 'wd_to', 'we_from', 'we_to'];
+    const NOTIFY_FIELDS = ['newdevices', 'ntfy_url', 'ntfy_token', 'smtp_host', 'smtp_port', 'smtp_security',
+        'smtp_user', 'smtp_pass', 'smtp_from', 'smtp_to', 'ev_alerts', 'ev_requests', 'ev_devices'];
+    const SECRETS = ['ntfy_token', 'smtp_pass'];
+
+    private function runJson($action, $timeout = 60)
+    {
+        $out = trim((new Backend())->configdRun($action, false, $timeout));
+        $data = json_decode($out, true);
+        if (!is_array($data)) {
+            return ['ok' => false, 'error' => $out === '' ? 'no response from configd' : substr($out, 0, 300)];
+        }
+        return $data;
+    }
+
+    private function input($key)
+    {
+        $in = $this->request->getPost($key);
+        if (!is_array($in)) {
+            $in = json_decode($this->request->getRawBody(), true)[$key] ?? null;
+        }
+        return is_array($in) ? $in : null;
+    }
+
+    private static function macs($v)
+    {
+        $v = is_array($v) ? $v : explode(',', (string)$v);
+        $res = [];
+        foreach ($v as $m) {
+            $m = strtolower(trim((string)$m));
+            if (preg_match('/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/', $m)) {
+                $res[$m] = true;
+            }
+        }
+        return array_keys($res);
+    }
+
+    private function settings($mdl = null)
+    {
+        $mdl = $mdl ?? new Profiles();
+        $profiles = [];
+        foreach ($mdl->profiles->profile->iterateItems() as $uuid => $p) {
+            $row = ['uuid' => $uuid, 'paused_until' => (int)(string)$p->paused_until];
+            foreach (self::PROFILE_FIELDS as $f) {
+                $row[$f] = (string)$p->$f;
+            }
+            $row['devices'] = self::macs($row['devices']);
+            $row['strict'] = $row['strict'] === '1';
+            $row['bedtime'] = $row['bedtime'] === '1';
+            $profiles[] = $row;
+        }
+        $notify = [];
+        foreach (self::NOTIFY_FIELDS as $f) {
+            $v = (string)$mdl->$f;
+            /* secrets never go back to the browser: only whether one is set */
+            $notify[$f] = in_array($f, self::SECRETS) ? $v !== '' : $v;
+        }
+        foreach (['newdevices', 'ev_alerts', 'ev_requests', 'ev_devices'] as $f) {
+            $notify[$f] = $notify[$f] === '1';
+        }
+        return ['profiles' => $profiles, 'quarantine' => self::macs((string)$mdl->quarantine), 'notify' => $notify];
+    }
+
+    /**
+     * change the settings under the config lock, validate, save; then apply in the background
+     * @param callable $change function (Profiles $mdl): ?array (an error response, or null)
+     */
+    private function change($change, $description)
+    {
+        $cnf = Config::getInstance();
+        $cnf->lock();
+        try {
+            $mdl = new Profiles();
+            $err = $change($mdl);
+            if ($err !== null) {
+                $cnf->unlock();
+                return $err;
+            }
+            $validations = [];
+            foreach ($mdl->performValidation() as $msg) {
+                $validations['profiles.' . $msg->getField()] = $msg->getMessage();
+            }
+            if (count($validations)) {
+                $cnf->unlock();
+                return ['result' => 'failed', 'validations' => $validations];
+            }
+            $mdl->serializeToConfig(false, true);
+            $cnf->save(['description' => $description]);
+            /* the rule that keeps paused devices off the Internet (Shield adds it once) */
+            $shield = new Shield();
+            $rule = $shield->ruleIds()['pause-out'] ?? null;
+            $fw = null;
+            if ($rule === null || (new Filter())->getNodeByReference('rules.rule.' . $rule) === null) {
+                $fw = $shield->syncAndSave(false, 'UniSense: rule for paused devices');
+            }
+            $cnf->unlock();
+        } catch (\Throwable $e) {
+            $cnf->unlock();
+            return ['result' => 'failed', 'error' => $e->getMessage()];
+        }
+        $backend = new Backend();
+        if ($fw !== null && $fw['changed']) {
+            if ($fw['aliases']) {
+                $backend->configdRun('template reload OPNsense/Filter');
+            }
+            $backend->configdRun('filter reload');
+        }
+        /* fills the table now; also updates the stricter-browsing DNS policies when they changed */
+        $backend->configdRun('unisense profiles tick', true);
+        return ['result' => 'saved', 'settings' => $this->settings()];
+    }
+
+    private function findProfile($mdl, $uuid)
+    {
+        return preg_match('/^[0-9a-f-]{36}$/', (string)$uuid) ?
+            $mdl->getNodeByReference('profiles.profile.' . $uuid) : null;
+    }
+
+    /** settings + devices, profile states and new devices */
+    public function getAction()
+    {
+        return ['settings' => $this->settings(), 'status' => $this->runJson('unisense profiles status', 30)];
+    }
+
+    /** POST {profile: {uuid?, name, devices[], strict, bedtime, wd_from, ...}} */
+    public function saveAction()
+    {
+        $in = $this->request->isPost() ? $this->input('profile') : null;
+        if ($in === null) {
+            return ['result' => 'failed', 'error' => 'nothing to save'];
+        }
+        return $this->change(function ($mdl) use ($in) {
+            $node = !empty($in['uuid']) ? $this->findProfile($mdl, $in['uuid']) : $mdl->profiles->profile->Add();
+            if ($node === null) {
+                return ['result' => 'failed', 'error' => 'That profile no longer exists.'];
+            }
+            $set = [];
+            foreach (self::PROFILE_FIELDS as $f) {
+                if (!array_key_exists($f, $in)) {
+                    continue;
+                }
+                $v = $in[$f];
+                if ($f === 'devices') {
+                    $set[$f] = implode(',', self::macs($v));
+                } elseif ($f === 'strict' || $f === 'bedtime') {
+                    $set[$f] = !empty($v) && $v !== '0' && $v !== 'false' ? '1' : '0';
+                } else {
+                    $set[$f] = trim((string)$v);
+                }
+            }
+            $node->setNodes($set);
+            return null;
+        }, 'UniSense: profile saved');
+    }
+
+    public function delAction($uuid = null)
+    {
+        if (!$this->request->isPost()) {
+            return ['result' => 'failed', 'error' => 'POST required'];
+        }
+        return $this->change(function ($mdl) use ($uuid) {
+            if ($this->findProfile($mdl, $uuid) === null || !$mdl->profiles->profile->del($uuid)) {
+                return ['result' => 'failed', 'error' => 'That profile no longer exists.'];
+            }
+            return null;
+        }, 'UniSense: profile removed');
+    }
+
+    /** POST: 1h | tomorrow (06:00 local) | forever | resume */
+    public function pauseAction($uuid = null, $mode = '')
+    {
+        if (!$this->request->isPost()) {
+            return ['result' => 'failed', 'error' => 'POST required'];
+        }
+        $until = ['1h' => time() + 3600, 'tomorrow' => strtotime('tomorrow 06:00'), 'forever' => -1, 'resume' => 0];
+        if (!isset($until[$mode])) {
+            return ['result' => 'failed', 'error' => 'unknown pause'];
+        }
+        return $this->change(function ($mdl) use ($uuid, $mode, $until) {
+            $node = $this->findProfile($mdl, $uuid);
+            if ($node === null) {
+                return ['result' => 'failed', 'error' => 'That profile no longer exists.'];
+            }
+            $node->paused_until = (string)$until[$mode];
+            return null;
+        }, $mode === 'resume' ? 'UniSense: profile resumed' : 'UniSense: profile paused');
+    }
+
+    /** POST: keep a device off the Internet (1) or let it back (0); either way it leaves the new-device list */
+    public function quarantineAction($mac = '', $on = '1')
+    {
+        $mac = self::macs([$mac])[0] ?? null;
+        if (!$this->request->isPost() || $mac === null) {
+            return ['result' => 'failed', 'error' => 'POST a MAC address'];
+        }
+        $this->runJson('unisense profiles ack ' . $mac);
+        return $this->change(function ($mdl) use ($mac, $on) {
+            $list = array_diff(self::macs((string)$mdl->quarantine), [$mac]);
+            if ($on === '1') {
+                $list[] = $mac;
+            }
+            $mdl->quarantine = implode(',', $list);
+            return null;
+        }, $on === '1' ? 'UniSense: device quarantined' : 'UniSense: device let back on');
+    }
+
+    /** POST: a new device is fine (mac, or "all") */
+    public function ackAction($mac = '')
+    {
+        $mac = $mac === 'all' ? 'all' : (self::macs([$mac])[0] ?? null);
+        if (!$this->request->isPost() || $mac === null) {
+            return ['result' => 'failed', 'error' => 'POST a MAC address'];
+        }
+        return $this->runJson('unisense profiles ack ' . $mac);
+    }
+
+    /** POST {notify: {...}}; an empty secret keeps the saved one, clear_<secret>: 1 removes it */
+    public function notifyAction()
+    {
+        $in = $this->request->isPost() ? $this->input('notify') : null;
+        if ($in === null) {
+            return ['result' => 'failed', 'error' => 'nothing to save'];
+        }
+        return $this->change(function ($mdl) use ($in) {
+            $set = [];
+            foreach (self::NOTIFY_FIELDS as $f) {
+                if (!array_key_exists($f, $in)) {
+                    continue;
+                }
+                $v = $in[$f];
+                if (in_array($f, ['newdevices', 'ev_alerts', 'ev_requests', 'ev_devices'])) {
+                    $set[$f] = !empty($v) && $v !== '0' && $v !== 'false' ? '1' : '0';
+                } elseif (in_array($f, self::SECRETS)) {
+                    if (is_string($v) && $v !== '') {
+                        $set[$f] = $f === 'smtp_pass' ? $v : trim($v);
+                    }
+                } elseif ($f === 'smtp_to') {
+                    $v = is_array($v) ? $v : preg_split('/[\s,;]+/', (string)$v);
+                    $set[$f] = implode(',', array_values(array_filter(array_map('trim', $v), 'strlen')));
+                } else {
+                    $set[$f] = trim((string)$v);
+                }
+            }
+            foreach (self::SECRETS as $f) {
+                if (!empty($in['clear_' . $f])) {
+                    $set[$f] = '';
+                }
+            }
+            $mdl->setNodes($set);
+            return null;
+        }, 'UniSense: notification settings saved');
+    }
+
+    /** POST: send a test message with the saved settings */
+    public function testAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['ok' => false, 'error' => 'POST required'];
+        }
+        return $this->runJson('unisense notify test', 90);
+    }
+}
