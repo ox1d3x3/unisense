@@ -308,13 +308,13 @@
         });
     }
 
-    function call(url, done) {
+    function call(url, done, body) {
         if (S.busy) {
             return;
         }
         S.busy = true;
         msg('Saving…');
-        post(url, {}).then(function (r) {
+        post(url, body || {}).then(function (r) {
             S.busy = false;
             if (r && r.result === 'saved') {
                 S.data.settings = r.settings;
@@ -369,7 +369,7 @@
             var mode = b.getAttribute('data-upr-pause');
             call(API + 'pause/' + encodeURIComponent(b.getAttribute('data-uuid')) + '/' + mode, mode === 'resume' ? 'Resumed.' : 'Paused.');
         } else if ((b = c('[data-upr-quar]'))) {
-            call(API + 'quarantine/' + encodeURIComponent(b.getAttribute('data-upr-quar')) + '/' + b.getAttribute('data-on'), 'Done.');
+            call(API + 'quarantine', 'Done.', { mac: b.getAttribute('data-upr-quar'), on: b.getAttribute('data-on') });
         }
     });
     root.addEventListener('change', function (e) {
@@ -438,7 +438,7 @@
             var mac = (a || q).getAttribute(a ? 'data-upr-ack' : 'data-upr-q');
             S.data.status.new = mac === 'all' ? [] : S.data.status.new.filter(function (n) { return n.mac !== mac; });
             renderNew();                     // at once; saved in the background
-            post(a ? API + 'ack/' + encodeURIComponent(mac) : API + 'quarantine/' + encodeURIComponent(mac) + '/1', {}).then(function (r) {
+            post(API + (a ? 'ack' : 'quarantine'), a ? { mac: mac } : { mac: mac, on: '1' }).then(function (r) {
                 load().then(function () {
                     if (!(r && (r.ok || r.result === 'saved'))) {
                         msg((r && r.error) || 'Could not save. Try again.', 'is-error');

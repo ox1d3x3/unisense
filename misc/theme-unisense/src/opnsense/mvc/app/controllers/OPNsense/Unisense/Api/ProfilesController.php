@@ -229,13 +229,39 @@ class ProfilesController extends ApiControllerBase
         }, $mode === 'resume' ? 'UniSense: profile resumed' : 'UniSense: profile paused');
     }
 
-    /** POST: keep a device off the Internet (1) or let it back (0); either way it leaves the new-device list */
-    public function quarantineAction($mac = '', $on = '1')
+    /** the MAC address (or "all") POSTed as {mac: ...} */
+    private function postedMac($all = false)
     {
-        $mac = self::macs([$mac])[0] ?? null;
-        if (!$this->request->isPost() || $mac === null) {
+        if (!$this->request->isPost()) {
+            return null;
+        }
+        $mac = $this->request->getPost('mac');
+        if (!is_string($mac)) {
+            $mac = json_decode($this->request->getRawBody(), true)['mac'] ?? null;
+        }
+        if ($all && $mac === 'all') {
+            return 'all';
+        }
+        return self::macs([(string)$mac])[0] ?? null;
+    }
+
+    /** POST {mac, on}: keep a device off the Internet (on 1) or let it back (0); it leaves the new-device list */
+    public function quarantineAction()
+    {
+        $mac = $this->postedMac();
+        if ($mac === null) {
             return ['result' => 'failed', 'error' => 'POST a MAC address'];
         }
+        $on = $this->request->getPost('on');
+        if ($on === null) {
+            $on = json_decode($this->request->getRawBody(), true)['on'] ?? '1';
+        }
+        $on = !empty($on) && $on !== '0' && $on !== 'false' ? '1' : '0';
+        return $this->quarantine($mac, $on);
+    }
+
+    private function quarantine($mac, $on)
+    {
         $this->runJson('unisense profiles ack ' . $mac);
         return $this->change(function ($mdl) use ($mac, $on) {
             $list = array_diff(self::macs((string)$mdl->quarantine), [$mac]);
@@ -247,11 +273,11 @@ class ProfilesController extends ApiControllerBase
         }, $on === '1' ? 'UniSense: device quarantined' : 'UniSense: device let back on');
     }
 
-    /** POST: a new device is fine (mac, or "all") */
-    public function ackAction($mac = '')
+    /** POST {mac}: a new device is fine (a MAC address, or "all") */
+    public function ackAction()
     {
-        $mac = $mac === 'all' ? 'all' : (self::macs([$mac])[0] ?? null);
-        if (!$this->request->isPost() || $mac === null) {
+        $mac = $this->postedMac(true);
+        if ($mac === null) {
             return ['result' => 'failed', 'error' => 'POST a MAC address'];
         }
         return $this->runJson('unisense profiles ack ' . $mac);

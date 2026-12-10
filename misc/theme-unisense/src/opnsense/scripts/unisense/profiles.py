@@ -21,7 +21,8 @@
     Stricter browsing is one more Unbound blocklist policy per profile (Privacy.php);
     when a profile's addresses change this runs "setup_privacy.php sync apply".
 
-    The very first run learns the devices already on the network without alerting.
+    The first day learns the devices on the network without alerting (and devices named on
+    the Network Map are known from the start).
 
     Copyright (c) 2026 Ox1d3x3 — BSD 2-Clause (see LICENSE)
 """
@@ -55,6 +56,9 @@ KEEP_IPS = 24 * 3600         # an address stays with its device this long after 
 NEW_MAX = 50                 # new devices listed at most
 QUEUE_MAX = 20               # lines waiting for the next message, per kind
 EVERY = 3600                 # at most one message per kind per hour
+RETRY = 900                  # a failed DNS policy update is tried again after this long
+SETTLE = 300                 # address changes alone update the DNS policies at most this often
+LEARN = 24 * 3600            # the first day: devices are learned without alerting (some sleep)
 NOW = None                   # tests pin the clock
 
 
@@ -189,16 +193,35 @@ def run(cmd):
         return ''
 
 
-def neighbours():
-    """MAC -> set of addresses, from the ARP and NDP tables (the firewall's own and link-local left out)"""
+WAN_TYPES = ('dhcp', 'dhcp6', 'pppoe', 'pptp', 'l2tp', 'slaac')
+
+
+def inside_interfaces(root=None):
+    """the devices of your own networks (LAN, VLANs, Wi-Fi...): not WAN, nor any interface with
+    an upstream gateway or an address from the provider. Empty: unknown, keep everything."""
+    root = sh.config_root() if root is None else root
+    res = set()
+    for node in (list(root.find('interfaces')) if root is not None and root.find('interfaces') is not None else []):
+        dev = sh.text(node, 'if')
+        if not dev or node.tag == 'wan' or node.tag.startswith('wan') or sh.text(node, 'gateway') or \
+                sh.text(node, 'gatewayv6') or sh.text(node, 'ipaddr') in WAN_TYPES:
+            continue
+        res.add(dev)
+    return res
+
+
+def neighbours(inside=None):
+    """MAC -> set of addresses, from the ARP and NDP tables of your own networks
+    (the firewall's own, link-local and the Internet side left out)"""
+    inside = inside_interfaces() if inside is None else inside
     res = {}
     for line in run([ARP, '-an']).splitlines():
         m = ARP_LINE.search(line)
-        if m and 'permanent' not in m.group(4):
+        if m and 'permanent' not in m.group(4) and (not inside or m.group(3) in inside):
             res.setdefault(m.group(2).lower(), set()).add(m.group(1))
     for line in run([NDP, '-an']).splitlines()[1:]:
         f = line.split()
-        if len(f) < 4 or f[3] == 'permanent' or not MAC_RE.match(f[1].lower()):
+        if len(f) < 4 or f[3] == 'permanent' or not MAC_RE.match(f[1].lower()) or (inside and f[2] not in inside):
             continue
         addr = f[0].split('%')[0]
         try:
@@ -238,13 +261,17 @@ def addresses(st, macs):
 
 
 def watch_new(st, cfg, seen, ts):
-    """-> the devices that just joined (none on the very first run, which only learns)"""
+    """-> the devices that just joined. The first day only learns (devices asleep at the first
+    run turn up later), and devices named on the Network Map are known from the start."""
     known = st.setdefault('known', {})
+    if not st.get('learned'):
+        st['learned'] = int(ts)
+        for mac in cfg['names']:
+            known.setdefault(mac, int(ts))
     fresh = [mac for mac in sorted(seen) if mac not in known]
     for mac in fresh:
         known[mac] = int(ts)
-    if not st.get('learned'):
-        st['learned'] = True
+    if ts - st['learned'] < LEARN:
         return []
     if not cfg['newdevices']:
         return []
@@ -282,15 +309,23 @@ def fill_table(st, ips):
     st['table'] = list(ips)
 
 
-def strict_ips(st, cfg):
-    return {p['uuid']: addresses(st, p['devices']) for p in cfg['profiles'] if p['strict'] and p['devices']}
+def strict_profiles(st, cfg):
+    """what the stricter-browsing DNS policies are made from: a change means a resync"""
+    return {p['uuid']: {'name': p['name'], 'ips': addresses(st, p['devices'])}
+            for p in cfg['profiles'] if p['strict'] and p['devices']}
 
 
 def sync_privacy():
+    """-> True when the DNS policies were brought in line (and applied)"""
     try:
-        subprocess.run([PRIVACY_PHP, 'sync', 'apply'], capture_output=True, timeout=600)
+        r = subprocess.run([PRIVACY_PHP, 'sync', 'apply'], capture_output=True, text=True, timeout=600)
     except (OSError, subprocess.SubprocessError) as e:
         log('could not update the profile DNS policies: %s' % e)
+        return False
+    if r.returncode != 0:
+        log('could not update the profile DNS policies: %s' % ((r.stderr or r.stdout or '').strip()[:300]))
+        return False
+    return True
 
 
 # ---------------------------------------------------------------- notifications
@@ -383,21 +418,38 @@ def queue(st, kind, lines):
     del q[:-QUEUE_MAX]
 
 
-def flush_queue(st, cfg, ts):
-    """send what waits, at most one message per kind per hour"""
-    sent = st.setdefault('sent', {})
-    for kind, lines in list(st.get('queue', {}).items()):
-        if not lines or ts - sent.get(kind, 0) < EVERY:
-            continue
-        if not channels(cfg):
+def flush_queue(cfg, ts):
+    """send what waits, at most one message per kind per hour. The messages are taken under the
+    lock and sent outside it (a slow mail server never holds up the page); what fails on every
+    channel goes back in the queue for the next hour."""
+    with Locked():
+        st = load_state()
+        sent = st.setdefault('sent', {})
+        due = {}
+        for kind, lines in list(st.get('queue', {}).items()):
+            if not channels(cfg):
+                st['queue'][kind] = []          # nowhere to send it: never keep it
+                continue
+            if not lines or ts - sent.get(kind, 0) < EVERY:
+                continue
             st['queue'][kind] = []
-            continue
+            due[kind] = lines
+            sent[kind] = int(ts)
+        save_state(st)
+    failed = {}
+    for kind, lines in due.items():
         title = TITLES.get(kind, 'UniSense')
         if len(lines) > 1:
             title += ' (%d)' % len(lines)
-        send(cfg, title, '\n'.join(lines))
-        sent[kind] = int(ts)
-        st['queue'][kind] = []
+        res = send(cfg, title, '\n'.join(lines))
+        if not any(v == 'ok' for v in res.values()):
+            failed[kind] = lines
+    if failed:
+        with Locked():
+            st = load_state()
+            for kind, lines in failed.items():
+                queue(st, kind, lines)
+            save_state(st)
 
 
 def collect_events(st, cfg, new_macs, seen, ts):
@@ -439,14 +491,27 @@ def tick(cfg=None, ts=None):
         update_devices(st, seen, ts)
         new_macs = watch_new(st, cfg, seen, ts)
         fill_table(st, addresses(st, blocked_macs(cfg, ts)))
-        strict = strict_ips(st, cfg) if cfg['strict_dns'] else {}
-        resync = strict != st.get('strict', {})
-        st['strict'] = strict
+        strict = strict_profiles(st, cfg) if cfg['strict_dns'] else {}
+        # recorded only once the policies are in place; a failure is tried again after a while
+        old = st.get('strict', {})
+        renamed = {u: p['name'] for u, p in strict.items()} != {u: p.get('name') for u, p in old.items()}
+        # new addresses alone (IPv6 privacy addresses come and go) wait a few minutes between updates
+        resync = strict != old and ts - st.get('strict_failed', 0) >= RETRY and \
+            (renamed or ts - st.get('strict_at', 0) >= SETTLE)
         collect_events(st, cfg, new_macs, seen, ts)
-        flush_queue(st, cfg, ts)
         save_state(st)
+    flush_queue(cfg, ts)
     if resync:
-        sync_privacy()
+        ok = sync_privacy()
+        with Locked():
+            st = load_state()
+            if ok:
+                st['strict'] = strict
+                st['strict_at'] = int(ts)
+                st.pop('strict_failed', None)
+            else:
+                st['strict_failed'] = int(ts)
+            save_state(st)
     return 0
 
 

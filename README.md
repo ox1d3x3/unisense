@@ -73,6 +73,12 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
     <td align="center"><sub><b>Block a country right from its connections</b></sub></td>
   </tr>
   <tr>
+    <td colspan="2"><img src="docs/screenshots/profiles-dark.png" alt="Shield: device profiles"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub><b>Profiles: stricter browsing, bedtime and pause for chosen devices</b></sub></td>
+  </tr>
+  <tr>
     <td colspan="2"><img src="docs/screenshots/privacy-dark.png" alt="Privacy: ad and tracker blocking"></td>
   </tr>
   <tr>
@@ -322,7 +328,7 @@ Gaming-safe stays on in all four. Changing a setting yourself shows *Custom*. Ev
 
 "Both ways" lists are high-confidence: your devices cannot reach them either, and every attempt becomes an **alert**. Scanner lists only block traffic coming in, so even if one wrongly lists a game server, your outgoing connections are never affected. A cron job, **UniSense: refresh the Shield threat lists**, runs every 15 minutes. Feodo Tracker is refreshed every 15 minutes, the others hourly (Spamhaus every 6 hours, as it asks). Most of the "both ways" protection comes from Spamhaus DROP (about 1,500 hijacked and criminal networks); Feodo Tracker lists active botnet servers only while a campaign runs, so it is often nearly empty. A download that fails or looks wrong never replaces the last good copy. *Update lists now* fetches everything on demand.
 
-**What it changes in your firewall.** Shield adds three *External* aliases (`unisense_geoblock`, `unisense_threats`, `unisense_scanners`) and five floating block rules named **UniSense Shield: …**, visible under *Firewall → Rules* (*Automation* on 25.7). The rules match traffic entering any interface: from the Internet with a listed source (dropped), or from your devices to a listed destination (refused). Every rule logs, which is how the counters and alerts are made. Private, CGNAT, link-local and loopback ranges, the firewall's own addresses and every **allowed address** are always exempt (a list entry that overlaps them is dropped, and they are added to every table as exceptions). pf empties tables at boot; UniSense fills them again automatically.
+**What it changes in your firewall.** Shield adds *External* aliases (`unisense_geoblock`, `unisense_threats`, `unisense_scanners`, `unisense_vpn`, and `unisense_paused` for profiles) and floating block rules named **UniSense Shield: …**, visible under *Firewall → Rules* (*Automation* on 25.7). The rules match traffic entering any interface: from the Internet with a listed source (dropped), or from your devices to a listed destination (refused). Every rule logs, which is how the counters and alerts are made. Private, CGNAT, link-local and loopback ranges, the firewall's own addresses and every **allowed address** are always exempt (a list entry that overlaps them is dropped, and they are added to every table as exceptions). pf empties tables at boot; UniSense fills them again automatically.
 
 **Allowing an address.** Lists are sometimes wrong — a hosting range gets listed and a legitimate site with it. Click the 🔓 button on an alert, a block or an address check and choose how long to let it through: **1 hour, 6 hours, 24 hours, 1 month, until the firewall restarts, or always**. It takes effect at once; timed ones end by themselves and are listed with their time left under *Allowed addresses*, where × blocks it again. "Always" adds it to the permanent list below them.
 
@@ -336,9 +342,9 @@ Gaming-safe stays on in all four. Changing a setting yourself shows *Custom*. Ev
 - **Bedtime:** no Internet between two times, with separate times for school nights (Sunday to Thursday) and weekends (Friday and Saturday). A window can run past midnight.
 - **Pause:** for 1 hour, until tomorrow morning (06:00), or until you resume.
 
-Devices are followed by their MAC address (ARP and NDP, every minute), so a new IP address changes nothing; DHCP reservations are not needed. A paused device stays on the Wi-Fi and can still reach the firewall itself (DNS, the block page), but nothing else, and its open connections are ended. This is one more floating rule, **UniSense: paused devices (no Internet)**, using the `unisense_paused` table.
+Devices on your own networks are followed by their MAC address (ARP and NDP, every minute), so a new IP address changes nothing; DHCP reservations are not needed. The block page knows these devices too, so it never tells them a site is unblocked when only their profile blocks it. A paused device stays on the Wi-Fi and can still reach the firewall itself (DNS, the block page), but nothing else, and its open connections are ended. This is one more floating rule, **UniSense: paused devices (no Internet)**, using the `unisense_paused` table.
 
-**New devices.** The first time it runs, UniSense learns the devices already on your network without alerting. After that, a device it has never seen shows in a *New devices* card on Overview: **It's mine**, or **Quarantine** (no Internet until you let it back on from the Profiles tab).
+**New devices.** For its first day, UniSense learns the devices on your network without alerting (devices named on the Network Map are known from the start). After that, a device it has never seen shows in a *New devices* card on Overview: **It's mine**, or **Quarantine** (no Internet until you let it back on from the Profiles tab).
 
 **Notifications.** In *Settings → Notifications*: push to your phone with [ntfy](https://ntfy.sh) (a topic address, and an access token if your server needs one) and/or email over SMTP (STARTTLS, SSL/TLS or none). Choose what to hear about: a device tried to reach a known-bad address, someone asked to unblock a website, a new device joined. You get at most one message per kind each hour; more are grouped into the next one. *Send test* checks both channels. Passwords and tokens are never sent back to the browser.
 

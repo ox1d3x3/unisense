@@ -661,7 +661,7 @@ def main():
         check(pg.is_visible('#upr-new') and pg.locator('#upr-new .upr-line').count() == 2, 'Overview: the New devices card lists both')
         check(pg.is_hidden('#upr-notify'), 'notifications are not on Overview')
         pg.click('[data-upr-ack="7c:2e:0d:de:ad:01"]'); pg.wait_for_timeout(600)
-        check(pg.locator('#upr-new .upr-line').count() == 1 and any(u.endswith('/profiles/ack/7c%3A2e%3A0d%3Ade%3Aad%3A01') for u, _, _ in posts),
+        check(pg.locator('#upr-new .upr-line').count() == 1 and any(u.endswith('/profiles/ack') and json.loads(d or '{}') == {'mac': '7c:2e:0d:de:ad:01'} for u, _, d in posts),
               "It's mine takes it off the list")
         pg.click('[data-upr-q="de:ad:be:ef:00:42"]'); pg.wait_for_timeout(800)
         check(pg.is_hidden('#upr-new') and _H2.PR['quarantine'] == ['de:ad:be:ef:00:42'], 'Quarantine: saved, the card goes away')

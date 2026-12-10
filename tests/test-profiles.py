@@ -58,6 +58,7 @@ cat "$FAKE_PF_DIR/$(basename "$0").out" 2>/dev/null
 
 FAKE_PRIVACY = r'''#!/bin/sh
 echo "$@" >> "$FAKE_PF_DIR/privacy-calls"
+if [ -f "$FAKE_PF_DIR/privacy-fail" ]; then echo "Privacy settings not valid: test" >&2; exit 1; fi
 '''
 
 KID = 'aa:aa:aa:aa:aa:01'
@@ -70,12 +71,15 @@ ARP1 = f"""? (10.10.0.1) at 00:0d:b9:00:00:01 on igc1 permanent [ethernet]
 ? (10.10.0.51) at {KID2} on igc1 expires in 900 seconds [ethernet]
 ? (10.10.0.20) at {DAD} on igc1 expires in 1199 seconds [ethernet]
 ? (10.10.0.99) at (incomplete) on igc1 expired [ethernet]
+? (100.64.12.1) at 00:1e:58:00:00:03 on igc0 expires in 1200 seconds [ethernet]
 """
 NDP1 = f"""Neighbor                             Linklayer Address  Netif Expire    1s 5s
 fe80::1%igc1                         00:0d:b9:00:00:01   igc1 permanent R
 fe80::a:1%igc1                       {KID}   igc1 23h59m58s S
 2001:db8::50                         {KID}   igc1 23h59m58s S
 2001:db8::1                          00:0d:b9:00:00:01   igc1 permanent R
+fe80::21e:58ff:fe00:3%igc0           00:1e:58:00:00:03   igc0 23h59m58s S
+2001:db8:ffff::1                     00:1e:58:00:00:03   igc0 23h59m58s R
 """
 
 
@@ -83,6 +87,10 @@ def config_xml(profiles='', quarantine='', extra='', provider='unbound'):
     return f'''<?xml version="1.0"?>
 <opnsense>
   <system><hostname>x1wall</hostname><domain>lan.internal</domain><timezone>Australia/Perth</timezone></system>
+  <interfaces>
+    <wan><if>igc0</if><ipaddr>dhcp</ipaddr></wan>
+    <lan><if>igc1</if><ipaddr>10.10.0.1</ipaddr></lan>
+  </interfaces>
   <OPNsense>
     <unisense>
       <privacy><provider>{provider}</provider></privacy>
@@ -214,9 +222,13 @@ def run(work):
         return P.tick(ts=ts)
 
     print('neighbours')
+    cfg_path.write_text(config_xml(profile()))
     n = P.neighbours()
     t('ARP and NDP are merged by MAC', n.get(KID) == {'10.10.0.50', '2001:db8::50'}, n.get(KID))
     t('the firewall itself (permanent) is left out', '00:0d:b9:00:00:01' not in n, n)
+    t('only your own networks: the ISP side (WAN) is left out', '00:1e:58:00:00:03' not in n, n)
+    t('inside interfaces from the config', P.inside_interfaces() == {'igc1'}, P.inside_interfaces())
+    t('no interfaces known: nothing is left out', '00:1e:58:00:00:03' in P.neighbours(inside=set()))
     t('link-local and incomplete entries are left out', all('fe80' not in i for s in n.values() for i in s) and
       not any('10.10.0.99' in s for s in n.values()))
 
@@ -248,12 +260,25 @@ def run(work):
     xml = config_xml(profile(bedtime=1, strict=1))
     tick(T0, xml)
     st = state()
-    t('first run learns the devices without alerting', st['learned'] and not st.get('new') and len(st['known']) == 3, st.get('new'))
+    t('first run learns the devices without alerting; Network Map names are known too',
+      st['learned'] and not st.get('new') and len(st['known']) == 3, st.get('new'))
     t('nothing paused in the afternoon: no table written', table() == [] and not any(c.startswith('-k') for c in calls()))
     t('strict profile: DNS policy resynced', privacy_calls() == ['sync apply'], privacy_calls())
-    t('state keeps the profile addresses', st['strict'] == {'p1': ['10.10.0.50', '10.10.0.51', '2001:db8::50']}, st['strict'])
+    t('state keeps the profile addresses', st['strict'] == {'p1': {'name': 'Kids', 'ips': ['10.10.0.50', '10.10.0.51', '2001:db8::50']}}, st['strict'])
     tick(T0 + 60, xml)
     t('no change: no resync', privacy_calls() == ['sync apply'])
+    (pf / 'privacy-fail').write_text('1')
+    renamed = config_xml(profile(name='Little ones', bedtime=1, strict=1))
+    tick(T0 + 120, renamed)
+    t('a rename updates the policy (its description)', len(privacy_calls()) == 2)
+    t('a failed update is not recorded as done', state()['strict']['p1']['name'] == 'Kids' and state().get('strict_failed'))
+    tick(T0 + 180, renamed)
+    t('…and not retried every minute', len(privacy_calls()) == 2)
+    (pf / 'privacy-fail').unlink()
+    tick(T0 + 120 + P.RETRY, renamed)
+    t('…but after a while, and then recorded', len(privacy_calls()) == 3 and state()['strict']['p1']['name'] == 'Little ones'
+      and 'strict_failed' not in state())
+    (pf / 'privacy-calls').write_text('sync apply\n')
 
     print('bedtime and pause')
     night = local(2026, 12, 7, 21, 5)
@@ -275,6 +300,13 @@ def run(work):
     tick(morning + 120, config_xml(profile(bedtime=0, paused=0)))
     t('resumed', table() == [])
 
+    print('the first day learns quietly')
+    (pf / 'arp.out').write_text(ARP1 + '? (10.10.0.90) at cc:cc:cc:cc:cc:09 on igc1 expires in 1200 seconds [ethernet]\n')
+    tick(morning + 90, config_xml(profile(bedtime=0)))
+    t('a device that was asleep at the first run is learned, not alerted', not state().get('new') and
+      'cc:cc:cc:cc:cc:09' in state()['known'])
+    (pf / 'arp.out').write_text(ARP1)
+
     print('addresses follow the device')
     (pf / 'arp.out').write_text(ARP1.replace('10.10.0.51', '10.10.0.77'))
     (pf / 'ndp.out').write_text('Neighbor Linklayer Netif Expire S\n')
@@ -282,6 +314,12 @@ def run(work):
     tick(morning + 180, config_xml(profile(bedtime=0, paused=-1)))
     t('a new address joins the device; the old one stays for a day', table() == ['10.10.0.50', '10.10.0.51', '10.10.0.77', '2001:db8::50'], table())
     t('the strict policy is resynced for the new address', len(privacy_calls()) == before + 1)
+    (pf / 'arp.out').write_text(ARP1.replace('10.10.0.51', '10.10.0.78'))
+    tick(morning + 240, config_xml(profile(bedtime=0, paused=-1)))
+    t('another new address a minute later waits (no reload storm)', len(privacy_calls()) == before + 1)
+    tick(morning + 180 + P.SETTLE, config_xml(profile(bedtime=0, paused=-1)))
+    t('…and is applied a few minutes on', len(privacy_calls()) == before + 2)
+    (pf / 'arp.out').write_text(ARP1.replace('10.10.0.51', '10.10.0.77'))
     tick(morning + 180 + 86401, config_xml(profile(bedtime=0, paused=-1)))
     t('after a day unseen, an old address is dropped', '10.10.0.51' not in table() and '2001:db8::50' not in table(), table())
     (pf / 'arp.out').write_text(ARP1.replace('10.10.0.20', '10.10.0.77').replace('10.10.0.51', '10.10.0.52'))
@@ -381,6 +419,15 @@ def run(work):
     (sdir / 'requests.json').write_text(json.dumps(reqs))
     tick(T2 + 7400, config_xml(profile(bedtime=0), extra=notify.replace('<ev_requests>1', '<ev_requests>0')))
     t('a kind switched off is not sent', Ntfy.got == [])
+    st0 = state()
+    st0['queue'] = {'devices': ['x joined your network.']}
+    st0['sent'] = {}
+    (work / 'db/profiles/state.json').write_text(json.dumps(st0))
+    down = notify.replace(url, 'http://127.0.0.1:1/x').replace(str(smtp.server_address[1]), '1')
+    cfg_path.write_text(config_xml(profile(bedtime=0), extra=down))
+    P.flush_queue(P.settings(), T2 + 8000)
+    t('every channel down: the message waits for the next hour', state()['queue'].get('devices') == ['x joined your network.'],
+      state().get('queue'))
     tick(T2 + 9999, config_xml(profile(bedtime=0)))
     t('no channel set up: nothing queued forever', all(not v for v in state()['queue'].values()))
 

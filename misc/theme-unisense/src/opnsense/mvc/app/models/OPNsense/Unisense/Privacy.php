@@ -333,6 +333,9 @@ class Privacy extends BaseModel
      * apply what a save changed (dnsbl stats filter nat vip blockpage), one at a time:
      * Shield and the GUI run this in the background so a click never waits for Unbound
      */
+    /** set by syncProfiles(): the addresses with stricter browsing and what stays allowed for them */
+    private $profileClients = ['ips' => [], 'allow' => []];
+
     /** the extra lists a profile's stricter browsing adds (those this core knows are used) */
     const PROFILE_EXTRAS = ['adult', 'gambling', 'social', 'bypass'];
 
@@ -344,6 +347,7 @@ class Privacy extends BaseModel
     private function syncProfiles($remove, $provider, &$ids, &$res, $unbound)
     {
         $want = [];
+        $this->profileClients = ['ips' => [], 'allow' => []];
         if (!$remove && $provider === 'unbound' && class_exists('\OPNsense\Unisense\Profiles')) {
             $profiles = new Profiles();
             $addrs = Profiles::addresses();
@@ -353,8 +357,9 @@ class Privacy extends BaseModel
                 $codes = array_merge($codes, self::EXTRAS[$x]);
             }
             $codes = array_values(array_intersect(array_unique($codes), $known));
-            $allow = array_map([self::class, 'pattern'], array_merge(self::CONNECTIVITY, self::GAMING,
-                self::csv($this->allow), self::approvedDomains()));
+            $allowed = array_merge(self::CONNECTIVITY, self::GAMING, self::csv($this->allow), self::approvedDomains());
+            $allow = array_map([self::class, 'pattern'], $allowed);
+            $this->profileClients['allow'] = array_values(array_unique(array_map('strtolower', $allowed)));
             foreach ($profiles->strictProfiles() as $uuid => $p) {
                 $ips = [];
                 foreach ($p['macs'] as $mac) {
@@ -362,6 +367,7 @@ class Privacy extends BaseModel
                 }
                 $ips = array_values(array_unique($ips));
                 sort($ips);
+                $this->profileClients['ips'] = array_merge($this->profileClients['ips'], $ips);
                 /* Unbound wants one address family per policy: IPv4 here, IPv6 (when there is any) in a second one */
                 $v6 = array_values(array_filter($ips, function ($ip) {
                     return strpos($ip, ':') !== false;
@@ -505,6 +511,18 @@ class Privacy extends BaseModel
                 file_put_contents($www . '/blocks.json.new', $blocks);
                 chmod($www . '/blocks.json.new', 0644);
                 rename($www . '/blocks.json.new', $www . '/blocks.json');
+            }
+            /*
+             * which devices have stricter browsing: the block page asks the firewall's DNS whether a
+             * site is still blocked, and the firewall itself is not in any profile
+             */
+            $prof = json_encode(['ips' => array_values(array_unique($this->profileClients['ips'])),
+                'allow' => $this->profileClients['allow']]);
+            if (@file_get_contents($www . '/profiles.json') !== $prof) {
+                @unlink($www . '/profiles.json.new');
+                file_put_contents($www . '/profiles.json.new', $prof);
+                chmod($www . '/profiles.json.new', 0644);
+                rename($www . '/profiles.json.new', $www . '/profiles.json');
             }
         }
         $old = @file_get_contents($dir . '/conf.json');

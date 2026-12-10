@@ -469,8 +469,9 @@ t "second sync changes nothing" '[ "$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")
 pr del "$uuid" >/dev/null
 out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
 t "profile deleted: its policies go too" 'printf "%s" "$out" | grep -q dnsbl && [ "$(pr policy "$uuid")" = null ] && [ "$(pr policy "$uuid" prof6-)" = null ] && ! grep -q "UniSense profile: Kids" /conf/config.xml' show
-uuid="$(pr add name Teens devices aa:aa:aa:aa:aa:01 strict 1)"
-"$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+uuid="$(pr add name "Mum & Dad's" devices aa:aa:aa:aa:aa:01 strict 1)"
+out="$("$PHP" "$SETUPPRIV" sync 2>&1)" || true
+t "a name with & and an apostrophe goes through Unbound's model" 'printf "%s" "$out" | grep -q dnsbl && printf "%s" "$(pr policy "$uuid")" | grep -qF "UniSense profile: Mum & Dad'"'"'s"' show
 
 echo "Profiles API controller (real models, configd stand-in)"
 cat > "$S/prapi.php" <<'PHP'
@@ -511,10 +512,16 @@ echo "Block page (real Vip / Filter / Unbound / NAT models)"
 grep -q "<lo0>" /conf/config.xml || sed -i 's:</interfaces>:<lo0><internal_dynamic>1</internal_dynamic><descr>Loopback</descr><enable>1</enable><if>lo0</if><ipaddr>127.0.0.1</ipaddr><subnet>8</subnet><type>none</type><virtual>1</virtual></lo0></interfaces>:' /conf/config.xml
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=x1wall -keyout "$S/ca.key" -out "$S/ca.crt" >/dev/null 2>&1
 sed -i "s:</opnsense>:<ca><refid>6a1b2c3d4e5f6</refid><descr>x1wall CA</descr><crt>$(base64 -w0 < "$S/ca.crt")</crt><prv>$(base64 -w0 < "$S/ca.key")</prv></ca></opnsense>:" /conf/config.xml
-export UNISENSE_BLOCKPAGE_DIR="$S/bp"
+export UNISENSE_BLOCKPAGE_DIR="$S/bp" UNISENSE_BLOCKPAGE_WWW="$S/www"
+mkdir -p "$S/www"
 t "block page address validated" '[ "$(pv set bp_address 10.0.0.0/24)" = invalid:bp_address ] && [ "$(pv set bp_ca "x;y")" = invalid:bp_ca ]' show
 out="$(pv set bp_enabled 1 bp_ca 6a1b2c3d4e5f6) / $("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")" || true
 t "block page on: applied" 'printf "%s" "$out" | grep -q "^saved / .*vip"' show
+t "the block page knows which devices have stricter browsing (the firewall's own lookups are not theirs)" 'python3 -c "
+import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if \"10.0.0.50\" in d[\"ips\"] and \"2001:db8::50\" in d[\"ips\"] and \"xboxlive.com\" in d[\"allow\"] else 1)
+" "$S/www/profiles.json"' show
 out="$(pv bp)"
 t "address on the loopback, rules to it on 80 and 443, unblock.<domain>, Unbound answers with it" 'printf "%s" "$out" | grep -q "vip=lo0:198.18.0.80/32" && printf "%s" "$out" | grep -q "bp-http=pass:198.18.0.80:80" && printf "%s" "$out" | grep -q "bp-https=pass:198.18.0.80:443" && printf "%s" "$out" | grep -qE "host=unblock\.[a-z.]+>198.18.0.80" && printf "%s" "$out" | grep -q "address=198.18.0.80"' show
 t "known-bad sites sent to the page on 26.1+, not offered on 25.7" 'printf "%s" "$out" | grep -qE "thr=(n/a|bp-thr-lan-80\+bp-thr-lan-443)( |$)"' show

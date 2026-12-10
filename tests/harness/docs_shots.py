@@ -35,7 +35,7 @@ def main():
         # never publish an empty page: wait for what each page is about, and stop if it never came
         must = {'dashboard': '.grid-stack-item', 'networkmap': '.usn-netcard',
                 'trafficmap': 'svg path', 'shield': '.utm-stat-value'}.get(page)
-        if must and frag not in ('privacy', 'requests'):
+        if must and frag not in ('privacy', 'requests', 'profiles'):
             try:
                 pg.wait_for_selector(must, timeout=15000)
             except Exception:
@@ -70,6 +70,7 @@ def main():
         shot(b, 'shield-dark', 'shield', 'dark', size=(1440, 1200), wait=3500)
         shot(b, 'privacy-dark', 'shield#privacy', 'dark', size=(1440, 1200), wait=3500)
         shot(b, 'requests-dark', 'shield#requests', 'dark', size=(1440, 700), wait=2500)
+        shot(b, 'profiles-dark', 'shield#profiles', 'dark', size=(1440, 760), wait=2500)
 
         def block_panel(pg):
             pg.click('.utm-row[data-cc="NL"]'); pg.wait_for_timeout(400)

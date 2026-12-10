@@ -139,9 +139,36 @@ def admin_blocked(host):
     return any('.'.join(parts[i:]) in names for i in range(len(parts) - 1))
 
 
-def still_blocked(host, addr):
+_profiles = {'mtime': None, 'ips': set(), 'allow': set()}
+
+
+def profile_clients():
+    """devices with a profile's stricter browsing, and the names still allowed for them
+    (Privacy writes them for us; re-read when they change)"""
+    path = os.path.join(shield.www_dir(), 'profiles.json')
+    try:
+        m = os.stat(path).st_mtime
+        if m != _profiles['mtime']:
+            with open(path) as f:
+                d = json.load(f)
+            d = d if isinstance(d, dict) else {}
+            _profiles.update(mtime=m, ips={str(x) for x in d.get('ips') or [] if isinstance(x, str)},
+                             allow={str(x).lower().strip('.') for x in d.get('allow') or [] if isinstance(x, str)})
+    except (OSError, ValueError, AttributeError):
+        _profiles.update(mtime=None, ips=set(), allow=set())
+    return _profiles
+
+
+def still_blocked(host, addr, client=''):
     """ask the firewall's DNS again: is the site still pointed at the block page?
-    (an allowed site keeps reaching us for a while: devices remember the blocked answer for up to an hour)"""
+    (an allowed site keeps reaching us for a while: devices remember the blocked answer for up to an hour)
+    A device with stricter browsing has rules the firewall's own lookups don't see: for it, a site
+    counts as unblocked only once it is on the allow list."""
+    p = profile_clients()
+    if client and client in p['ips']:
+        parts = host.lower().strip('.').split('.')
+        if not any('.'.join(parts[i:]) in p['allow'] for i in range(len(parts))):
+            return True
     hit = _state.get((host, addr))
     if hit and time.time() - hit[0] < 20:
         return hit[1]
@@ -205,7 +232,7 @@ def submit(fields, client):
         r2 = shield.validate_request(x)
         if r2:
             known.append(dict(r2, t=x['t'], status='pending'))
-    if r['kind'] == 'domain' and not still_blocked(r['site'], CONF_ADDRESS.get('address', '')):
+    if r['kind'] == 'domain' and not still_blocked(r['site'], CONF_ADDRESS.get('address', ''), client):
         return 200, 'Good news: %s is already unblocked. Your device may remember the old answer for up to an hour: ' \
             'close the browser and open it again, or on Windows run ipconfig /flushdns.' % r['site']
     res = shield.admit(known, r, now)
@@ -307,7 +334,7 @@ class Handler(BaseHTTPRequestHandler):
                 'request=1' in (url.query or ''):
             site = '' if host.startswith('unblock.') or host == conf.get('address') or host == 'this site' else host
             return self.send(200, form_page(site))
-        if host != 'this site' and not still_blocked(host, conf.get('address', '')):
+        if host != 'this site' and not still_blocked(host, conf.get('address', ''), self.client_address[0]):
             return self.send(200, unblocked_page(host))
         return self.send(200, block_page(host, self.client_address[0]))
 

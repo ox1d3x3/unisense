@@ -124,11 +124,22 @@ def run(work):
     t('still blocked while the firewall still points it at the page', real_still('localhost', '127.0.0.1') is True)
     t('…not once it resolves elsewhere', real_still('localhost', '198.18.0.80') is False)
     t('…a name that does not resolve at all counts as blocked', real_still('nothing.invalid', '198.18.0.80') is True)
-    B.still_blocked = lambda h, a: h != 'allowed.example'
+    (work / 'www').mkdir(exist_ok=True)
+    (work / 'www' / 'profiles.json').write_text(json.dumps({'ips': ['10.0.0.50'], 'allow': ['example.org']}))
+    t('a device with stricter browsing: still blocked although the firewall itself resolves it',
+      real_still('localhost', '198.18.0.80', '10.0.0.50') is True)
+    t('…other devices: unblocked as before', real_still('localhost', '198.18.0.80', '10.0.0.20') is False)
+    (work / 'www' / 'profiles.json').write_text(json.dumps({'ips': ['10.0.0.50'], 'allow': ['localhost', 'example.org']}))
+    os.utime(work / 'www' / 'profiles.json', (time.time() + 5, time.time() + 5))
+    t('…once the site is allowed for everyone, that device is told it is unblocked too',
+      real_still('localhost', '198.18.0.80', '10.0.0.50') is False)
+    (work / 'www' / 'profiles.json').write_text('not json')
+    os.utime(work / 'www' / 'profiles.json', (time.time() + 9, time.time() + 9))
+    t('…a broken profiles file changes nothing for anyone', real_still('localhost', '198.18.0.80', '10.0.0.50') is False)
+    B.still_blocked = lambda h, a, c='': h != 'allowed.example'
     st, body = get(hp, 'allowed.example')
     t('an allowed site that still lands here says so, instead of offering a request', st == 200 and
       'This site is unblocked' in body and 'ipconfig /flushdns' in body and 'Request to unblock' not in body, body[:300])
-    (work / 'www').mkdir(exist_ok=True)
     (work / 'www' / 'blocks.json').write_text(json.dumps(['ox1de.xyz']))
     t('the admin\'s own blocks (and their subdomains) are named as such', B.admin_blocked('www.ox1de.xyz') and
       B.admin_blocked('ox1de.xyz') and not B.admin_blocked('example.com') and not B.admin_blocked('xyz'))

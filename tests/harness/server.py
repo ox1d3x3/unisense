@@ -810,11 +810,13 @@ class Handler(SimpleHTTPRequestHandler):
                                    'forever': -1, 'resume': 0}[parts[2]]
             return self._json({'result': 'saved', 'settings': self.pr_settings()})
         if parts[0] == 'ack':
-            pr['new'] = [] if parts[1] == 'all' else [n for n in pr['new'] if n['mac'] != parts[1]]
+            mac = str(b.get('mac', ''))
+            pr['new'] = [] if mac == 'all' else [n for n in pr['new'] if n['mac'] != mac]
             return self._json({'ok': True})
         if parts[0] == 'quarantine':
-            pr['new'] = [n for n in pr['new'] if n['mac'] != parts[1]]
-            pr['quarantine'] = [m for m in pr['quarantine'] if m != parts[1]] + ([parts[1]] if parts[2] == '1' else [])
+            mac = str(b.get('mac', ''))
+            pr['new'] = [n for n in pr['new'] if n['mac'] != mac]
+            pr['quarantine'] = [m for m in pr['quarantine'] if m != mac] + ([mac] if str(b.get('on')) == '1' else [])
             return self._json({'result': 'saved', 'settings': self.pr_settings()})
         if parts[0] == 'notify':
             n = b.get('notify') or {}
