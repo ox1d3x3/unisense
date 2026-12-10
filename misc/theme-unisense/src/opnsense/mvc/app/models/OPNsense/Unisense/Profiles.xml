@@ -39,6 +39,10 @@
         <quarantine type="TextField">
             <Mask>/^(([0-9a-f]{2}:){5}[0-9a-f]{2}(,([0-9a-f]{2}:){5}[0-9a-f]{2})*)?$/</Mask>
         </quarantine>
+        <!-- devices blocked completely (Network Map): nothing through the firewall, either way -->
+        <blocked type="TextField">
+            <Mask>/^(([0-9a-f]{2}:){5}[0-9a-f]{2}(,([0-9a-f]{2}:){5}[0-9a-f]{2})*)?$/</Mask>
+        </blocked>
         <newdevices type="BooleanField">
             <Default>1</Default>
             <Required>Y</Required>

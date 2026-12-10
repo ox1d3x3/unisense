@@ -220,7 +220,12 @@
         live: true,
         loaded: false,
         failed: false,
-        updated: null
+        updated: null,
+        blocked: {},        // mac -> true: blocked completely (Profiles model, "blocked")
+        canBlock: false,    // the block API answered (privilege, UniSense 1.10+)
+        self: null,         // the MAC of the device this page runs on: never offered for blocking
+        pending: {},        // mac -> true (on) / false (off) while a block or allow is being saved
+        anim: {}            // mac -> {kind: 'cut' | 'join', t: ms}
     };
 
     try {
@@ -261,7 +266,8 @@
             hasMenu('/ui/dnsmasq/') ? fetchJson('/api/dnsmasq/leases/search') : Promise.resolve(null),
             hasMenu('/ui/dhcpv4/leases') ? fetchJson('/api/dhcpv4/leases/search_lease') : Promise.resolve(null),
             fetchJson('/api/unisense/networkmap/search_device'),
-            S.system ? Promise.resolve(S.system) : fetchJson('/api/diagnostics/system/system_information')
+            S.system ? Promise.resolve(S.system) : fetchJson('/api/diagnostics/system/system_information'),
+            fetchJson('/api/unisense/profiles/blocked')
         ]).then(function (res) {
             var ifRows = rows(res[0]);
             if (!res[0] || (!ifRows.length && !rows(res[2]).length)) {
@@ -405,6 +411,26 @@
 
             if (res[7] && typeof res[7] === 'object') {
                 S.system = res[7];
+            }
+            if (res[8] && Array.isArray(res[8].blocked)) {
+                var blocked = {};
+                res[8].blocked.forEach(function (m) {
+                    m = normMac(m);
+                    if (m) {
+                        blocked[m] = true;
+                    }
+                });
+                /* a block or allow still being saved wins over what the server knew a moment ago */
+                Object.keys(S.pending).forEach(function (m) {
+                    if (S.pending[m]) {
+                        blocked[m] = true;
+                    } else {
+                        delete blocked[m];
+                    }
+                });
+                S.blocked = blocked;
+                S.self = normMac(res[8].self) || null;
+                S.canBlock = true;
             }
             S.loaded = true;
             S.updated = new Date();
@@ -566,10 +592,14 @@
     }
 
     function matches(d) {
-        if (!S.showOffline && !d.online) {
+        if (!S.showOffline && !d.online && !S.blocked[d.mac]) {
             return false;
         }
-        if (S.filter !== 'all' && d.ifid !== S.filter) {
+        if (S.filter === 'blocked') {
+            if (!S.blocked[d.mac]) {
+                return false;
+            }
+        } else if (S.filter !== 'all' && d.ifid !== S.filter) {
             return false;
         }
         if (!S.query) {
@@ -643,6 +673,12 @@
             }
         });
         root.querySelector('[data-usn="map"]').addEventListener('click', function (e) {
+            var lock = e.target.closest ? e.target.closest('[data-usn-block]') : null;
+            if (lock) {
+                e.stopPropagation();
+                toggleBlock(lock.getAttribute('data-usn-block'));
+                return;
+            }
             var hitTile = e.target.closest ? e.target.closest('[data-mac]') : null;
             if (hitTile) {
                 openDevice(hitTile.getAttribute('data-mac'));
@@ -662,7 +698,8 @@
             return;
         }
         var lans = S.interfaces.filter(function (i) { return !i.uplink; });
-        if (S.filter !== 'all' && !S.interfaces.some(function (i) { return i.id === S.filter; })) {
+        var nBlocked = blockedCount();
+        if (S.filter !== 'all' && !(S.filter === 'blocked' && nBlocked) && !S.interfaces.some(function (i) { return i.id === S.filter; })) {
             S.filter = 'all';
         }
         var html = '<button type="button" role="tab" data-filter="all" class="' + (S.filter === 'all' ? 'is-active' : '') +
@@ -672,7 +709,16 @@
             html += '<button type="button" role="tab" data-filter="' + esc(i.id) + '" class="' + (on ? 'is-active' : '') +
                 '" aria-selected="' + on + '">' + esc(i.name) + '</button>';
         });
+        if (nBlocked) {
+            html += '<button type="button" role="tab" data-filter="blocked" class="usn-filter-blocked' + (S.filter === 'blocked' ? ' is-active' : '') +
+                '" aria-selected="' + (S.filter === 'blocked') + '"><i class="fa fa-lock" aria-hidden="true"></i> ' +
+                esc(t('blocked', 'Blocked')) + ' ' + nBlocked + '</button>';
+        }
         setHtml(box, html);
+    }
+
+    function blockedCount() {
+        return Object.keys(S.blocked).filter(function (m) { return S.blocked[m]; }).length;
     }
 
     function renderStats() {
@@ -689,7 +735,9 @@
         }).length;
         setHtml(box,
             stat('fa-laptop', t('devices', 'Devices'), online + ' <small>' + esc(t('online', 'online').toLowerCase()) + '</small>',
-                (macs.length - online) + ' ' + esc(t('offline', 'offline').toLowerCase())) +
+                (macs.length - online) + ' ' + esc(t('offline', 'offline').toLowerCase()) +
+                (blockedCount() ? ' · <span class="usn-stat-blocked"><i class="fa fa-lock" aria-hidden="true"></i> ' + blockedCount() + ' ' +
+                    esc(t('blocked', 'Blocked').toLowerCase()) + '</span>' : '')) +
             stat('fa-sitemap', t('networks', 'Networks'), String(lans.length),
                 lans.map(function (i) { return esc(i.name); }).join(' · ')) +
             stat('fa-globe', t('gateways', 'Gateways'), S.gateways.length ? (gwOk + ' <small>/ ' + S.gateways.length + '</small>') : '&mdash;',
@@ -862,18 +910,47 @@
         updateRates();
     }
 
+    function animClass(mac) {
+        var a = S.anim[mac];
+        if (!a) {
+            return '';
+        }
+        if (Date.now() - a.t > 1600) {
+            delete S.anim[mac];
+            return '';
+        }
+        return a.kind === 'cut' ? ' is-cutting' : ' is-joining';
+    }
+
+    function lockButton(d, blocked) {
+        if (!S.canBlock) {
+            return '';
+        }
+        var mine = d.mac === S.self;
+        var what = blocked ? t('allow', 'Allow') : t('block', 'Block');
+        var title = mine && !blocked ? t('selfDevice', 'This is the device you are using') : what + ' ' + label(d);
+        return '<button type="button" class="usn-lock" data-usn-block="' + esc(d.mac) + '" aria-pressed="' + blocked + '"' +
+            (mine && !blocked ? ' disabled' : '') + ' title="' + esc(title) + '" aria-label="' + esc(title) + '">' +
+            '<i class="fa ' + (blocked ? 'fa-lock' : 'fa-lock-open') + '" aria-hidden="true"></i></button>';
+    }
+
     function tile(d) {
         var k = iconKey(d);
+        var blocked = !!S.blocked[d.mac];
         var meta = [d.ips[0] || '', d.vendor || ''].filter(Boolean).map(esc).join(' · ');
-        return '<div class="usn-tile' + (d.online ? '' : ' is-offline') + '" data-mac="' + esc(d.mac) + '" role="button" tabindex="0"' +
+        return '<div class="usn-tile' + (d.online ? '' : ' is-offline') + (blocked ? ' is-blocked' : '') +
+            (d.mac in S.pending ? ' is-pending' : '') + animClass(d.mac) + '" data-mac="' + esc(d.mac) + '" role="button" tabindex="0"' +
             ' title="' + esc(label(d)) + '">' +
             '<span class="usn-tile-icon"><i class="fa ' + ICONS[k] + '" aria-hidden="true"></i></span>' +
             '<span class="usn-tile-text"><span class="usn-tile-name"><span class="usn-tile-label">' + esc(label(d)) + '</span>' +
             '<span class="usn-live-ind' + (d.online ? ' is-on' : '') + '" role="img" aria-label="' +
             esc(d.online ? t('online', 'Online') : t('offline', 'Offline')) + '">' +
-            (d.online ? '<span class="usn-ripple" aria-hidden="true"></span>' : '') + '<span class="usn-dot' + (d.online ? ' is-on' : '') + '"></span></span></span>' +
-            '<span class="usn-tile-meta">' + (meta || esc(d.mac)) + '</span></span>' +
-            '<span class="usn-tile-rate"></span>' +
+            (d.online && !blocked ? '<span class="usn-ripple" aria-hidden="true"></span>' : '') +
+            '<span class="usn-dot' + (d.online && !blocked ? ' is-on' : '') + '"></span></span>' +
+            (blocked ? '<span class="usn-blocked-tag"><i class="fa fa-lock" aria-hidden="true"></i>' + esc(t('blocked', 'Blocked')) + '</span>' : '') +
+            '</span>' +
+            '<span class="usn-tile-meta">' + (blocked ? esc(d.ips[0] || d.mac) : (meta || esc(d.mac))) + '</span></span>' +
+            '<span class="usn-tile-rate"></span>' + lockButton(d, blocked) +
             '</div>';
     }
 
@@ -915,8 +992,16 @@
         html += '<span class="usn-node-rate" data-usn-total-rate></span></div></div>';
 
         /* right: one row per network — its card, then its devices */
-        var nets = S.interfaces.filter(function (i) { return !i.uplink && (S.filter === 'all' || i.id === S.filter); });
         var macs = Object.keys(S.devices).filter(function (m) { return matches(S.devices[m]); });
+        var nets = S.interfaces.filter(function (i) {
+            if (i.uplink) {
+                return false;
+            }
+            if (S.filter === 'blocked') {    // only the networks that have a blocked device
+                return macs.some(function (m) { return S.devices[m].ifid === i.id; });
+            }
+            return S.filter === 'all' || i.id === S.filter;
+        });
         /* devices on an uplink (e.g. the ISP router) or on no known network */
         var lanSet = {};
         S.interfaces.forEach(function (i) {
@@ -953,7 +1038,7 @@
             html += row('net:' + n.id, 'fa-network-wired', n.name,
                 esc(n.addr4 || n.addr6 || n.device) + (n.vlan ? ' · VLAN ' + esc(n.vlan) : ''), list, n.status !== 'up', n.id);
         });
-        if (unassigned.length && S.filter === 'all') {
+        if (unassigned.length && (S.filter === 'all' || S.filter === 'blocked')) {
             shown += unassigned.length;
             html += row('other', 'fa-ethernet', t('upstream', 'Other'), esc(t('upstreamSub', 'outside your networks')),
                 unassigned.map(function (m) { return S.devices[m]; }), false, '');
@@ -990,6 +1075,100 @@
         renderMap();
     }
 
+    /* -------------------------------------------------------- block / allow */
+    var toastTimer = null;
+
+    function toast(text, kind, undoMac) {
+        var el = root.querySelector('.usn-toast');
+        if (!el) {
+            el = document.createElement('div');
+            el.className = 'usn-toast';
+            el.setAttribute('role', 'status');
+            el.setAttribute('aria-live', 'polite');
+            root.appendChild(el);
+            el.addEventListener('click', function (e) {
+                var b = e.target.closest ? e.target.closest('[data-usn-undo]') : null;
+                if (b) {
+                    el.classList.remove('is-on');
+                    toggleBlock(b.getAttribute('data-usn-undo'));
+                }
+            });
+        }
+        var icon = kind === 'blocked' ? 'fa-lock' : kind === 'allowed' ? 'fa-lock-open' : 'fa-triangle-exclamation';
+        el.className = 'usn-toast is-' + kind;
+        el.innerHTML = '<i class="fa ' + icon + '" aria-hidden="true"></i><span></span>' +
+            (undoMac ? '<button type="button" data-usn-undo="' + esc(undoMac) + '">' + esc(t('undo', 'Undo')) + '</button>' : '');
+        el.querySelector('span').textContent = text;
+        void el.offsetWidth;            // restart the slide-in
+        el.classList.add('is-on');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { el.classList.remove('is-on'); }, kind === 'error' ? 6000 : 4500);
+    }
+
+    /* block or allow at once on screen (the animation runs while the firewall saves it) */
+    function toggleBlock(mac) {
+        var d = S.devices[mac];
+        if (!d || !S.canBlock || mac in S.pending) {
+            return;
+        }
+        var on = !S.blocked[mac];
+        var name = label(d);
+        if (on && mac === S.self) {
+            toast(t('selfDevice', 'This is the device you are using') + ': ' + t('selfBlock', 'blocking it would lock you out.'), 'error');
+            return;
+        }
+        S.pending[mac] = on;
+        S.anim[mac] = { kind: on ? 'cut' : 'join', t: Date.now() };
+        if (on) {
+            S.blocked[mac] = true;
+        } else {
+            delete S.blocked[mac];
+        }
+        renderAll();
+        postJson('/api/unisense/profiles/block', { mac: mac, on: on ? '1' : '0' }).then(function (res) {
+            delete S.pending[mac];
+            if (res && res.result === 'saved') {
+                if (res.settings && Array.isArray(res.settings.blocked)) {
+                    var blocked = {};
+                    res.settings.blocked.forEach(function (m) {
+                        blocked[normMac(m)] = true;
+                    });
+                    Object.keys(S.pending).forEach(function (m) {
+                        if (S.pending[m]) {
+                            blocked[m] = true;
+                        } else {
+                            delete blocked[m];
+                        }
+                    });
+                    S.blocked = blocked;
+                }
+                toast(on ? name + ' ' + t('isBlocked', 'is blocked: nothing gets through the firewall.') :
+                    name + ' ' + t('isAllowed', 'is allowed again.'), on ? 'blocked' : 'allowed', mac);
+            } else {
+                /* back to how it was, without a show */
+                delete S.anim[mac];
+                if (on) {
+                    delete S.blocked[mac];
+                } else {
+                    S.blocked[mac] = true;
+                }
+                toast((res && (res.error || res.errorMessage)) || t('blockError', 'Could not save. Try again.'), 'error');
+            }
+            renderAll();
+        });
+        /* drop the animation class once it has played, so a later render never replays it */
+        setTimeout(function () {
+            var a = S.anim[mac];
+            if (a && Date.now() - a.t >= 1500) {
+                delete S.anim[mac];
+                var el = root.querySelector('.usn-tile[data-mac="' + mac + '"]');
+                if (el) {
+                    el.classList.remove('is-cutting', 'is-joining');
+                }
+            }
+        }, 1650);
+    }
+
     /* -------------------------------------------------------- device dialog */
     function openDevice(mac) {
         var d = S.devices[mac];
@@ -1003,7 +1182,8 @@
         var net = S.interfaces.filter(function (i) { return i.id === d.ifid; })[0];
 
         var info = [
-            [t('status', 'Status'), '<span class="usn-chip usn-chip-' + (d.online ? 'ok' : 'neutral') + '">' + esc(d.online ? t('online', 'Online') : t('offline', 'Offline')) + '</span>'],
+            [t('status', 'Status'), '<span class="usn-chip usn-chip-' + (d.online ? 'ok' : 'neutral') + '">' + esc(d.online ? t('online', 'Online') : t('offline', 'Offline')) + '</span>' +
+                (S.blocked[mac] ? ' <span class="usn-chip usn-chip-crit"><i class="fa fa-lock"></i> ' + esc(t('blocked', 'Blocked')) + '</span>' : '')],
             [t('ip', 'IP address'), d.ips.length ? d.ips.map(esc).join('<br>') : '&mdash;'],
             [t('mac', 'MAC address'), '<code>' + esc(d.mac) + '</code>'],
             [t('vendor', 'Vendor'), esc(d.vendor) || '&mdash;'],
@@ -1042,6 +1222,18 @@
         });
 
         var buttons = [];
+        if (S.canBlock && !(mac === S.self && !S.blocked[mac])) {
+            var isBlocked = !!S.blocked[mac];
+            buttons.push({
+                label: isBlocked ? t('allowDevice', 'Allow device') : t('blockDevice', 'Block device'),
+                icon: 'fa fa-' + (isBlocked ? 'lock-open' : 'lock'),
+                cssClass: (isBlocked ? 'btn-success' : 'btn-danger') + ' pull-left usn-block-btn',
+                action: function (dlg) {
+                    dlg.close();
+                    setTimeout(function () { toggleBlock(mac); }, 180);   // after the window has gone
+                }
+            });
+        }
         if (l) {
             buttons.push({
                 label: t('reset', 'Reset'),

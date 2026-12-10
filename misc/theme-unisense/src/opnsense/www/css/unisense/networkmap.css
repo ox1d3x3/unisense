@@ -320,9 +320,10 @@
 
 .usn-tile {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   column-gap: 11px;
+  position: relative;
   min-width: 0;
   min-height: 60px;
   padding: 10px 12px;
@@ -533,3 +534,145 @@
   .usn-stat-value [data-usn-total] { font-size: 14px; white-space: normal; line-height: 1.25; }
   .usn-stat-body { overflow: hidden; }
 }
+
+/* ---------------------------------------------------------------- block / allow
+ * A lock on every device (shown on hover, always on touch screens and when blocked).
+ * Blocking "cuts" the card: a short shake, a red line drawn through it, then it greys out
+ * under a lock. Allowing sweeps a green wave across and the card lights up again.
+ * The end of each animation is the card's normal blocked / allowed look, so nothing jumps.
+ */
+.usn-lock {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--usn-text-3);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity .15s linear, background-color .15s linear, color .15s linear, border-color .15s linear;
+}
+.usn-tile:hover .usn-lock, .usn-tile:focus-within .usn-lock, .usn-tile.is-blocked .usn-lock, .usn-lock:focus-visible { opacity: 1; }
+@media (hover: none) { .usn-lock { opacity: 1; } }
+.usn-lock:hover, .usn-lock:focus-visible { border-color: var(--usn-crit-text); background: var(--usn-crit-soft); color: var(--usn-crit-text); outline: none; }
+.usn-lock[disabled] { opacity: 0 !important; cursor: default; }
+.usn-tile.is-blocked .usn-lock { background: var(--usn-crit-soft); color: var(--usn-crit-text); }
+.usn-tile.is-blocked .usn-lock:hover, .usn-tile.is-blocked .usn-lock:focus-visible { border-color: var(--usn-ok); background: var(--usn-ok-soft); color: var(--usn-ok-text); }
+.usn-tile.is-pending .usn-lock { pointer-events: none; }
+
+.usn-tile.is-blocked { border-color: color-mix(in srgb, var(--usn-crit-text) 45%, var(--usn-line-2)); background: color-mix(in srgb, var(--usn-crit-soft) 55%, var(--usn-surface)); box-shadow: none; }
+.usn-tile.is-blocked:hover, .usn-tile.is-blocked:focus-visible { border-color: var(--usn-crit-text); }
+.usn-tile.is-blocked .usn-tile-icon, .usn-tile.is-blocked .usn-tile-label, .usn-tile.is-blocked .usn-live-ind { filter: grayscale(1); opacity: .5; }
+.usn-tile.is-blocked .usn-tile-meta { color: var(--usn-text-3); }
+.usn-tile.is-blocked.is-offline { opacity: 1; }
+.usn-blocked-tag { display: inline-flex; flex: none; align-items: center; gap: 4px; margin-left: -2px; padding: 1px 7px; border-radius: 999px; background: var(--usn-crit-soft); color: var(--usn-crit-text); font-size: 10.5px; font-weight: 700; letter-spacing: .02em; filter: none; }
+.usn-tile.is-blocked .usn-tile-rate { display: none; }   /* nothing gets through */
+.usn-tile.is-cutting .usn-lock, .usn-tile.is-cutting .usn-lock:hover { border-color: transparent; background: var(--usn-crit-soft); color: var(--usn-crit-text); }
+.usn-tile.is-joining .usn-lock, .usn-tile.is-joining .usn-lock:hover { border-color: transparent; background: var(--usn-ok-soft); color: var(--usn-ok-text); }
+
+/* block: shake, flash, a red line cuts through, the card greys out under the lock */
+.usn-tile.is-cutting { animation: usn-cut-shake .42s cubic-bezier(.36, .07, .19, .97) both, usn-cut-flash .9s ease-out both; }
+.usn-tile.is-cutting::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  right: 10px;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 2px;
+  background: var(--usn-crit-text);
+  box-shadow: 0 0 8px var(--usn-crit-text);
+  transform-origin: left center;
+  pointer-events: none;
+  animation: usn-slash .38s .12s cubic-bezier(.65, 0, .35, 1) both, usn-fade-out .35s .62s ease-in both;
+}
+.usn-tile.is-cutting .usn-tile-icon, .usn-tile.is-cutting .usn-tile-label { animation: usn-dim .5s .4s ease-out both; }
+.usn-tile.is-cutting .usn-lock .fa { animation: usn-pop .45s .35s cubic-bezier(.34, 1.56, .64, 1) both; }
+.usn-tile.is-cutting .usn-blocked-tag { animation: usn-tag-in .35s .55s ease-out both; }
+
+/* allow: a green wave sweeps across, the card comes back to life */
+.usn-tile.is-joining { overflow: hidden; animation: usn-join-glow 1.1s ease-out both; }
+.usn-tile.is-joining::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 0%, color-mix(in srgb, var(--usn-ok) 28%, transparent) 45%, transparent 75%);
+  pointer-events: none;
+  animation: usn-sweep .8s .05s ease-out both;
+}
+.usn-tile.is-joining .usn-tile-icon { animation: usn-undim .55s .2s ease-out both, usn-bounce .5s .45s cubic-bezier(.34, 1.56, .64, 1); }
+.usn-tile.is-joining .usn-tile-label { animation: usn-undim .55s .2s ease-out both; }
+.usn-tile.is-joining .usn-lock .fa { animation: usn-pop .4s .1s cubic-bezier(.34, 1.56, .64, 1) both; }
+
+@keyframes usn-cut-shake {
+  0%, 100% { transform: none; }
+  15% { transform: translateX(-5px) rotate(-.6deg); }
+  30% { transform: translateX(4px) rotate(.5deg); }
+  45% { transform: translateX(-3px); }
+  60% { transform: translateX(2px); }
+  75% { transform: translateX(-1px); }
+}
+@keyframes usn-cut-flash {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--usn-crit-text) 55%, transparent); }
+  100% { box-shadow: 0 0 0 12px transparent; }
+}
+@keyframes usn-slash { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes usn-fade-out { to { opacity: 0; } }
+@keyframes usn-dim { from { filter: none; opacity: 1; } to { filter: grayscale(1); opacity: .5; } }
+@keyframes usn-undim { from { filter: grayscale(1); opacity: .5; } to { filter: none; opacity: 1; } }
+@keyframes usn-pop { 0% { transform: scale(.3); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes usn-tag-in { from { transform: translateY(4px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes usn-join-glow {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--usn-ok) 60%, transparent); border-color: var(--usn-ok); }
+  70% { box-shadow: 0 0 0 12px transparent; border-color: var(--usn-ok); }
+  100% { box-shadow: var(--usn-shadow); }
+}
+@keyframes usn-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@keyframes usn-bounce { 0%, 100% { transform: none; } 40% { transform: scale(1.18); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .usn-tile.is-cutting, .usn-tile.is-joining, .usn-tile.is-cutting *, .usn-tile.is-joining *,
+  .usn-tile.is-cutting::after, .usn-tile.is-joining::after { animation: none !important; }
+  .usn-tile.is-cutting::after, .usn-tile.is-joining::after { display: none; }
+}
+
+/* a short note at the bottom of the page after a block or allow */
+.usn-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 1050;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(92vw, 520px);
+  padding: 10px 16px;
+  border: 1px solid var(--usn-line-2);
+  border-radius: 12px;
+  background: var(--usn-surface);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+  color: var(--usn-heading);
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0;
+  transform: translate(-50%, 12px);
+  pointer-events: none;
+  transition: opacity .2s ease, transform .25s var(--usn-ease, ease);
+}
+.usn-toast.is-on { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.usn-toast .fa { font-size: 15px; }
+.usn-toast.is-blocked .fa { color: var(--usn-crit-text); }
+.usn-toast.is-allowed .fa { color: var(--usn-ok); }
+.usn-toast.is-error { border-color: var(--usn-crit-text); }
+.usn-toast.is-error .fa { color: var(--usn-crit-text); }
+.usn-toast button { margin-left: 6px; padding: 2px 10px; border: 1px solid var(--usn-line-2); border-radius: 8px; background: transparent; color: var(--usn-accent); font-weight: 600; }
+.usn-toast button:hover { border-color: var(--usn-accent); }
+.usn-stat-blocked { color: var(--usn-crit-text); font-weight: 600; }
+.usn-filters button.usn-filter-blocked { color: var(--usn-crit-text); }
+.usn-filters button.usn-filter-blocked .fa { margin-right: 3px; }
+.usn-filters button.usn-filter-blocked.is-active { border-color: var(--usn-crit-text); background: var(--usn-crit-soft); color: var(--usn-crit-text); }

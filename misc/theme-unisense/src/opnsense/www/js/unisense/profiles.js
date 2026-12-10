@@ -267,6 +267,15 @@
                         '<button type="button" class="btn btn-default btn-xs" data-upr-quar="' + esc(m) + '" data-on="0"><i class="fa fa-unlock"></i> Let back on</button></div>';
                 }).join('') + '</div>';
         }
+        var blocked = d.settings.blocked || [];
+        if (blocked.length) {
+            html += '<div class="utm-card ush-card"><div class="utm-card-head"><b><i class="fa fa-lock"></i> Blocked devices</b></div>' +
+                '<p class="ush-help">Blocked from the Network Map: nothing gets through the firewall to or from these devices.</p>' +
+                blocked.map(function (m) {
+                    return '<div class="upr-line"><span class="utm-dev"><b>' + esc(nameOf(m)) + '</b><small>' + esc(m) + (ipOf(m) ? ' · ' + esc(ipOf(m)) : '') + '</small></span>' +
+                        '<button type="button" class="btn btn-default btn-xs" data-upr-unblock="' + esc(m) + '"><i class="fa fa-lock-open"></i> Allow</button></div>';
+                }).join('') + '</div>';
+        }
         root.innerHTML = html;
     }
 
@@ -368,6 +377,8 @@
         } else if ((b = c('[data-upr-pause]'))) {
             var mode = b.getAttribute('data-upr-pause');
             call(API + 'pause/' + encodeURIComponent(b.getAttribute('data-uuid')) + '/' + mode, mode === 'resume' ? 'Resumed.' : 'Paused.');
+        } else if ((b = c('[data-upr-unblock]'))) {
+            call(API + 'block', 'Allowed.', { mac: b.getAttribute('data-upr-unblock'), on: '0' });
         } else if ((b = c('[data-upr-quar]'))) {
             call(API + 'quarantine', 'Done.', { mac: b.getAttribute('data-upr-quar'), on: b.getAttribute('data-on') });
         }

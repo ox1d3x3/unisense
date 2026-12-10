@@ -4,6 +4,7 @@
         <patterns>
             <pattern>ui/unisense/networkmap*</pattern>
             <pattern>api/unisense/networkmap/*</pattern>
+            <pattern>api/unisense/profiles/block*</pattern>
         </patterns>
     </page-unisense-networkmap>
     <page-unisense-trafficmap>

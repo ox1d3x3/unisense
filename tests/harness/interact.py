@@ -229,7 +229,62 @@ def main():
         pg.click('.usn-modal .btn-default.pull-left')
         pg.wait_for_function("!document.querySelector('.usn-modal.in')", timeout=5000); pg.wait_for_timeout(500)
         check('ps5' in pg.inner_text('[data-mac="7c:2e:0d:de:ad:01"]'), 'reset restores the detected name')
+        # ---- block / allow
+        bposts = []
+        pg.on('request', lambda r: bposts.append(json.loads(r.post_data or '{}')) if r.url.endswith('/profiles/block') else None)
+        cam = '[data-mac="ec:71:db:00:00:02"]'
+        check(pg.locator(cam + '.is-blocked').count() == 1 and 'Blocked' in pg.inner_text(cam), 'a blocked device shows as blocked')
+        check(pg.locator('button[data-filter="blocked"]').count() == 1 and '1 blocked' in pg.inner_text('[data-usn="stats"]'),
+              'a Blocked filter and a count in the stats')
+        check(pg.locator('[data-mac="a4:83:e7:11:22:33"] .usn-lock[disabled]').count() == 1, 'the device you are on cannot be blocked')
+        ps5 = '[data-mac="7c:2e:0d:de:ad:01"]'
+        check(pg.evaluate(f"getComputedStyle(document.querySelector('{ps5} .usn-lock')).opacity") == '0', 'the lock stays out of the way until hover')
+        pg.hover(ps5); pg.wait_for_timeout(250)
+        check(pg.evaluate(f"getComputedStyle(document.querySelector('{ps5} .usn-lock')).opacity") == '1', 'the lock shows on hover')
+        pg.click(ps5 + ' .usn-lock'); pg.wait_for_timeout(120)
+        check(pg.locator(ps5 + '.is-blocked.is-cutting').count() == 1 and pg.locator('.usn-modal.in').count() == 0,
+              'block: at once, with the cut animation (no dialog)')
+        check(pg.evaluate(f"document.querySelector('{ps5}').getAnimations({{subtree: true}}).length") >= 3, 'the animation runs')
+        pg.wait_for_timeout(250)
+        pg.screenshot(path=str(out / 'interact-netmap-cutting.png'))
+        pg.wait_for_timeout(1700)
+        check(bposts and bposts[-1] == {'mac': '7c:2e:0d:de:ad:01', 'on': '1'}, f'saved: {bposts[-1:]}')
+        check(pg.locator(ps5 + '.is-blocked').count() == 1 and pg.locator(ps5 + '.is-cutting').count() == 0, 'stays blocked, animation done')
+        check(pg.is_visible('.usn-toast.is-on') and 'is blocked' in pg.inner_text('.usn-toast'), 'a note says so, with Undo')
+        check('2 blocked' in pg.inner_text('[data-usn="stats"]'), 'the count follows')
+        pg.click('button[data-filter="blocked"]'); pg.wait_for_timeout(200)
+        check(pg.locator('.usn-tile').count() == 2 and pg.locator('.usn-tile:not(.is-blocked)').count() == 0, 'the Blocked filter shows just those')
+        pg.click('button[data-filter="all"]'); pg.wait_for_timeout(200)
+        pg.click('.usn-toast [data-usn-undo]'); pg.wait_for_timeout(120)
+        check(pg.locator(ps5 + '.is-joining').count() == 1 and pg.locator(ps5 + '.is-blocked').count() == 0, 'Undo: allowed at once, with the reconnect animation')
+        pg.wait_for_timeout(350)
+        pg.screenshot(path=str(out / 'interact-netmap-joining.png'))
+        pg.wait_for_timeout(1500)
+        check(bposts[-1] == {'mac': '7c:2e:0d:de:ad:01', 'on': '0'} and 'allowed again' in pg.inner_text('.usn-toast'), 'allowed and saved')
+        pg.click(cam); pg.wait_for_selector('.usn-modal .modal-dialog', timeout=5000); pg.wait_for_timeout(400)
+        check(pg.locator('.usn-modal .usn-block-btn.btn-success').count() == 1 and 'Blocked' in pg.inner_text('.usn-modal .usn-info'),
+              'the device window says Blocked and offers Allow')
+        pg.click('.usn-modal .usn-block-btn'); pg.wait_for_function("!document.querySelector('.usn-modal.in')", timeout=5000)
+        pg.wait_for_timeout(2200)
+        check(pg.locator(cam + '.is-blocked').count() == 0 and pg.locator('button[data-filter="blocked"]').count() == 0,
+              'allowed from the window; the Blocked filter goes when none are left')
+        pg.evaluate("UniSenseNetworkMap.state.self = null")
+        os.environ['MOCK_BLOCK_DELAY'] = '0'
+        pg.route('**/api/unisense/profiles/block', lambda r: r.fulfill(status=200, content_type='application/json',
+                 body=json.dumps({'result': 'failed', 'error': 'testing blocked website: could not save'})))
+        pg.hover(ps5); pg.click(ps5 + ' .usn-lock'); pg.wait_for_timeout(800)
+        check(pg.locator(ps5 + '.is-blocked').count() == 0 and 'could not save' in pg.inner_text('.usn-toast'), 'a failed save puts it back and says why')
+        pg.unroute('**/api/unisense/profiles/block')
         check(not errs, 'no console errors: ' + '; '.join(errs))
+        ctx.close()
+        ctx = b.new_context(viewport={'width': 1440, 'height': 1000}, reduced_motion='reduce')
+        pg = ctx.new_page()
+        pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-tile', timeout=15000)
+        pg.hover(ps5); pg.click(ps5 + ' .usn-lock'); pg.wait_for_timeout(100)
+        check(pg.evaluate(f"document.querySelector('{ps5}').getAnimations({{subtree: true}}).filter(a => a.animationName && a.animationName.startsWith('usn-cut')).length") == 0,
+              'reduce motion: no animation, just the blocked look')
+        pg.wait_for_timeout(1000)
+        pg.click(ps5 + ' .usn-lock'); pg.wait_for_timeout(1000)
         ctx.close()
 
         # ------------------------------------------------- phone: menu drawer

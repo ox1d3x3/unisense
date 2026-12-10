@@ -143,6 +143,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - Icons are guessed automatically (phones, laptops, TVs, consoles, cameras, NAS, access points, smart-home…)
 - Live data flow: a busy connector becomes a soft cable with two lanes — download (blue streaks) towards the devices, upload (green dashes) back — at a speed that follows the traffic; idle links stay a plain line
 - A live dot right after each device's name, which ripples while the device is busy
+- **Block or allow any device with one click**: the lock on its card (or in its window) cuts it off completely, with a short animation; *Undo* is right there
 
 **Traffic Map** (Lobby → Traffic Map)
 - World map of where your traffic goes right now: countries shaded by traffic, arcs from your firewall with streaks of light (download towards you, upload away); speeds glide and arcs fade in and out between refreshes
@@ -262,6 +263,17 @@ curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" https://raw.githubuserconten
 - **Right:** each network's devices, side by side; each shows its name with a live dot, IP, vendor and live download/upload.
 - On narrower screens the networks stack under the firewall, each with its devices underneath.
 - **Click a device** for details (IP, MAC, vendor, hostname, network, traffic) and to set a **name** and **icon**. *Reset* returns to the detected name and the automatic icon.
+
+**Block / allow.** Hover a device and click its lock (on a phone the lock is always there), or use **Block device** in its window. The card is cut through, greys out and shows **Blocked**; click the lock again (or *Undo*) and it lights back up.
+
+<p align="center"><img src="docs/screenshots/networkmap-block.gif" alt="Blocking and allowing a device on the Network Map" width="524"></p>
+
+- **A blocked device gets nothing through the firewall, in either direction:** no Internet, no other networks or VLANs, not even the firewall itself (DNS, the web GUI). Its open connections end at once.
+- **What the firewall can't stop:** the device stays connected to your Wi-Fi or switch, and it can still talk to devices on the *same* network, because that traffic never passes the firewall. OPNsense's own built-in rules (DHCP, and the anti-lockout rule for the web GUI if it is on) also come first.
+- **Blocks follow the MAC address,** so a new IP address changes nothing.
+- **You can't block the device you are using,** so you can't lock yourself out.
+- **Finding blocked devices:** a **Blocked** filter shows only them, the device count says how many there are, and *Shield → Profiles* lists them with an *Allow* button.
+- **On the firewall:** this uses the table `unisense_blocked` and two floating rules, **UniSense: blocked devices (nothing out / nothing in)**. Saving a block also needs the Network Map privilege.
 
 Everything comes from OPNsense itself — interfaces, gateways, the ARP table, DHCP leases and the built-in traffic monitor; nothing is installed or running in the background. Live traffic samples the LAN interfaces every few seconds while the page is open (the same tool as *Reporting → Traffic*); untick **Live traffic** to turn it off. Device names live in the configuration under *UniSense*, are part of configuration backups, and can be used by any administrator.
 

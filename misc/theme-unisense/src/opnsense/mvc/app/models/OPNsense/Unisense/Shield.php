@@ -53,6 +53,7 @@ class Shield extends BaseModel
         'unisense_scanners' => 'UniSense Shield: scanners and attackers (inbound)',
         'unisense_vpn' => 'UniSense Shield: VPN services (your devices)',
         'unisense_paused' => 'UniSense: paused, bedtime and quarantined devices',
+        'unisense_blocked' => 'UniSense: blocked devices',
     ];
 
     /*
@@ -72,7 +73,13 @@ class Shield extends BaseModel
         'vpnport-out' => ['unisense_vpn_ports', 'destination_port', 'reject', 'UniSense Shield: VPN ports (your devices)'],
         /* filled every minute by profiles.py: these devices still reach the firewall (DNS, the block page) */
         'pause-out' => ['unisense_paused', 'source_net', 'reject', 'UniSense: paused devices (no Internet)'],
+        /* blocked from the Network Map: nothing through the firewall, either way, the firewall included */
+        'block-from' => ['unisense_blocked', 'source_net', 'reject', 'UniSense: blocked devices (nothing out)'],
+        'block-to' => ['unisense_blocked', 'destination_net', 'block', 'UniSense: blocked devices (nothing in)'],
     ];
+
+    /** always on, filled every minute by profiles.py (paused / blocked devices); never logged */
+    const DEVICE_RULES = ['pause-out', 'block-from', 'block-to'];
 
     /**
      * @return array kind => uuid of the rules this model created
@@ -94,7 +101,7 @@ class Shield extends BaseModel
      */
     public function wanted($kind)
     {
-        if ($kind === 'pause-out') {
+        if (in_array($kind, self::DEVICE_RULES)) {
             return true;   // an empty table matches nothing
         }
         if (strpos($kind, 'country') === 0) {
@@ -214,7 +221,7 @@ class Shield extends BaseModel
                 'destination_net' => $field === 'destination_net' ? $table : ($kind === 'pause-out' ? '(self)' : 'any'),
                 'destination_not' => $kind === 'pause-out' ? '1' : '0',
                 'destination_port' => $field === 'destination_port' ? $table : '',
-                'log' => $kind === 'pause-out' ? '0' : '1',
+                'log' => in_array($kind, self::DEVICE_RULES) ? '0' : '1',
                 'description' => $descr,
             ];
             $uuid = $ids[$kind] ?? null;

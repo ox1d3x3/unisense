@@ -347,6 +347,30 @@ def run(work):
     tick(T1 + 180, config_xml(profile(bedtime=0), extra='<newdevices>0</newdevices>'))
     t('watching off: learned silently', state()['new'] == [] and 'cc:cc:cc:cc:cc:02' in state()['known'])
 
+    print('blocked completely (Network Map)')
+    n_calls = len(calls())
+    tick(T1 + 200, config_xml(profile(bedtime=0), extra=f'<blocked>{DAD}</blocked>'))
+    bt = pf / 'table-unisense_blocked'
+    t('blocked: its addresses in unisense_blocked', bt.exists() and sorted(x.strip() for x in bt.read_text().split()) ==
+      sorted(state()['devices'][DAD]['ips']), bt.read_text() if bt.exists() else None)
+    new_calls = calls()[n_calls:]
+    ip = sorted(state()['devices'][DAD]['ips'])[0]
+    t('connections from it and to it are ended', '-k ' + ip in new_calls and '-k 0.0.0.0/0 -k ' + ip in new_calls, new_calls)
+    t('a blocked device is not paused (its own table)', not set(state()['devices'][DAD]['ips']) & set(table()))
+    import io
+    import contextlib
+    cfg_path.write_text(config_xml(profile(bedtime=0)))
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        P.cmd_tables()
+    t('allow: the tables command empties it at once', json.loads(buf.getvalue()) == {'ok': True, 'blocked': []} and
+      bt.read_text().strip() == '', buf.getvalue())
+    cfg_path.write_text(config_xml(profile(bedtime=0), extra=f'<blocked>{DAD}</blocked>'))
+    with contextlib.redirect_stdout(io.StringIO()):
+        P.cmd_tables()
+    t('block again: at once too', bt.read_text().strip() != '')
+    tick(T1 + 220, config_xml(profile(bedtime=0)))
+
     print('provider off: no strict policies')
     n0 = len(privacy_calls())
     tick(T1 + 240, config_xml(profile(bedtime=0), provider='off'))

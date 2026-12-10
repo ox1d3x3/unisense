@@ -224,21 +224,22 @@ out="$("$PHP" "$SETUPSHIELD" sync 2>&1)" || true
 t "aliases and rules created" '[ "$out" = changed ]' show
 st="$("$PHP" "$SETUPSHIELD" 2>&1)"
 t "three External aliases" 'printf "%s" "$st" | grep -q "\"unisense_geoblock\":\"external\",\"unisense_threats\":\"external\",\"unisense_scanners\":\"external\""' show
-t "six rules on (five Shield rules and the paused-devices rule)" '[ "$(printf "%s" "$st" | grep -o "\"enabled\":true" | wc -l)" -eq 6 ]'
+t "eight rules on (five Shield rules, the paused-devices rule, two blocked-devices rules)" '[ "$(printf "%s" "$st" | grep -o "\"enabled\":true" | wc -l)" -eq 8 ]'
 out="$(sh_ pf)"
 t "pf: drop countries from the Internet" 'printf "%s\n" "$out" | grep -E "^country-in block in log quick inet(46)? from \\\$unisense_geoblock to \\{any\\} label" >/dev/null' show
 t "pf: refuse your devices reaching them" 'printf "%s\n" "$out" | grep -E "^country-out block return in log quick inet(46)? from \\{any\\} to \\\$unisense_geoblock label" >/dev/null' show
 t "pf: threat lists both ways, scanners inbound only" 'printf "%s\n" "$out" | grep -qE "^threat-in block in .*from \\\$unisense_threats to \\{any\\}" && printf "%s\n" "$out" | grep -qE "^threat-out block return in .*to \\\$unisense_threats" && printf "%s\n" "$out" | grep -qE "^scanner-in block in .*from \\\$unisense_scanners to \\{any\\}" && ! printf "%s\n" "$out" | grep -q "to \\\$unisense_scanners"' show
-t "pf: every Shield rule labelled with its id (for the block counters)" '[ "$(printf "%s\n" "$out" | grep -v "^[a-z-]* #" | grep -c "label \"[0-9a-f-]\{36\}\"")" -eq 6 ]' show
+t "pf: every Shield rule labelled with its id (for the block counters)" '[ "$(printf "%s\n" "$out" | grep -v "^[a-z-]* #" | grep -c "label \"[0-9a-f-]\{36\}\"")" -eq 8 ]' show
+t "pf: blocked devices get nothing out (the firewall included) and nothing in, not logged" 'printf "%s\n" "$out" | grep -qF "block-from block return in quick inet from \$unisense_blocked to {any} label" && printf "%s\n" "$out" | grep -qF "block-to block in quick inet from {any} to \$unisense_blocked label" && ! printf "%s\n" "$out" | grep -E "^block-(from|to)" | grep -q " log "' show
 t "pf: paused devices refused everything but the firewall itself, not logged" 'printf "%s\n" "$out" | grep -qF "pause-out block return in quick inet from \$unisense_paused to {!(self)} label" && ! printf "%s\n" "$out" | grep -E "^pause-out" | grep -q " log "' show
 t "pf: VPN rules there but off until switched on" 'printf "%s\n" "$out" | grep -qE "^vpn-out # block return" && printf "%s\n" "$out" | grep -qE "^vpnport-out # block return in log quick inet proto \{tcp udp\} from \{any\} to \{any\} port \\\$unisense_vpn_ports"' show
 t "second sync changes nothing" '[ "$("$PHP" "$SETUPSHIELD" sync 2>&1)" = unchanged ]'
 sh_ set enabled 0 >/dev/null
 out="$("$PHP" "$SETUPSHIELD" sync 2>&1)"
 st="$("$PHP" "$SETUPSHIELD" 2>&1)"
-t "lists off: their rules off, country rules stay on" '[ "$out" = changed ] && [ "$(printf "%s" "$st" | grep -o "\"enabled\":true" | wc -l)" -eq 3 ]' show
+t "lists off: their rules off, country rules stay on" '[ "$out" = changed ] && [ "$(printf "%s" "$st" | grep -o "\"enabled\":true" | wc -l)" -eq 5 ]' show
 sh_ delrule country-out >/dev/null
-t "a deleted rule is put back" '[ "$("$PHP" "$SETUPSHIELD" sync 2>&1)" = changed ] && [ "$("$PHP" "$SETUPSHIELD" 2>&1 | grep -o "\"uuid\"" | wc -l)" -eq 8 ]'
+t "a deleted rule is put back" '[ "$("$PHP" "$SETUPSHIELD" sync 2>&1)" = changed ] && [ "$("$PHP" "$SETUPSHIELD" 2>&1 | grep -o "\"uuid\"" | wc -l)" -eq 10 ]'
 sh_ set feeds spamhaus,vpn enabled 1 >/dev/null
 "$PHP" "$SETUPSHIELD" sync >/dev/null 2>&1 || true
 out="$(sh_ pf)"
@@ -252,7 +253,7 @@ sh_ set feeds spamhaus,feodo,et,cins,dshield enabled 0 >/dev/null
 "$PHP" "$SETUPSHIELD" sync >/dev/null 2>&1 || true
 sh_ set countries "" >/dev/null
 "$PHP" "$SETUPSHIELD" sync >/dev/null 2>&1
-t "no countries: country rules off (the paused-devices rule stays)" '[ "$("$PHP" "$SETUPSHIELD" 2>&1 | grep -o "\"enabled\":true" | wc -l)" -eq 1 ]'
+t "no countries: country rules off (the paused and blocked device rules stay)" '[ "$("$PHP" "$SETUPSHIELD" 2>&1 | grep -o "\"enabled\":true" | wc -l)" -eq 3 ]'
 sh_ set countries CN >/dev/null
 "$PHP" "$SETUPSHIELD" sync >/dev/null 2>&1
 
@@ -497,15 +498,28 @@ $r = $change->invoke($c, function ($m) {
     return null;
 }, 't');
 echo $r['result'], ' ', implode(',', array_keys($r['validations'] ?? [])), "\n";
+$r = $change->invoke($c, function ($m) {
+    $m->blocked = 'aa:aa:aa:aa:aa:09';
+    return null;
+}, 't', true);
+echo $r['result'], ' ', implode(',', $r['settings']['blocked']), "\n";
+$r = $change->invoke($c, function ($m) {
+    $m->blocked = 'nope';
+    return null;
+}, 't', true);
+echo $r['result'], "\n";
 PHP
 sh_ delrule pause-out >/dev/null
+sh_ delrule block-to >/dev/null
 : > "$S/configd.log"
 out="$("$PHP" "$S/prapi.php" 2>>"$S/priv.err")" || true
 t "profile saved through the controller" '[ "$(printf "%s\n" "$out" | sed -n 1p)" = "saved 2 true" ]' show
-t "the paused-devices rule is put back when missing, and the firewall reloaded" '"$PHP" "$SETUPSHIELD" 2>&1 | grep -q "\"pause-out\":{" && grep -q "^filter reload" "$S/configd.log"' show
+t "the paused and blocked device rules are put back when missing, and the firewall reloaded" '"$PHP" "$SETUPSHIELD" 2>&1 | grep -q "\"pause-out\":{" && "$PHP" "$SETUPSHIELD" 2>&1 | grep -q "\"block-to\":{" && grep -q "^filter reload" "$S/configd.log"' show
 t "the tick runs in the background after a save" 'grep -q "unisense profiles tick" "$S/configd.log"' show
 t "email password saved, never sent back" '[ "$(printf "%s\n" "$out" | sed -n 2p)" = "saved true https://ntfy.sh/unisense-test" ] && grep -q "<smtp_pass>secret1</smtp_pass>" /conf/config.xml' show
 t "a bad ntfy address refused" '[ "$(printf "%s\n" "$out" | sed -n 3p)" = "failed profiles.ntfy_url" ]' show
+t "block: saved, and the tables filled before answering" '[ "$(printf "%s\n" "$out" | sed -n 4p)" = "saved aa:aa:aa:aa:aa:09" ] && grep -q "^unisense profiles tables" "$S/configd.log"' show
+t "block: only MAC addresses" '[ "$(printf "%s\n" "$out" | sed -n 5p)" = "failed" ]' show
 
 echo "Block page (real Vip / Filter / Unbound / NAT models)"
 # a real firewall has the loopback interface and, here, a CA with its key

@@ -759,6 +759,8 @@ class Handler(SimpleHTTPRequestHandler):
                       'devices': ['3c:5a:b4:77:88:99', '8c:85:90:00:00:09'], 'strict': True, 'bedtime': True,
                       'wd_from': '21:00', 'wd_to': '06:30', 'we_from': '22:30', 'we_to': '08:00'}],
         'quarantine': [],
+        'blocked': ['ec:71:db:00:00:02'],
+        'self': 'a4:83:e7:11:22:33',
         'notify': {'newdevices': True, 'ntfy_url': 'https://ntfy.sh/x1wall-demo', 'ntfy_token': False, 'smtp_host': '',
                    'smtp_port': '587', 'smtp_security': 'starttls', 'smtp_user': '', 'smtp_pass': False, 'smtp_from': '',
                    'smtp_to': '', 'ev_alerts': True, 'ev_requests': True, 'ev_devices': True},
@@ -779,13 +781,15 @@ class Handler(SimpleHTTPRequestHandler):
                 'learned': True, 'channels': ['ntfy'] if pr['notify']['ntfy_url'] else []}
 
     def pr_settings(self):
-        return {k: self.PR[k] for k in ('profiles', 'quarantine', 'notify')}
+        return {k: self.PR[k] for k in ('profiles', 'quarantine', 'blocked', 'notify')}
 
     def profiles_api(self, action):
         pr = self.PR
         parts = [unquote(x) for x in action.split('/')]
         if parts[0] == 'get':
             return self._json({'settings': self.pr_settings(), 'status': self.pr_status()})
+        if parts[0] == 'blocked':
+            return self._json({'blocked': pr['blocked'], 'self': pr['self']})
         if self.command != 'POST':
             return self._json({'result': 'failed', 'error': 'POST required'})
         b = self.sh_body()
@@ -808,6 +812,16 @@ class Handler(SimpleHTTPRequestHandler):
             row = next((x for x in pr['profiles'] if x['uuid'] == parts[1]), None)
             row['paused_until'] = {'1h': int(time.time()) + 3600, 'tomorrow': int(time.time()) + 50000,
                                    'forever': -1, 'resume': 0}[parts[2]]
+            return self._json({'result': 'saved', 'settings': self.pr_settings()})
+        if parts[0] == 'block':
+            mac = str(b.get('mac', ''))
+            if not re.match(r'^([0-9a-f]{2}:){5}[0-9a-f]{2}$', mac):
+                return self._json({'result': 'failed', 'error': 'POST a MAC address'})
+            on = str(b.get('on')) == '1'
+            if on and mac == pr['self']:
+                return self._json({'result': 'failed', 'error': 'This is the device you are using: blocking it would lock you out.'})
+            time.sleep(float(os.environ.get('MOCK_BLOCK_DELAY', '0.6')))
+            pr['blocked'] = [m for m in pr['blocked'] if m != mac] + ([mac] if on else [])
             return self._json({'result': 'saved', 'settings': self.pr_settings()})
         if parts[0] == 'ack':
             mac = str(b.get('mac', ''))

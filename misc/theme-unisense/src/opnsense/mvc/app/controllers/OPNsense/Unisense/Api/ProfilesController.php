@@ -101,14 +101,18 @@ class ProfilesController extends ApiControllerBase
         foreach (['newdevices', 'ev_alerts', 'ev_requests', 'ev_devices'] as $f) {
             $notify[$f] = $notify[$f] === '1';
         }
-        return ['profiles' => $profiles, 'quarantine' => self::macs((string)$mdl->quarantine), 'notify' => $notify];
+        return ['profiles' => $profiles, 'quarantine' => self::macs((string)$mdl->quarantine),
+            'blocked' => self::macs((string)$mdl->blocked), 'notify' => $notify];
     }
 
     /**
      * change the settings under the config lock, validate, save; then apply in the background
      * @param callable $change function (Profiles $mdl): ?array (an error response, or null)
      */
-    private function change($change, $description)
+    /**
+     * @param bool $now fill the tables before answering (block / allow: the page shows what is true)
+     */
+    private function change($change, $description, $now = false)
     {
         $cnf = Config::getInstance();
         $cnf->lock();
@@ -129,12 +133,16 @@ class ProfilesController extends ApiControllerBase
             }
             $mdl->serializeToConfig(false, true);
             $cnf->save(['description' => $description]);
-            /* the rule that keeps paused devices off the Internet (Shield adds it once) */
+            /* the rules for paused and blocked devices (Shield adds them once, puts back a deleted one) */
             $shield = new Shield();
-            $rule = $shield->ruleIds()['pause-out'] ?? null;
+            $ids = $shield->ruleIds();
+            $filter = new Filter();
             $fw = null;
-            if ($rule === null || (new Filter())->getNodeByReference('rules.rule.' . $rule) === null) {
-                $fw = $shield->syncAndSave(false, 'UniSense: rule for paused devices');
+            foreach (Shield::DEVICE_RULES as $kind) {
+                if (!isset($ids[$kind]) || $filter->getNodeByReference('rules.rule.' . $ids[$kind]) === null) {
+                    $fw = $shield->syncAndSave(false, 'UniSense: rules for paused and blocked devices');
+                    break;
+                }
             }
             $cnf->unlock();
         } catch (\Throwable $e) {
@@ -148,7 +156,10 @@ class ProfilesController extends ApiControllerBase
             }
             $backend->configdRun('filter reload');
         }
-        /* fills the table now; also updates the stricter-browsing DNS policies when they changed */
+        if ($now) {
+            $backend->configdRun('unisense profiles tables', false, 60);
+        }
+        /* fills the tables; also updates the stricter-browsing DNS policies when they changed */
         $backend->configdRun('unisense profiles tick', true);
         return ['result' => 'saved', 'settings' => $this->settings()];
     }
@@ -271,6 +282,50 @@ class ProfilesController extends ApiControllerBase
             $mdl->quarantine = implode(',', $list);
             return null;
         }, $on === '1' ? 'UniSense: device quarantined' : 'UniSense: device let back on');
+    }
+
+    /** the MAC of the device this request comes from (as profiles.py last saw it), or null */
+    private function requesterMac()
+    {
+        $ip = (string)$this->request->getClientAddress();
+        foreach (Profiles::addresses() as $mac => $ips) {
+            if (in_array($ip, $ips, true)) {
+                return $mac;
+            }
+        }
+        return null;
+    }
+
+    /** GET: the blocked devices, and which device you are on (it cannot be blocked) */
+    public function blockedAction()
+    {
+        $mdl = new Profiles();
+        return ['blocked' => self::macs((string)$mdl->blocked), 'self' => $this->requesterMac()];
+    }
+
+    /** POST {mac, on}: block a device completely (on 1: nothing through the firewall, either way) or allow it */
+    public function blockAction()
+    {
+        $mac = $this->postedMac();
+        if ($mac === null) {
+            return ['result' => 'failed', 'error' => 'POST a MAC address'];
+        }
+        $on = $this->request->getPost('on');
+        if ($on === null) {
+            $on = json_decode($this->request->getRawBody(), true)['on'] ?? '1';
+        }
+        $on = !empty($on) && $on !== '0' && $on !== 'false' ? '1' : '0';
+        if ($on === '1' && $mac === $this->requesterMac()) {
+            return ['result' => 'failed', 'error' => 'This is the device you are using: blocking it would lock you out.'];
+        }
+        return $this->change(function ($mdl) use ($mac, $on) {
+            $list = array_diff(self::macs((string)$mdl->blocked), [$mac]);
+            if ($on === '1') {
+                $list[] = $mac;
+            }
+            $mdl->blocked = implode(',', $list);
+            return null;
+        }, $on === '1' ? 'UniSense: device blocked' : 'UniSense: device allowed', true);
     }
 
     /** POST {mac}: a new device is fine (a MAC address, or "all") */

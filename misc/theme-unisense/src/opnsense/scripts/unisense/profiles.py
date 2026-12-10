@@ -7,6 +7,7 @@
                                 unisense_paused (paused, bedtime, quarantined), notice
                                 new devices and send the notifications that are due
     profiles.py status          devices, profiles and new devices (JSON)
+    profiles.py tables          only fill the tables (right after a device is blocked or allowed)
     profiles.py ack <mac|all>   a new device is fine: take it off the list
     profiles.py test            send a test message to every channel that is set up (JSON)
 
@@ -17,6 +18,9 @@
     A paused device still reaches the firewall itself (DNS, the block page): the
     Shield rule refuses everything else (see Shield.php, "pause-out"). Its open
     connections are ended when it is paused.
+
+    A blocked device (Network Map) gets nothing through the firewall in either direction, the
+    firewall included: table unisense_blocked, Shield rules "block-from" and "block-to".
 
     Stricter browsing is one more Unbound blocklist policy per profile (Privacy.php);
     when a profile's addresses change this runs "setup_privacy.php sync apply".
@@ -51,6 +55,7 @@ ARP = os.environ.get('UNISENSE_ARP', '/usr/sbin/arp')
 NDP = os.environ.get('UNISENSE_NDP', '/usr/sbin/ndp')
 PRIVACY_PHP = os.environ.get('UNISENSE_PRIVACY_PHP', '/usr/local/opnsense/scripts/unisense/setup_privacy.php')
 TABLE = 'unisense_paused'
+BLOCK_TABLE = 'unisense_blocked'
 MAC_RE = re.compile(r'^([0-9a-f]{2}:){5}[0-9a-f]{2}$')
 KEEP_IPS = 24 * 3600         # an address stays with its device this long after it was last seen
 NEW_MAX = 50                 # new devices listed at most
@@ -134,6 +139,7 @@ def settings(root=None):
     return {
         'profiles': profiles,
         'quarantine': mac_list(t(node, 'quarantine')),
+        'blocked': mac_list(t(node, 'blocked')),
         'newdevices': t(node, 'newdevices', '1') != '0',
         'ntfy_url': t(node, 'ntfy_url'), 'ntfy_token': t(node, 'ntfy_token'),
         'smtp': {'host': t(node, 'smtp_host'), 'port': int(t(node, 'smtp_port', '587') or 587),
@@ -291,22 +297,30 @@ def blocked_macs(cfg, ts):
     return macs
 
 
-def fill_table(st, ips):
-    """make unisense_paused hold exactly these addresses (again after a reboot); end the open
-    connections of the newly paused ones, so a game or a video stops too"""
-    rc, so, _ = sh.pfctl('-t', TABLE, '-T', 'show')
+def fill_table(st, ips, table=TABLE, key='table', both_ways=False):
+    """make a table hold exactly these addresses (again after a reboot); end the open connections
+    of the newly added ones, so a game or a video stops too (both_ways: also the ones towards them)"""
+    rc, so, _ = sh.pfctl('-t', table, '-T', 'show')
     loaded = {ln.strip().split('/')[0] for ln in so.splitlines() if ln.strip()} if rc == 0 else None
     if loaded != set(ips) and (ips or loaded):
-        path = os.path.join(PROFILES_DIR, TABLE + '.txt')
+        path = os.path.join(PROFILES_DIR, table + '.txt')
         tm.write_atomic(path, ''.join(ip + '\n' for ip in ips))
-        rc, _, se = sh.pfctl('-t', TABLE, '-T', 'replace', '-f', path)
+        rc, _, se = sh.pfctl('-t', table, '-T', 'replace', '-f', path)
         if rc != 0:
-            log('could not fill %s: %s' % (TABLE, se.strip()[:200]))
-    old = set(st.get('table', []))
+            log('could not fill %s: %s' % (table, se.strip()[:200]))
+    old = set(st.get(key, []))
     for ip in ips:
         if ip not in old:
             sh.pfctl('-k', ip)
-    st['table'] = list(ips)
+            if both_ways:
+                sh.pfctl('-k', '::/0' if ':' in ip else '0.0.0.0/0', '-k', ip)
+    st[key] = list(ips)
+
+
+def fill_tables(st, cfg, ts):
+    """paused / bedtime / quarantined: no Internet; blocked: nothing at all"""
+    fill_table(st, addresses(st, blocked_macs(cfg, ts)))
+    fill_table(st, addresses(st, cfg['blocked']), BLOCK_TABLE, 'blocked_table', both_ways=True)
 
 
 def strict_profiles(st, cfg):
@@ -490,7 +504,7 @@ def tick(cfg=None, ts=None):
         seen = neighbours()
         update_devices(st, seen, ts)
         new_macs = watch_new(st, cfg, seen, ts)
-        fill_table(st, addresses(st, blocked_macs(cfg, ts)))
+        fill_tables(st, cfg, ts)
         strict = strict_profiles(st, cfg) if cfg['strict_dns'] else {}
         # recorded only once the policies are in place; a failure is tried again after a while
         old = st.get('strict', {})
@@ -515,6 +529,18 @@ def tick(cfg=None, ts=None):
     return 0
 
 
+def cmd_tables():
+    """right after a block or allow: just the tables, at once (no notifications, no DNS policies)"""
+    ts = now()
+    cfg = settings()
+    with Locked():
+        st = load_state()
+        update_devices(st, neighbours(), ts)
+        fill_tables(st, cfg, ts)
+        save_state(st)
+    return out({'ok': True, 'blocked': addresses(st, cfg['blocked'])})
+
+
 def cmd_status():
     cfg = settings()
     st = load_state()
@@ -526,7 +552,7 @@ def cmd_status():
     devices = {mac: {'ips': sorted(d.get('ips', {})), 'last': d.get('last', 0), 'name': cfg['names'].get(mac, '')}
                for mac, d in st.get('devices', {}).items()}
     return out({'ok': True, 'now': int(ts), 'profiles': profiles, 'devices': devices,
-                'new': st.get('new', []), 'quarantine': cfg['quarantine'], 'learned': bool(st.get('learned')),
+                'new': st.get('new', []), 'quarantine': cfg['quarantine'], 'blocked': cfg['blocked'], 'learned': bool(st.get('learned')),
                 'channels': sorted(channels(cfg))})
 
 
@@ -555,6 +581,8 @@ def main(argv):
         return tick()
     if cmd == 'status':
         return cmd_status()
+    if cmd == 'tables':
+        return cmd_tables()
     if cmd == 'ack':
         return cmd_ack(argv[2] if len(argv) > 2 else '')
     if cmd == 'test':
