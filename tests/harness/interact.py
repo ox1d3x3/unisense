@@ -192,13 +192,24 @@ def main():
             return { coreLeft: fw.right < Math.min(...rows.map(x => x.card.left)), inetAbove: inet.bottom <= fw.top,
                      cardsLeft: rows.every(x => x.card.right < x.lane.left),
                      cardsCol: new Set(rows.map(x => Math.round(x.card.left))).size === 1,
-                     rows: rows.length, links: links.length,
+                     rows: rows.length, links: links.length, tiles: document.querySelectorAll('.usn-tile').length,
+                     devWires: [...document.querySelectorAll('.usn-tile')].every(t => document.querySelector(`[data-usn-wire="dev:${t.dataset.mac}"]`)),
                      curves: links.filter(l => (l.querySelector('path').getAttribute('d').match(/L/g) || []).length > 10).length,
                      lanes: links.every(l => l.querySelectorAll('.usn-link-dl, .usn-link-ul').length === 2) };
         })()""")
         check(geo['coreLeft'] and geo['inetAbove'], 'Internet above the firewall, in the left column')
         check(geo['cardsCol'] and geo['cardsLeft'], 'one column of network cards, each with its devices to the right')
-        check(geo['links'] == 1 + 2 * geo['rows'] and geo['curves'] == geo['rows'], f"connectors: Internet-firewall, a curve to each network, a line to each lane ({geo['links']})")
+        check(pg.locator('.usn-lane:not(.usn-tree)').count() == 0, 'no big box: every device is its own card')
+        check(geo['links'] == 1 + geo['rows'] + geo['tiles'] and geo['curves'] == geo['rows'] + geo['tiles'] and geo['devWires'],
+              f"connectors: Internet-firewall, a curve to each network, and one to each device ({geo['links']})")
+        tree = pg.evaluate("""(() => {
+            const r = s => document.querySelector(s).getBoundingClientRect();
+            const ap = r('[data-mac="b4:fb:e4:12:34:56"]'), px = r('[data-mac="3c:5a:b4:77:88:99"]'), ds = r('[data-mac="00:11:32:aa:bb:cc"]');
+            return { right: px.left > ap.right + 20, col: Math.abs(ap.left - ds.left) < 2,
+                     up: document.querySelector('[data-mac="3c:5a:b4:77:88:99"]').dataset.usnUp };
+        })()""")
+        check(tree['right'] and tree['col'] and tree['up'] == 'b4:fb:e4:12:34:56',
+              f'devices connected through the access point sit to its right, wired from it {tree}')
         check(geo['lanes'], 'every connector has a download and an upload lane')
         pg.uncheck('[data-usn="live"]'); pg.wait_for_timeout(200)
         lanes = pg.evaluate("[...document.querySelectorAll('.usn-link-flow')].filter(l => l.__usnAnim && l.__usnAnim.playState === 'running').length")
@@ -229,6 +240,37 @@ def main():
         pg.click('.usn-modal .btn-default.pull-left')
         pg.wait_for_function("!document.querySelector('.usn-modal.in')", timeout=5000); pg.wait_for_timeout(500)
         check('ps5' in pg.inner_text('[data-mac="7c:2e:0d:de:ad:01"]'), 'reset restores the detected name')
+        # ---- connected via
+        pg.click('[data-mac="7c:2e:0d:de:ad:01"]'); pg.wait_for_selector('.usn-modal #usn-via', timeout=5000); pg.wait_for_timeout(300)
+        opts = pg.eval_on_selector_all('#usn-via option', 'o => o.map(x => x.textContent)')
+        check(opts[0].startswith('Directly to LAN') and opts[1].startswith('u6-lite') and not any('shelly' in o for o in opts),
+              f'Connected via: the network, then access points first, only this network {opts[:3]}')
+        pg.select_option('#usn-via', 'b4:fb:e4:12:34:56'); pg.click('.usn-modal .btn-primary')
+        pg.wait_for_function("!document.querySelector('.usn-modal.in')", timeout=5000); pg.wait_for_timeout(700)
+        check(pg.get_attribute('[data-mac="7c:2e:0d:de:ad:01"]', 'data-usn-up') == 'b4:fb:e4:12:34:56' and
+              pg.locator('[data-mac="b4:fb:e4:12:34:56"] + .usn-kids [data-mac="7c:2e:0d:de:ad:01"]').count() == 1,
+              'saved: the device moves under the access point')
+        check(pg.locator('[data-usn-wire="dev:7c:2e:0d:de:ad:01"]').count() == 1, 'with its own wire from there')
+        check('ps5' in pg.inner_text('[data-mac="7c:2e:0d:de:ad:01"]'), 'its name and icon are untouched')
+        pg.click('[data-mac="b4:fb:e4:12:34:56"]'); pg.wait_for_selector('.usn-modal .usn-through', timeout=5000); pg.wait_for_timeout(300)
+        checked = pg.eval_on_selector_all('.usn-through input:checked', 'i => i.map(x => x.value)')
+        check(pg.get_attribute('.usn-modal .usn-through', 'open') is not None and sorted(checked) == sorted(['3c:5a:b4:77:88:99', 'a4:83:e7:11:22:33', '7c:2e:0d:de:ad:01']),
+              f'an access point lists what is connected through it {checked}')
+        pg.uncheck('.usn-through input[value="7c:2e:0d:de:ad:01"]'); pg.check('.usn-through input[value="00:11:32:aa:bb:cc"]')
+        pg.click('.usn-modal .btn-primary'); pg.wait_for_function("!document.querySelector('.usn-modal.in')", timeout=8000); pg.wait_for_timeout(700)
+        check(pg.get_attribute('[data-mac="7c:2e:0d:de:ad:01"]', 'data-usn-up') == '' and
+              pg.get_attribute('[data-mac="00:11:32:aa:bb:cc"]', 'data-usn-up') == 'b4:fb:e4:12:34:56',
+              'many at once from the access point: one back to the network, one under it')
+        pg.click('[data-mac="b4:fb:e4:12:34:56"]'); pg.wait_for_selector('.usn-modal #usn-via', timeout=5000); pg.wait_for_timeout(300)
+        opts = pg.eval_on_selector_all('#usn-via option', 'o => o.map(x => x.value)')
+        check('3c:5a:b4:77:88:99' not in opts and '00:11:32:aa:bb:cc' not in opts, 'no loops: a device cannot be connected through its own clients')
+        pg.click('.usn-modal .btn-default:not(.pull-left)'); pg.wait_for_timeout(500)
+        pg.reload(); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(500)
+        check(pg.get_attribute('[data-mac="00:11:32:aa:bb:cc"]', 'data-usn-up') == 'b4:fb:e4:12:34:56', 'links are stored server-side')
+        pg.fill('[data-usn="query"]', 'diskstation'); pg.wait_for_timeout(300)
+        check(pg.get_attribute('[data-mac="00:11:32:aa:bb:cc"]', 'data-usn-up') == '' and pg.locator('[data-usn-wire="dev:00:11:32:aa:bb:cc"]').count() == 1,
+              'search: a device whose access point is hidden wires straight to the network')
+        pg.fill('[data-usn="query"]', ''); pg.wait_for_timeout(300)
         # ---- block / allow
         bposts = []
         pg.on('request', lambda r: bposts.append(json.loads(r.post_data or '{}')) if r.url.endswith('/profiles/block') else None)

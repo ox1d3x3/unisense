@@ -276,7 +276,7 @@
 .usn-row {
   display: grid;
   grid-template-columns: 272px minmax(0, 1fr);
-  column-gap: 56px;
+  column-gap: 64px;
   align-items: center;
 }
 /* the lane is at least as tall as its card, so short lanes line up with it */
@@ -316,6 +316,23 @@
   background: color-mix(in srgb, var(--usn-surface-2) 55%, transparent);
 }
 .usn-lane.is-empty { display: flex; align-items: center; padding: 0 18px; }
+
+/* a network's devices as a tree: each device its own card and its own wire (drawn in .usn-links),
+   from the network card, or from the device it is connected through */
+.usn-lane.usn-tree {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  align-content: normal;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.usn-lane.usn-tree.is-empty { padding: 0; }
+.usn-branch { display: flex; align-items: center; gap: 52px; min-width: 0; }
+.usn-kids { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; }
+.usn-tree .usn-tile { flex: none; width: 264px; }
 .usn-lane .usn-empty { padding: 0; text-align: left; }
 
 .usn-tile {
@@ -522,11 +539,17 @@
   .usn-core { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }
   .usn-row { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .usn-lane { border-style: solid; }
+  /* stacked: devices under their network card, connected-through devices indented under them */
+  .usn-lane.usn-tree { align-items: stretch; padding-left: 40px; }
+  .usn-branch { flex-direction: column; align-items: stretch; gap: 10px; }
+  .usn-kids { align-items: stretch; padding-left: 40px; }
+  .usn-tree .usn-tile { width: auto; }
 }
 @media (max-width: 767px) {
   .usn-search { flex: 1 1 100%; }
   .usn-tools { margin-left: 0; }
   .usn-lane { grid-template-columns: minmax(0, 1fr); }
+  .usn-lane.usn-tree, .usn-kids { padding-left: 28px; }
   .usn-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .usn-stat { padding: 10px 12px; gap: 10px; }
   .usn-stat-icon { width: 30px; height: 30px; font-size: 13px; }
@@ -676,3 +699,25 @@
 .usn-filters button.usn-filter-blocked { color: var(--usn-crit-text); }
 .usn-filters button.usn-filter-blocked .fa { margin-right: 3px; }
 .usn-filters button.usn-filter-blocked.is-active { border-color: var(--usn-crit-text); background: var(--usn-crit-soft); color: var(--usn-crit-text); }
+
+/* device wires: a blocked device's wire is cut (red, dashed, no traffic); offline ones are faint */
+.usn-link.is-off { opacity: .4; }
+.usn-link.is-blocked .usn-link-base { stroke: var(--usn-crit-text); stroke-dasharray: 3 6; opacity: .7; }
+.usn-link.is-blocked .usn-link-track, .usn-link.is-blocked .usn-link-flow { display: none; }
+
+/* the device window: Connected via / connected through this */
+.usn-via .usn-hint { display: block; margin-top: 5px; color: var(--usn-text-3); font-size: 12px; line-height: 1.4; }
+.usn-through { margin: 0 0 12px; border: 1px solid var(--usn-line); border-radius: 10px; }
+.usn-through > summary { display: flex; align-items: center; gap: 8px; padding: 9px 12px; color: var(--usn-heading); font-weight: 600; cursor: pointer; }
+.usn-through > summary::-webkit-details-marker { color: var(--usn-text-3); }
+.usn-through .usn-through-find { width: calc(100% - 24px); margin: 0 12px 8px; }
+.usn-through-list { max-height: 240px; overflow-y: auto; border-top: 1px solid var(--usn-line); }
+.usn-through-opt { display: flex; align-items: center; gap: 10px; margin: 0; padding: 7px 12px; border-top: 1px solid var(--usn-line); font-weight: 400; cursor: pointer; }
+.usn-through-opt:first-child { border-top: 0; }
+.usn-through-opt[hidden] { display: none; }
+.usn-through-opt:hover { background: var(--usn-surface-2); }
+.usn-through-opt input { flex: none; margin: 0; accent-color: var(--usn-accent); }
+.usn-through-opt .fa { width: 16px; color: var(--usn-text-3); text-align: center; }
+.usn-through-opt span { display: flex; flex-direction: column; min-width: 0; }
+.usn-through-opt b { color: var(--usn-heading); font-weight: 600; }
+.usn-through-opt small { color: var(--usn-text-3); font-size: 11.5px; }

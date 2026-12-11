@@ -1,7 +1,7 @@
 <model>
     <mount>//OPNsense/unisense/networkmap</mount>
-    <version>1.0.0</version>
-    <description>UniSense network map device labels</description>
+    <version>1.1.0</version>
+    <description>UniSense network map device labels (name, icon, connected through)</description>
     <items>
         <devices>
             <device type="ArrayField">
@@ -22,6 +22,10 @@
                     <Mask>/^(|auto|laptop|desktop|mobile|tablet|tv|game|server|nas|printer|camera|ap|switch|router|iot|speaker|watch|car|other)$/</Mask>
                     <ValidationMessage>Unknown icon.</ValidationMessage>
                 </icon>
+                <!-- what it is connected through (an access point, a switch...): drawn as its parent -->
+                <parent type="MacAddressField">
+                    <ValidationMessage>Choose a device from this network.</ValidationMessage>
+                </parent>
             </device>
         </devices>
     </items>

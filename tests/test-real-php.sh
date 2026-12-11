@@ -113,9 +113,9 @@ cat > "$S/model.php" <<'PHP'
 <?php
 require_once('script/load_phalcon.php');
 $m = new \OPNsense\Unisense\NetworkMap();
-$check = function ($mac, $name, $icon) use ($m) {
+$check = function ($mac, $name, $icon, $parent = '') use ($m) {
     $d = $m->devices->device->Add();
-    $d->setNodes(['mac' => $mac, 'name' => $name, 'icon' => $icon]);
+    $d->setNodes(['mac' => $mac, 'name' => $name, 'icon' => $icon, 'parent' => $parent]);
     $n = count($m->performValidation());
     $m->devices->device->del($d->getAttributes()['uuid']);
     return $n === 0 ? 'valid' : 'invalid';
@@ -124,8 +124,10 @@ echo $check('aa:bb:cc:dd:ee:01', 'Living room TV', 'tv'), "\n";
 echo $check('aa:bb:cc:dd:ee:02', '<script>', 'tv'), "\n";
 echo $check('aa:bb:cc:dd:ee:03', 'NAS', 'rocket'), "\n";
 echo $check('not-a-mac', 'x', 'auto'), "\n";
+echo $check('aa:bb:cc:dd:ee:05', '', '', 'aa:bb:cc:dd:ee:09'), "\n";
+echo $check('aa:bb:cc:dd:ee:06', '', '', 'nope'), "\n";
 $d = $m->devices->device->Add();
-$d->setNodes(['mac' => 'aa:bb:cc:dd:ee:04', 'name' => 'Kitchen speaker', 'icon' => 'speaker']);
+$d->setNodes(['mac' => 'aa:bb:cc:dd:ee:04', 'name' => 'Kitchen speaker', 'icon' => 'speaker', 'parent' => 'aa:bb:cc:dd:ee:09']);
 $m->serializeToConfig();
 \OPNsense\Core\Config::getInstance()->save();
 echo "saved\n";
@@ -135,7 +137,8 @@ t "model loads and validates a good device" '[ "$(printf "%s\n" "$out" | sed -n 
 t "HTML in a name is rejected" '[ "$(printf "%s\n" "$out" | sed -n 2p)" = invalid ]'
 t "unknown icon is rejected" '[ "$(printf "%s\n" "$out" | sed -n 3p)" = invalid ]'
 t "bad MAC is rejected" '[ "$(printf "%s\n" "$out" | sed -n 4p)" = invalid ]'
-t "device saved to config" 'grep -q "Kitchen speaker" /conf/config.xml'
+t "connected via: a MAC address (no name or icon needed)" '[ "$(printf "%s\n" "$out" | sed -n 5p)" = valid ] && [ "$(printf "%s\n" "$out" | sed -n 6p)" = invalid ]' show
+t "device saved to config" 'grep -q "Kitchen speaker" /conf/config.xml && grep -q "<parent>aa:bb:cc:dd:ee:09</parent>" /conf/config.xml'
 
 echo "Shield (real Alias / Filter models)"
 # some firewall model fields list their choices through configd: a stand-in

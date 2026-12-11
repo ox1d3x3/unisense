@@ -31,7 +31,8 @@ namespace OPNsense\Unisense\Api;
 use OPNsense\Base\ApiMutableModelControllerBase;
 
 /**
- * Network map device labels: list, add, update and remove custom names / icons.
+ * Network map device labels: list, add, update and remove custom names, icons and
+ * what a device is connected through (drawn as its parent on the map).
  * @package OPNsense\Unisense
  */
 class NetworkmapController extends ApiMutableModelControllerBase
@@ -41,7 +42,7 @@ class NetworkmapController extends ApiMutableModelControllerBase
 
     public function searchDeviceAction()
     {
-        return $this->searchBase('devices.device', ['mac', 'name', 'icon'], 'mac');
+        return $this->searchBase('devices.device', ['mac', 'name', 'icon', 'parent'], 'mac');
     }
 
     public function getDeviceAction($uuid = null)
