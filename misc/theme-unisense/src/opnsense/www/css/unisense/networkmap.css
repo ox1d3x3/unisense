@@ -179,7 +179,9 @@
   overflow: hidden;
   border: 1px solid var(--usn-line);
   border-radius: var(--usn-radius);
-  background: color-mix(in srgb, var(--usn-surface-2) 60%, transparent);
+  background-color: color-mix(in srgb, var(--usn-surface-2) 70%, transparent);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--usn-text-3) 34%, transparent) 1px, transparent 1.3px);
+  background-size: 24px 24px;
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -329,7 +331,7 @@
 .usn-legend .is-net i { border-top-style: dotted; }
 
 /* ------------------------------------------------------------- phones: a vertical tree */
-.usn-topo.is-mobile { height: auto; overflow: visible; border: 0; background: none; cursor: auto; touch-action: auto; user-select: auto; -webkit-user-select: auto; }
+.usn-topo.is-mobile { height: auto !important; overflow: visible; border: 0; background: none; cursor: auto; touch-action: auto; user-select: auto; -webkit-user-select: auto; }
 .usn-topo.is-mobile .usn-zoom { display: none; }
 .usn-topo.is-mobile .usn-world, .usn-topo.is-mobile .usn-nodes { position: static; transform: none; }
 .usn-topo.is-mobile .usn-wires { display: none; }
@@ -670,7 +672,7 @@
 /* ------------------------------------------------------------------ small */
 @media (max-width: 767px) {
   .usn-search { flex: 1 1 100%; }
-  .usn-tools { margin-left: 0; }
+  .usn-tools { flex-wrap: wrap; gap: 8px 14px; margin-left: 0; }
   .usn-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .usn-stat { padding: 10px 12px; gap: 10px; }
   .usn-stat-icon { width: 30px; height: 30px; font-size: 13px; }

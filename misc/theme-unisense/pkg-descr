@@ -33,6 +33,12 @@ or email.
 Plugin Changelog
 ================
 
+1.13
+
+* Top bar: a live Internet light (green, amber, red) from the gateway status
+* Network Map: the dot grid is back, the canvas ends above the bottom bar,
+  and Group by network can be turned off for one list
+
 1.12
 
 * Network Map: the firewall as your networks' gateway, groups per network, no grid

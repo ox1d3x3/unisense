@@ -87,6 +87,37 @@ def main():
         check(not errs, 'no console errors: ' + '; '.join(errs))
         ctx.close()
 
+        # ------------------------------------------------- Internet light
+        print('Internet light in the top bar')
+        import json as _json
+        for vw, where in ((1440, '.navbar-right'), (390, '.navbar-header')):
+            ctx = b.new_context(viewport={'width': vw, 'height': 860})
+            pg = ctx.new_page(); errs = []; watch(pg, errs)
+            pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.us-net.is-up', timeout=8000)
+            st = pg.evaluate(f"""(() => {{ const a = document.querySelector('.us-net'); const d = a.querySelector('.us-net-dot');
+                const r = a.getBoundingClientRect();
+                return {{ inBar: !!a.closest('{where}'), w: Math.round(r.width), bg: getComputedStyle(d).backgroundColor,
+                         ok: getComputedStyle(document.documentElement).getPropertyValue('--us-ok').trim(), title: a.title }}; }})()""")
+            check(st['inBar'] and st['w'] == 34 and 'WAN_DHCP' in st['title'], f'{vw}px: a green light in the top bar, gateways in its tooltip ({st})')
+            check(not errs, 'no console errors: ' + '; '.join(errs))
+            ctx.close()
+        ctx = b.new_context(viewport={'width': 1440, 'height': 860})
+        pg = ctx.new_page()
+        down = {'status': 'ok', 'items': [{'name': 'WAN_PPPOE', 'status': 'down', 'status_translated': 'Offline', 'loss': '100.0 %', 'delay': '~'}]}
+        pg.route('**/api/routes/gateway/status', lambda r: r.fulfill(status=200, content_type='application/json', body=_json.dumps(down)))
+        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.us-net-item', state='attached', timeout=8000); pg.wait_for_timeout(800)
+        check(pg.locator('.us-net.is-down').count() == 1, 'red when no gateway is up')
+        warn = {'status': 'ok', 'items': [{'name': 'WAN_PPPOE', 'status': 'loss', 'status_translated': 'Packetloss', 'loss': '25.0 %', 'delay': '30 ms'}]}
+        pg.unroute('**/api/routes/gateway/status')
+        pg.route('**/api/routes/gateway/status', lambda r: r.fulfill(status=200, content_type='application/json', body=_json.dumps(warn)))
+        pg.reload(); pg.wait_for_selector('.us-net-item', state='attached', timeout=8000); pg.wait_for_timeout(800)
+        check(pg.locator('.us-net.is-warn').count() == 1, 'amber when it loses packets')
+        pg.unroute('**/api/routes/gateway/status')
+        pg.route('**/api/routes/gateway/status', lambda r: r.fulfill(status=403, content_type='application/json', body='{}'))
+        pg.reload(); pg.wait_for_timeout(1500)
+        check(pg.locator('.us-net-item').count() == 0 or not pg.is_visible('.us-net-item'), 'hidden for a user who may not see gateways')
+        ctx.close()
+
         # ------------------------------------------------- keep menus open
         print('keep all menu sections open')
         ctx = b.new_context(viewport={'width': 1440, 'height': 900})
@@ -213,7 +244,22 @@ def main():
               f"a wire for every device, each with a download and an upload lane ({geo['links']})")
         check(geo['apRight'], 'devices connected through the access point hang off it, to its right')
         check(geo['wifi'] and geo['net'] and geo['legend'] == 3, 'wires drawn by kind: Wi-Fi under the access point, dotted otherwise; a key')
-        check(geo['grid'] == 'none' and geo['inView'], 'a plain canvas (no grid); the first view shows everything')
+        check('radial-gradient' in geo['grid'] and geo['inView'], 'a dotted canvas; the first view shows everything')
+        clear = pg.evaluate("""(() => { const z = document.querySelector('[data-usn="zoom"]').getBoundingClientRect();
+            const f = document.querySelector('.page-foot'); const c = document.querySelector('[data-usn="topo"]').getBoundingClientRect();
+            const fixed = f && /fixed|sticky/.test(getComputedStyle(f).position);
+            return { ok: (!fixed || (z.bottom <= f.getBoundingClientRect().top && c.bottom <= f.getBoundingClientRect().top)) && c.bottom <= innerHeight, fixed: fixed }; })()""")
+        check(clear['ok'], f'the canvas and its zoom buttons end above the page bottom bar {clear}')
+        pg.uncheck('[data-usn="group"]'); pg.wait_for_timeout(300)
+        flat = pg.evaluate("""(() => ({ heads: document.querySelectorAll('.usn-group-head').length,
+            shelly: document.querySelector('[data-mac="24:62:ab:00:00:01"] .usn-tile-meta').textContent,
+            fw: document.querySelector('[data-usn-node="fw"]').textContent }))()""")
+        check(flat['heads'] == 0 and flat['shelly'].startswith('IOT') and '192.168.20.1/24' in flat['fw'],
+              f'one list instead of groups: each card says its network {flat}')
+        pg.reload(); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(500)
+        check(pg.locator('.usn-group-head').count() == 0 and not pg.is_checked('[data-usn="group"]'), 'the choice is remembered')
+        pg.check('[data-usn="group"]'); pg.wait_for_timeout(300)
+        check(pg.locator('.usn-group-head').count() == 4, 'and groups come back')
         # pan, zoom, fit, remembered
         tf = lambda: pg.evaluate("document.querySelector('[data-usn=world]').style.transform")
         t0 = tf()

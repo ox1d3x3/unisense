@@ -20,7 +20,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.12.0';   /* stamped from VERSION by scripts/build.mjs */
+    var VERSION = '1.13.0';   /* stamped from VERSION by scripts/build.mjs */
     var REPO_URL = 'https://github.com/ox1d3x3/unisense';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
@@ -1600,6 +1600,122 @@
         setTimeout(tick, 2500);
     }
 
+    /* ------------------------------------------------- Internet light
+     * A dot in the top bar: green while a gateway is up, amber when the best one is
+     * losing packets or slow, red when none is up. From the gateway status that
+     * OPNsense itself keeps (dpinger), every 20 seconds while the page is shown.
+     * Hidden for accounts that may not read it. A click opens System > Gateways.
+     */
+    var netItem = null;
+    var netTimer = null;
+
+    function netState(items) {
+        var best = 'down';
+        items.forEach(function (g) {
+            var raw = String(g.status || '').toLowerCase();
+            var tr = String(g.status_translated || '').toLowerCase();
+            var st = raw === 'down' || raw === 'force_down' || tr.indexOf('offline') !== -1 ? 'down' :
+                raw === 'none' || raw === 'online' || tr === 'online' ? 'up' : 'warn';
+            if (st === 'up' || (st === 'warn' && best === 'down')) {
+                best = st;
+            }
+        });
+        return best;
+    }
+
+    function pollNet() {
+        clearTimeout(netTimer);
+        if (!netItem) {
+            return;
+        }
+        if (document.hidden) {
+            netTimer = setTimeout(pollNet, 20000);
+            return;
+        }
+        var done = function (data) {
+            var items = data && Array.isArray(data.items) ? data.items : null;
+            var a = netItem.querySelector('a');
+            if (!items) {               // no privilege, no API: say nothing
+                netItem.hidden = true;
+            } else {
+                var st = items.length ? netState(items) : 'down';
+                var words = { up: 'Internet: connected', warn: 'Internet: unstable', down: 'Internet: not connected' }[st];
+                var detail = items.map(function (g) {
+                    return g.name + ': ' + (g.status_translated || g.status || '?') +
+                        (g.delay && g.delay !== '~' ? ', ' + g.delay : '') + (g.loss && g.loss !== '~' && g.loss !== '0.0 %' ? ', ' + g.loss + ' loss' : '');
+                }).join('\n');
+                netItem.hidden = false;
+                a.className = 'us-net is-' + st;
+                a.setAttribute('title', words + (detail ? '\n' + detail : ''));
+                a.setAttribute('aria-label', words);
+            }
+            netTimer = setTimeout(pollNet, 20000);
+        };
+        var x = new XMLHttpRequest();
+        x.open('GET', '/api/routes/gateway/status');
+        x.setRequestHeader('Accept', 'application/json');
+        x.timeout = 15000;
+        x.onload = function () {
+            var d = null;
+            try {
+                d = x.status === 200 ? JSON.parse(x.responseText) : null;
+            } catch (e) { /* not JSON: a login page */ }
+            done(d);
+        };
+        x.onerror = x.ontimeout = function () {
+            done({ items: [] });        // the firewall itself did not answer
+        };
+        x.send();
+    }
+
+    function placeNet() {
+        if (!netItem) {
+            return;
+        }
+        var header = document.querySelector('.page-head .navbar-header');
+        var navRight = document.querySelector('.page-head .navbar-right');
+        var narrow = false;
+        try {
+            narrow = window.matchMedia('(max-width: 767px)').matches;
+        } catch (e) {
+            narrow = window.innerWidth < 768;
+        }
+        if (narrow && header) {
+            var anchor = header.querySelector('.us-appearance') || header.querySelector('.navbar-toggle');
+            if (netItem.parentNode !== header) {
+                header.insertBefore(netItem, anchor || null);
+            }
+        } else if (navRight && netItem.parentNode !== navRight) {
+            var app = navRight.querySelector('.us-appearance-item');
+            navRight.insertBefore(netItem, app ? app.nextSibling : navRight.firstChild);
+        }
+    }
+
+    function mountNet() {
+        var navRight = document.querySelector('.page-head .navbar-right');
+        if (!navRight || document.querySelector('.us-net-item')) {
+            return;
+        }
+        netItem = el('li', { 'class': 'us-net-item' });
+        netItem.hidden = true;
+        netItem.innerHTML = '<a class="us-net" href="/ui/routing/configuration" title="Internet"><span class="us-net-dot" aria-hidden="true"></span></a>';
+        placeNet();
+        try {
+            var netMq = window.matchMedia('(max-width: 767px)');
+            if (netMq.addEventListener) {
+                netMq.addEventListener('change', placeNet);
+            } else if (netMq.addListener) {
+                netMq.addListener(placeNet);
+            }
+        } catch (e) { /* ignore */ }
+        document.addEventListener('visibilitychange', function () {
+            if (!document.hidden) {
+                pollNet();
+            }
+        });
+        pollNet();
+    }
+
     function onReady() {
         installChartPlugin();
         try {
@@ -1618,6 +1734,9 @@
             mountCredit();
             enhanceLogin();
             watchShield();
+        } catch (e) { /* cosmetic only */ }
+        try {
+            mountNet();
         } catch (e) { /* cosmetic only */ }
     }
 

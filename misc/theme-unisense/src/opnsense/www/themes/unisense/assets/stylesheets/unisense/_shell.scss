@@ -351,6 +351,55 @@ main.page-content.col-lg-12 {
   }
 }
 
+// --------------------------------------------- Internet light (theme.js)
+// green: a gateway is up · amber: the best one loses packets or is slow · red: none is up
+.us-net-item { display: inline-flex; align-items: center; list-style: none; }
+.us-net-item[hidden] { display: none !important; }
+.us-net {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0 !important;
+  border-radius: 50%;
+  &:hover, &:focus-visible { background: var(--us-surface-3); outline: none; }
+}
+.us-net-dot {
+  position: relative;
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--us-text-3);
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: inherit;
+    opacity: 0;
+  }
+}
+.us-net.is-up .us-net-dot { background: var(--us-ok); box-shadow: 0 0 0 3px var(--us-ok-soft); }
+.us-net.is-up .us-net-dot::after { animation: us-net-pulse 2.4s cubic-bezier(.2, 0, 0, 1) infinite; }
+.us-net.is-warn .us-net-dot { background: var(--us-warn); box-shadow: 0 0 0 3px var(--us-warn-soft); }
+.us-net.is-down .us-net-dot { background: var(--us-crit); box-shadow: 0 0 0 3px var(--us-crit-soft); }
+.us-net.is-down .us-net-dot::after { animation: us-net-pulse 1.2s cubic-bezier(.2, 0, 0, 1) infinite; }
+@keyframes us-net-pulse {
+  0% { opacity: .55; transform: scale(1); }
+  100% { opacity: 0; transform: scale(2.8); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .us-net .us-net-dot::after { animation: none !important; }
+}
+// phones: in the dark bar, before the appearance button
+.navbar-header .us-net-item {
+  margin-left: auto;
+  + .us-appearance { margin-left: 2px; }
+  .us-net:hover { background: var(--us-rail-hover); }
+}
+
 // --------------------------------------------- appearance menu (theme.js)
 .us-appearance {
   position: relative;

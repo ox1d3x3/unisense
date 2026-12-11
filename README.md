@@ -133,10 +133,11 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - **Light**, **Dark** or **System** (follows your OS, live) — switched from the moon/sun button in the top bar, no reload
 - Six accent colours: Blue, Teal, Green, Purple, Pink, Orange
 - Your choice is remembered per browser; with JavaScript off the theme still follows the OS
+- **Internet light** in the top bar: green while a gateway is up, amber when it loses packets or is slow, red when none is; hover for each gateway's status, click for *System › Gateways*. Checked every 20 seconds (paused in background tabs); hidden for users who may not see gateways
 - **Keep all sections open**: an option in the same menu that shows every menu section at once (clicking a header still folds just that one)
 
 **Network Map** (Lobby → Network Map)
-- A live topology you can drag and zoom: Internet (your WAN and public address) → the firewall (your networks' gateway) → its devices, left to right, every device with its own wire; devices of several networks come in groups under small headings; phones get a vertical tree
+- A live topology you can drag and zoom: Internet (your WAN and public address) → the firewall (your networks' gateway) → its devices, left to right, every device with its own wire; devices of several networks come in groups under small headings, or in one list with the network on each card (*Group by network*); phones get a vertical tree
 - Tell it what a device connects through (an access point, a switch) and it hangs off that one; wires show **cable**, **Wi-Fi** or **through the network**; fold an access point's devices away with its dot
 - Every device that is online (ARP) or has a DHCP lease (Kea, Dnsmasq or ISC), grouped by network, with vendor and hostname
 - Live per-device download/upload rates, network totals, search, per-network filters, hide offline devices
@@ -259,10 +260,10 @@ curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" https://raw.githubuserconten
 
 **Lobby → Network Map** shows your network the way a controller does: a live topology, read left to right.
 
-- **The chain:** the Internet (your WAN, its public address, the gateway's status and latency), then the firewall, shown as what it is to your devices: the gateway of your networks (10.10.0.1/24, with total traffic), then the devices. Every device has its own wire, with live download and upload under it. Networks with no devices (an empty bridge port) aren't drawn; with devices on more than one network (VLANs) they come in groups, each under a small heading with its subnet, count and traffic.
+- **The chain:** the Internet (your WAN, its public address, the gateway's status and latency), then the firewall, shown as what it is to your devices: the gateway of your networks (10.10.0.1/24, with total traffic), then the devices. Every device has its own wire, with live download and upload under it. Networks with no devices (an empty bridge port) aren't drawn; with devices on more than one network (VLANs) they come in groups, each under a small heading with its subnet, count and traffic. Turn off **Group by network** for one list instead: every device straight from the firewall, its network named on its card.
 - **Connected via:** the firewall can't see Wi-Fi or switch ports, so tell it: in a device's panel, pick what it connects through (an access point, a switch). It then hangs off that one, and that device's wire carries the traffic of everything behind it. From an access point you can tick all its devices at once. Loops are refused.
 - **Wires by kind:** solid for **cable**, dashed for **Wi-Fi**, dotted for **through the network** (not known). A device under something with the access-point icon is Wi-Fi, under a switch a cable; you can set it yourself. The key is in the corner.
-- **Move around:** a plain canvas with room to grow: drag it, scroll (or pinch) to zoom, **+ / −**, and the target button to see everything again. It remembers where you left it. With the map focused: arrow keys move, + and − zoom, 0 shows everything.
+- **Move around:** a dotted canvas with room to grow, sized to end above the page's bottom bar: drag it, scroll (or pinch) to zoom, **+ / −**, and the target button to see everything again. It remembers where you left it. With the map focused: arrow keys move, + and − zoom, 0 shows everything.
 - **On a phone** the map is a vertical tree instead: Internet, the firewall, then each device as a full-width card, indented under what it connects through; tap a device for its panel.
 - **Fold:** the dot on the right of an access point, a switch or a network hides what hangs off it (and shows how many); click it again to open.
 - **Click a device** for its panel (a sheet from the bottom on a phone):

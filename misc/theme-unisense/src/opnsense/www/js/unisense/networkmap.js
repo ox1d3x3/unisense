@@ -230,6 +230,8 @@
         collapsed: {},      // node id -> true: its connected devices folded away
         layout: null,
         mobile: false,      // the phone view (a vertical tree)
+        group: true,        // devices of several networks in groups (false: one list)
+        netOnCard: false,
         view: null,         // {x, y, k}: where the map is panned and zoomed to
         viewReady: false,
         suppressClick: false,
@@ -247,6 +249,9 @@
         if (typeof pref.live === 'boolean') {
             S.live = pref.live;
         }
+        if (typeof pref.group === 'boolean') {
+            S.group = pref.group;
+        }
         var view = JSON.parse(window.localStorage.getItem('unisense.netmap.view2') || 'null');
         if (view && isFinite(view.x) && isFinite(view.y) && isFinite(view.k) && view.k >= 0.3 && view.k <= 2) {
             S.view = { x: +view.x, y: +view.y, k: +view.k };
@@ -262,7 +267,7 @@
 
     function savePrefs() {
         try {
-            window.localStorage.setItem('unisense.netmap', JSON.stringify({ showOffline: S.showOffline, live: S.live, collapsed: S.collapsed }));
+            window.localStorage.setItem('unisense.netmap', JSON.stringify({ showOffline: S.showOffline, live: S.live, group: S.group, collapsed: S.collapsed }));
         } catch (e) { /* ignore */ }
     }
 
@@ -651,6 +656,8 @@
             '  <div class="usn-tools">' +
             '    <label class="usn-switch"><input type="checkbox" data-usn="offline"> <span>' + esc(t('showOffline', 'Show offline')) + '</span></label>' +
             '    <label class="usn-switch"><input type="checkbox" data-usn="live"> <span>' + esc(t('live', 'Live traffic')) + '</span></label>' +
+            '    <label class="usn-switch" title="' + esc(t('groupHint', 'Off: one list, with each device\'s network on its card')) + '"><input type="checkbox" data-usn="group"> <span>' +
+            esc(t('group', 'Group by network')) + '</span></label>' +
             '    <button type="button" class="btn btn-default btn-sm" data-usn="refresh" title="' + esc(t('refresh', 'Refresh')) + '" aria-label="' + esc(t('refresh', 'Refresh')) + '"><i class="fa fa-arrows-rotate"></i></button>' +
             '  </div>' +
             '</div>' +
@@ -681,6 +688,13 @@
             S.showOffline = off.checked;
             savePrefs();
             renderAll();
+        });
+        var grp = root.querySelector('[data-usn="group"]');
+        grp.checked = S.group;
+        grp.addEventListener('change', function () {
+            S.group = grp.checked;
+            savePrefs();
+            renderMap();
         });
         var live = root.querySelector('[data-usn="live"]');
         live.checked = S.live;
@@ -762,6 +776,8 @@
             resizeTimer = setTimeout(function () {
                 if (isMobile() !== S.mobile) {
                     renderMap();            // phone <-> desktop: the other view
+                } else {
+                    sizeCanvas();
                 }
             }, 120);
         });
@@ -948,7 +964,12 @@
     function tile(d, up, pos, fold) {
         var k = iconKey(d);
         var blocked = !!S.blocked[d.mac];
-        var meta = [d.ips[0] || '', d.vendor || ''].filter(Boolean).map(esc).join(' · ');
+        var netName = '';
+        if (S.netOnCard) {
+            var ifc = S.interfaces.filter(function (i) { return i.id === d.ifid; })[0];
+            netName = ifc ? ifc.name : t('upstream', 'Other');
+        }
+        var meta = [netName, d.ips[0] || '', d.vendor || ''].filter(Boolean).map(esc).join(' · ');
         return '<div class="usn-tile' + (d.online ? '' : ' is-offline') + (blocked ? ' is-blocked' : '') +
             (d.mac in S.pending ? ' is-pending' : '') + (S.selected === d.mac ? ' is-selected' : '') + animClass(d.mac) +
             '" data-mac="' + esc(d.mac) + '" data-usn-up="' + esc(up || '') + '"' + (pos ? ' style="' + pos + '"' : '') +
@@ -1118,6 +1139,26 @@
             groups.push({ id: 'other', net: null, online: unassigned.length, total: unassigned.length,
                 kids: deviceNodes(sortDevices(unassigned.map(function (m) { return S.devices[m]; }))) });
         }
+        /* one list instead of groups: every device on its own, its network on its card */
+        S.netOnCard = !S.group && groups.length > 1;
+        if (!S.group && groups.length > 1) {
+            var flat = [];
+            groups.forEach(function (g) {
+                g.kids.forEach(function (k) { flat.push(k); });
+            });
+            flat.sort(function (a, b) {
+                if (a.d.online !== b.d.online) {
+                    return a.d.online ? -1 : 1;
+                }
+                return ipSortKey(a.d.ips[0]) - ipSortKey(b.d.ips[0]) || label(a.d).localeCompare(label(b.d));
+            });
+            var online = 0, total = 0;
+            groups.forEach(function (g) {
+                online += g.online;
+                total += g.total;
+            });
+            groups = [{ id: 'all', net: null, online: online, total: total, kids: flat, nets: groups }];
+        }
         var fw = { id: 'fw', kind: 'fw', link: 'cable', groups: groups, kids: [] };
         groups.forEach(function (g) { fw.kids = fw.kids.concat(g.kids); });
         return { id: 'internet', kind: 'internet', kids: [fw] };
@@ -1180,7 +1221,14 @@
 
     /* the firewall is the gateway of your networks: their addresses, not the WAN's */
     function lanText(fw) {
-        var nets = fw.groups.filter(function (g) { return g.net; }).map(function (g) { return g.net; });
+        var nets = [];
+        fw.groups.forEach(function (g) {
+            (g.nets || [g]).forEach(function (x) {
+                if (x.net) {
+                    nets.push(x.net);
+                }
+            });
+        });
         if (!nets.length) {
             nets = S.interfaces.filter(function (i) { return !i.uplink && (i.addr4 || i.addr6); });
         }
@@ -1326,6 +1374,7 @@
                 wires.innerHTML = w;
             }
             changed = setHtml(map, html + (empty ? '<div class="usn-n-msg" style="left:' + (PAD + 2 * COL) + 'px;top:' + PAD + 'px">' + empty + '</div>' : ''));
+            sizeCanvas();
             if (!S.viewReady && S.loaded) {
                 S.viewReady = true;
                 if (!S.view || !viewShowsSomething()) {
@@ -1351,6 +1400,24 @@
         return root.querySelector('[data-usn="topo"]');
     }
 
+    /* the canvas fills the window down to just above the page's own bottom bar */
+    function sizeCanvas() {
+        var c = canvasEl();
+        if (!c) {
+            return;
+        }
+        if (S.mobile) {
+            c.style.height = '';
+            return;
+        }
+        var top = c.getBoundingClientRect().top + window.pageYOffset;
+        var foot = document.querySelector('.page-foot, footer');
+        var fh = foot && /fixed|sticky/.test(getComputedStyle(foot).position) ? foot.offsetHeight : 0;
+        var legend = root.querySelector('.usn-legend');
+        var lh = legend ? legend.offsetHeight + 8 : 0;
+        c.style.height = Math.max(460, Math.round(window.innerHeight - top - fh - lh - 16)) + 'px';
+    }
+
     function applyView(animate) {
         var c = canvasEl();
         var world = root.querySelector('[data-usn="world"]');
@@ -1360,6 +1427,10 @@
         var v = S.view;
         world.classList.toggle('is-gliding', !!animate && !reduceMotion());
         world.style.transform = 'translate(' + v.x.toFixed(1) + 'px,' + v.y.toFixed(1) + 'px) scale(' + v.k.toFixed(4) + ')';
+        /* the dot grid moves and scales with the map */
+        var g = 24 * v.k;
+        c.style.backgroundSize = g.toFixed(2) + 'px ' + g.toFixed(2) + 'px';
+        c.style.backgroundPosition = (v.x % g).toFixed(1) + 'px ' + (v.y % g).toFixed(1) + 'px';
         clearTimeout(S.viewSave);
         S.viewSave = setTimeout(function () {
             try {
@@ -1395,18 +1466,17 @@
         applyView(animate);
     }
 
-    /* the first look: everything, unless that would be too small to read (a phone): then
-       readable, starting at the firewall */
     function firstView() {
         fitView(false);
         var c = canvasEl();
-        var fw = S.layout && S.layout.nodes.filter(function (n) { return n.kind === 'fw'; })[0];
-        if (!S.view || S.view.k >= 0.55 || !c || !fw) {
+        var L = S.layout;
+        if (!S.view || S.view.k >= 0.6 || !c || !L) {
             return;
         }
+        /* a big network: readable, from the top, Internet on the left; drag for the rest */
         var r = c.getBoundingClientRect();
-        var k = 0.55;
-        S.view = { x: 16 - fw.x * k, y: r.height / 2 - (fw.y + NODE_H / 2) * k, k: k };
+        var k = 0.6;
+        S.view = { x: L.w * k <= r.width ? (r.width - L.w * k) / 2 : 12, y: 12, k: k };
         applyView(false);
     }
 
