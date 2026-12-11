@@ -33,7 +33,7 @@ def main():
         pg.goto(f'{base}/{page}.html' + ('#' + frag if frag else ''))
         pg.wait_for_timeout(wait)
         # never publish an empty page: wait for what each page is about, and stop if it never came
-        must = {'dashboard': '.grid-stack-item', 'networkmap': '.usn-n-net',
+        must = {'dashboard': '.grid-stack-item', 'networkmap': '.usn-n-fw',
                 'trafficmap': 'svg path', 'shield': '.utm-stat-value'}.get(page)
         if must and frag not in ('privacy', 'requests', 'profiles'):
             try:

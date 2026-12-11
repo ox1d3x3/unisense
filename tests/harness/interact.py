@@ -183,57 +183,43 @@ def main():
             const n = t.querySelector('.usn-tile-name'); const i = n && n.querySelector('.usn-live-ind');
             return i && i.previousElementSibling && i.previousElementSibling.classList.contains('usn-tile-label');
         })"""), 'the live indicator sits right after each device name')
-        # ---- the canvas: one chain left to right, every node its own wire
+        # ---- the map: one chain left to right, every device its own wire
         geo = pg.evaluate("""(() => {
             const r = e => e.getBoundingClientRect();
             const q = s => document.querySelector(s);
             const inet = r(q('[data-usn-node="internet"]')), fw = r(q('[data-usn-node="fw"]'));
-            const nets = [...document.querySelectorAll('.usn-n-net')].map(r);
             const tiles = [...document.querySelectorAll('.usn-tile')];
             const links = [...document.querySelectorAll('.usn-link')];
             const ap = r(q('[data-mac="b4:fb:e4:12:34:56"]')), px = r(q('[data-mac="3c:5a:b4:77:88:99"]')), ds = r(q('[data-mac="00:11:32:aa:bb:cc"]'));
-            return { chain: inet.right < fw.left && nets.every(n => fw.right < n.left) &&
-                            tiles.every(t => !t.dataset.usnUp ? r(t).left > Math.max(...nets.map(n => n.right)) : true),
-                     netsCol: new Set(nets.map(n => Math.round(n.left))).size === 1,
-                     links: links.length, nets: document.querySelectorAll('.usn-n-net, .usn-n-other').length, tiles: tiles.length,
+            return { chain: inet.right < fw.left && tiles.every(t => r(t).left > fw.right),
+                     links: links.length, tiles: tiles.length, boxes: document.querySelectorAll('.usn-n').length,
+                     heads: [...document.querySelectorAll('.usn-group-head b')].map(b => b.textContent),
+                     inet: q('[data-usn-node="internet"]').textContent, fwText: q('[data-usn-node="fw"]').textContent,
                      devWires: tiles.every(t => q(`[data-usn-wire="dev:${t.dataset.mac}"]`)),
                      lanes: links.every(l => l.querySelectorAll('.usn-link-dl, .usn-link-ul').length === 2),
                      apRight: px.left > ap.right + 40 && Math.abs(ap.left - ds.left) < 2,
                      wifi: q('[data-usn-wire="dev:3c:5a:b4:77:88:99"]').classList.contains('is-wifi'),
                      net: q('[data-usn-wire="dev:00:11:32:aa:bb:cc"]').classList.contains('is-net'),
                      legend: document.querySelectorAll('.usn-legend span').length,
-                     grid: getComputedStyle(q('[data-usn="canvas"]')).backgroundImage.indexOf('radial-gradient') !== -1,
-                     inView: tiles.every(t => { const a = r(t), c = r(q('[data-usn="canvas"]'));
-                        return a.left >= c.left && a.right <= c.right && a.top >= c.top && a.bottom <= c.bottom; }) };
+                     grid: getComputedStyle(q('[data-usn="topo"]')).backgroundImage,
+                     fits: r(q('[data-usn="world"]')).right <= r(q('[data-usn="topo"]')).right + 1,
+                     tall: Math.abs(r(q('[data-usn="topo"]')).height - r(q('[data-usn="world"]')).height) < 2 };
         })()""")
-        check(geo['chain'] and geo['netsCol'], f'one chain, left to right: Internet, firewall, networks, devices {geo}')
-        check(pg.locator('.usn-lane').count() == 0, 'no big box: every device is its own node')
-        check(geo['links'] == 1 + geo['nets'] + geo['tiles'] and geo['devWires'] and geo['lanes'],
-              f"a wire for every node, each with a download and an upload lane ({geo['links']})")
+        check(geo['chain'] and geo['boxes'] == 2, f'Internet, then the firewall, then the devices: no box per network {geo["boxes"]}')
+        check('100.64.12.34' in geo['inet'] and '192.168.1.1/24' in geo['fwText'] and '100.64.12.34' not in geo['fwText'],
+              'Internet shows the WAN address; the firewall shows the networks it is the gateway of')
+        check(geo['heads'] == ['LAN', 'IOT', 'GUEST', 'Upstream'], f'devices of more than one network come in groups, each under a small heading {geo["heads"]}')
+        check(geo['links'] == 1 + geo['tiles'] and geo['devWires'] and geo['lanes'],
+              f"a wire for every device, each with a download and an upload lane ({geo['links']})")
         check(geo['apRight'], 'devices connected through the access point hang off it, to its right')
-        check(geo['wifi'] and geo['net'] and geo['legend'] == 3, 'wires drawn by kind: Wi-Fi under the access point, dotted otherwise; a legend')
-        check(geo['grid'] and geo['inView'], 'a dotted canvas, and the first view shows everything')
-        # pan, zoom, fit, remembered
-        tf = lambda: pg.evaluate("document.querySelector('[data-usn=\"world\"]').style.transform")
-        t0 = tf()
-        cb = pg.locator('[data-usn="canvas"]').bounding_box()
-        pg.mouse.move(cb['x'] + 60, cb['y'] + 40); pg.mouse.down(); pg.mouse.move(cb['x'] + 200, cb['y'] + 120, steps=6); pg.mouse.up()
-        pg.wait_for_timeout(100)
-        check(tf() != t0 and pg.locator('.usn-panel.is-open').count() == 0, 'drag the empty canvas to move the map (no click)')
-        k0 = pg.evaluate("UniSenseNetworkMap.state.view.k")
-        pg.mouse.move(cb['x'] + cb['width'] / 2, cb['y'] + cb['height'] / 2); pg.mouse.wheel(0, -200); pg.wait_for_timeout(150)
-        k1 = pg.evaluate("UniSenseNetworkMap.state.view.k")
-        check(k1 > k0 * 1.2, f'scroll zooms ({k0:.2f} -> {k1:.2f})')
-        pg.click('[data-usn-zoom="in"]'); pg.wait_for_timeout(400)
-        check(pg.evaluate("UniSenseNetworkMap.state.view.k") > k1, 'the + button zooms in')
-        pg.wait_for_timeout(500)
-        saved = pg.evaluate("JSON.parse(localStorage.getItem('unisense.netmap.view'))")
-        pg.reload(); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(600)
-        check(abs(pg.evaluate("UniSenseNetworkMap.state.view.k") - saved['k']) < 0.001, 'the view is remembered')
-        pg.click('[data-usn-zoom="fit"]'); pg.wait_for_timeout(500)
-        check(pg.evaluate("""(() => { const c = document.querySelector('[data-usn="canvas"]').getBoundingClientRect();
-            return [...document.querySelectorAll('.usn-tile')].every(t => { const a = t.getBoundingClientRect();
-                return a.left >= c.left && a.right <= c.right && a.top >= c.top && a.bottom <= c.bottom; }); })()"""), 'the centre button shows everything again')
+        check(geo['wifi'] and geo['net'] and geo['legend'] == 3, 'wires drawn by kind: Wi-Fi under the access point, dotted otherwise; a key')
+        check(geo['grid'] == 'none' and geo['fits'] and geo['tall'], 'a fixed layout: no grid, fits the page width, the page grows with it')
+        check(pg.locator('[data-usn-zoom]').count() == 0 and pg.locator('.usn-canvas').count() == 0, 'no canvas to drag or zoom')
+        pg.set_viewport_size({'width': 1100, 'height': 1000}); pg.wait_for_timeout(500)
+        check(pg.evaluate("""(() => { const r = e => e.getBoundingClientRect();
+            return r(document.querySelector('[data-usn="world"]')).right <= r(document.querySelector('[data-usn="topo"]')).right + 1 &&
+                   document.querySelector('[data-usn="world"]').style.transform.indexOf('scale') !== -1; })()"""), 'a narrower page scales it down to fit')
+        pg.set_viewport_size({'width': 1440, 'height': 1000}); pg.wait_for_timeout(500)
         # fold
         pg.click('[data-usn-fold="dev:b4:fb:e4:12:34:56"]'); pg.wait_for_timeout(300)
         check(pg.locator('[data-mac="3c:5a:b4:77:88:99"]').count() == 0 and '2' in pg.inner_text('[data-usn-fold="dev:b4:fb:e4:12:34:56"]'),
@@ -249,7 +235,7 @@ def main():
         check(pg.locator('.usn-tile').count() == 1, 'search narrows the map')
         pg.fill('[data-usn="query"]', ''); pg.wait_for_timeout(150)
         pg.click('button[data-filter="opt1"]'); pg.wait_for_timeout(150)
-        check(pg.locator('.usn-n-net').count() == 1 and pg.locator('.usn-tile').count() == 2, 'network filter shows one network')
+        check(pg.locator('.usn-group-head').count() == 0 and pg.locator('.usn-tile').count() == 2, 'network filter: one network, no heading needed')
         pg.click('button[data-filter="all"]'); pg.uncheck('[data-usn="offline"]'); pg.wait_for_timeout(150)
         check(pg.locator('.usn-tile.is-offline').count() == 0, 'offline devices can be hidden')
         pg.check('[data-usn="offline"]'); pg.wait_for_timeout(200)
@@ -288,6 +274,15 @@ def main():
         check('u6-lite' in pg.inner_text('.usn-panel .usn-info') and 'Cable' in pg.inner_text('.usn-panel'), 'the overview says what it connects through, and how')
         pg.click('.usn-panel [data-usn-goto]'); pg.wait_for_timeout(300)
         check('b4:fb:e4:12:34:56' in pg.inner_text('.usn-panel'), 'and jumps to it')
+        pg.click('[data-usn-tab="manage"]'); pg.wait_for_timeout(200)
+        acts = pg.eval_on_selector_all('.usn-act', 'a => a.map(x => [x.querySelector("b").textContent, x.getAttribute("href"), x.target])')
+        check(any(h == '/ui/diagnostics/interface/arp' for _, h, _ in acts) and all(tg == '_blank' for _, _, tg in acts),
+              f'Manage: the right OPNsense pages, in a new tab {[a[0] for a in acts]}')
+        check(not any('wol' in h for _, h, _ in acts) or pg.locator('#mainmenu a[href^="/ui/wol"]').count() == 1, 'only what this GUI has (no Wake on LAN without the plugin)')
+        pg.context.grant_permissions(['clipboard-read', 'clipboard-write'])
+        pg.evaluate("document.querySelectorAll('.usn-act').forEach(a => a.addEventListener('click', e => e.preventDefault()))")
+        pg.click('.usn-act[href="/ui/diagnostics/interface/arp"]'); pg.wait_for_timeout(400)
+        check('copied' in pg.inner_text('.usn-toast') and 'b4:fb:e4:12:34:56' in pg.inner_text('.usn-toast'), 'what the page needs is copied first, and it says so')
         pg.click('[data-usn-tab="settings"]'); pg.wait_for_timeout(200)
         checked = pg.eval_on_selector_all('.usn-through input:checked', 'i => i.map(x => x.value)')
         check(pg.get_attribute('.usn-panel .usn-through', 'open') is not None and sorted(checked) == sorted(['3c:5a:b4:77:88:99', 'a4:83:e7:11:22:33', '7c:2e:0d:de:ad:01']),
@@ -306,7 +301,6 @@ def main():
         check(pg.get_attribute('[data-mac="00:11:32:aa:bb:cc"]', 'data-usn-up') == '' and pg.locator('[data-usn-wire="dev:00:11:32:aa:bb:cc"]').count() == 1,
               'search: a device whose access point is hidden wires straight to the network')
         pg.fill('[data-usn="query"]', ''); pg.wait_for_timeout(300)
-        pg.click('[data-usn-zoom="fit"]'); pg.wait_for_timeout(500)
         # ---- block / allow
         bposts = []
         pg.on('request', lambda r: bposts.append(json.loads(r.post_data or '{}')) if r.url.endswith('/profiles/block') else None)
@@ -366,6 +360,29 @@ def main():
               'reduce motion: no animation, just the blocked look')
         pg.wait_for_timeout(1000)
         pg.click(ps5 + ' .usn-lock'); pg.wait_for_timeout(1000)
+        ctx.close()
+
+        # ------------------------------------------------- phone: the network map's own view
+        print('network map on a phone')
+        ctx = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(800)
+        mob = pg.evaluate("""(() => {
+            const r = e => e.getBoundingClientRect();
+            const tiles = [...document.querySelectorAll('.usn-tile')];
+            const ap = r(document.querySelector('[data-mac="b4:fb:e4:12:34:56"]')), px = r(document.querySelector('[data-mac="3c:5a:b4:77:88:99"]'));
+            return { mobile: !!document.querySelector('.usn-topo.is-mobile .usn-mlist'), wires: document.querySelectorAll('.usn-link').length,
+                     wide: tiles.every(t => r(t).width > 250), indent: px.left > ap.left + 10 && px.top > ap.top,
+                     fit: document.documentElement.scrollWidth <= 390, locks: tiles.every(t => !t.querySelector('.usn-lock:not([disabled])') || getComputedStyle(t.querySelector('.usn-lock')).opacity === '1') };
+        })()""")
+        check(mob['mobile'] and mob['wires'] == 0, 'a phone gets its own view: a vertical tree')
+        check(mob['wide'] and mob['indent'], 'full-width cards, indented under what they connect through')
+        check(mob['fit'] and mob['locks'], f'nothing sideways; the lock is always there {mob}')
+        pg.tap('[data-mac="7c:2e:0d:de:ad:01"]'); pg.wait_for_timeout(500)
+        sheet = pg.locator('.usn-panel').bounding_box()
+        check(pg.locator('.usn-panel.is-open').count() == 1 and sheet['width'] >= 389 and sheet['y'] > 100, 'tap a device: a sheet from the bottom')
+        pg.screenshot(path=str(out / 'interact-netmap-phone.png'))
+        check(not errs, 'no console errors: ' + '; '.join(errs))
         ctx.close()
 
         # ------------------------------------------------- phone: menu drawer

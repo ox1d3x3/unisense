@@ -228,14 +228,12 @@
         anim: {},           // mac -> {kind: 'cut' | 'join', t: ms}
         kids: {},           // mac -> [mac, ...] drawn under it (its subtree's traffic runs on its wire)
         collapsed: {},      // node id -> true: its connected devices folded away
-        view: null,         // {x, y, k}: where the canvas is panned and zoomed to
-        viewReady: false,
         layout: null,
+        mobile: false,      // the phone view (a vertical tree)
         selected: null,     // the device whose panel is open
         panelTab: 'overview',
         panelMsg: '',
-        rules: null,        // its profiles (Shield), null: not asked yet, false: not available
-        suppressClick: false
+        rules: null         // its profiles (Shield), null: not asked yet, false: not available
     };
 
     try {
@@ -252,10 +250,6 @@
                     S.collapsed[k] = true;
                 }
             });
-        }
-        var view = JSON.parse(window.localStorage.getItem('unisense.netmap.view') || 'null');
-        if (view && isFinite(view.x) && isFinite(view.y) && isFinite(view.k) && view.k >= 0.3 && view.k <= 2) {
-            S.view = { x: +view.x, y: +view.y, k: +view.k };
         }
     } catch (e) { /* storage unavailable */ }
 
@@ -654,20 +648,15 @@
             '  </div>' +
             '</div>' +
             '<div class="usn-stats" data-usn="stats"></div>' +
-            '<div class="usn-canvas" data-usn="canvas" tabindex="0" role="group" aria-label="' + esc(t('mapLabel', 'Network map: drag to move, scroll to zoom')) + '">' +
+            '<div class="usn-topo" data-usn="topo">' +
             '  <div class="usn-world" data-usn="world"><svg class="usn-wires" data-usn="wires" aria-hidden="true"></svg>' +
             '    <div class="usn-nodes" data-usn="map"></div></div>' +
-            '  <div class="usn-zoom" data-usn="zoom">' +
-            '    <button type="button" data-usn-zoom="fit" title="' + esc(t('fit', 'Show everything')) + '" aria-label="' + esc(t('fit', 'Show everything')) + '"><i class="fa fa-crosshairs"></i></button>' +
-            '    <span class="usn-zoom-pair"><button type="button" data-usn-zoom="in" title="' + esc(t('zoomIn', 'Zoom in')) + '" aria-label="' + esc(t('zoomIn', 'Zoom in')) + '"><i class="fa fa-plus"></i></button>' +
-            '    <button type="button" data-usn-zoom="out" title="' + esc(t('zoomOut', 'Zoom out')) + '" aria-label="' + esc(t('zoomOut', 'Zoom out')) + '"><i class="fa fa-minus"></i></button></span>' +
-            '  </div>' +
-            '  <div class="usn-legend" aria-hidden="true">' +
-            '    <span class="is-cable"><i></i>' + esc(t('link_cable', 'Cable')) + '</span>' +
-            '    <span class="is-wifi"><i></i>' + esc(t('link_wifi', 'Wi-Fi')) + '</span>' +
-            '    <span class="is-net"><i></i>' + esc(t('link_net', 'Through the network')) + '</span></div>' +
-            '  <aside class="usn-panel" data-usn="panel" role="dialog" aria-hidden="true"></aside>' +
-            '</div>';
+            '</div>' +
+            '<div class="usn-legend" aria-hidden="true">' +
+            '  <span class="is-cable"><i></i>' + esc(t('link_cable', 'Cable')) + '</span>' +
+            '  <span class="is-wifi"><i></i>' + esc(t('link_wifi', 'Wi-Fi')) + '</span>' +
+            '  <span class="is-net"><i></i>' + esc(t('link_net', 'Through the network')) + '</span></div>' +
+            '<aside class="usn-panel" data-usn="panel" role="dialog" aria-hidden="true"></aside>';
 
         var q = root.querySelector('[data-usn="query"]');
         q.addEventListener('input', function () {
@@ -705,13 +694,8 @@
                 renderAll();
             }
         });
-        root.querySelector('[data-usn="canvas"]').addEventListener('click', function (e) {
-            if (S.suppressClick) {          // the end of a drag, not a click
-                S.suppressClick = false;
-                return;
-            }
-            /* the panel and zoom buttons handle their own clicks (a panel tab may already be replaced) */
-            if (!root.contains(e.target) || (e.target.closest && e.target.closest('[data-usn="panel"], [data-usn="zoom"]'))) {
+        root.querySelector('[data-usn="topo"]').addEventListener('click', function (e) {
+            if (!root.contains(e.target)) {
                 return;
             }
             var lock = e.target.closest ? e.target.closest('[data-usn-block]') : null;
@@ -734,19 +718,34 @@
             }
             var hitTile = e.target.closest ? e.target.closest('[data-mac]') : null;
             if (hitTile) {
+                e.stopPropagation();
                 openDevice(hitTile.getAttribute('data-mac'));
-            } else if (S.selected && !(e.target.closest && e.target.closest('.usn-n'))) {
-                closePanel();               // a click on the empty canvas
             }
         });
-        bindCanvas();
         bindPanel();
-        window.addEventListener('resize', function () {
-            if (S.view && !viewShowsSomething()) {
-                fitView(false);
+        /* a click anywhere else closes the panel */
+        document.addEventListener('click', function (e) {
+            var p = panelEl();
+            if (S.selected && p && document.contains(e.target) && !p.contains(e.target) &&
+                    !(e.target.closest && e.target.closest('[data-mac], .usn-toast, .modal'))) {
+                closePanel();
             }
         });
-        root.querySelector('[data-usn="map"]').addEventListener('keydown', function (e) {
+        if (window.ResizeObserver) {         // the page got narrower or wider (sidebar folded)
+            new ResizeObserver(function () { fitWidth(); }).observe(root.querySelector('[data-usn="topo"]'));
+        }
+        var resizeTimer = null;
+        window.addEventListener('resize', function () {
+            clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(function () {
+                if (isMobile() !== S.mobile) {
+                    renderMap();            // phone <-> desktop: the other view
+                } else {
+                    fitWidth();
+                }
+            }, 120);
+        });
+        root.querySelector('[data-usn="topo"]').addEventListener('keydown', function (e) {
             if ((e.key === 'Enter' || e.key === ' ') && e.target.hasAttribute && e.target.hasAttribute('data-mac')) {
                 e.preventDefault();
                 openDevice(e.target.getAttribute('data-mac'));
@@ -948,17 +947,15 @@
             '</div>';
     }
 
-    /* ---------------------------------------------------------- the canvas
-     * One chain, read left to right like a controller's topology:
-     *   Internet -> firewall -> each network -> its devices
-     * and a device connected through another one (an access point, a switch: "Connected via",
-     * set in its panel) hangs off that one. Every node has its own wire. The tree is laid out
-     * here and drawn on a canvas that pans (drag), zooms (wheel, pinch, buttons) and remembers
-     * where it was left.
+    /* ---------------------------------------------------------- the map
+     * One chain, read left to right: Internet (your WAN, its public address) -> the firewall
+     * (your networks' gateway) -> its devices; a device connected through another one (an
+     * access point, a switch: "Connected via", set in its panel) hangs off that one. Every
+     * device has its own wire. With devices on more than one network they come in groups,
+     * each under a small heading. A fixed layout that fits the page width; phones get a
+     * vertical tree instead.
      */
-    var NODE_W = 204, NODE_H = 46, COL = 296, ROW = 70, NET_GAP = 0.45, PAD = 48;
-    var VIEW_KEY = 'unisense.netmap.view';
-    var ZOOM_MIN = 0.3, ZOOM_MAX = 2;
+    var NODE_W = 204, NODE_H = 46, COL = 280, ROW = 66, HEAD = 0.62, PAD = 28;
 
     function parentOf(mac) {
         var l = S.labels[mac];
@@ -1066,6 +1063,16 @@
         return r;
     }
 
+    /* phones (and small touch screens): the vertical tree */
+    function isMobile() {
+        try {
+            return window.matchMedia('(max-width: 767px)').matches ||
+                window.matchMedia('(pointer: coarse) and (max-width: 1024px)').matches;
+        } catch (e) {
+            return false;
+        }
+    }
+
     function buildTree() {
         S.kids = {};
         var macs = Object.keys(S.devices).filter(function (m) { return matches(S.devices[m]); });
@@ -1075,33 +1082,24 @@
                 lanSet[i.id] = true;
             }
         });
-        var nets = S.interfaces.filter(function (i) {
-            if (i.uplink) {
-                return false;
-            }
-            if (S.filter === 'blocked') {    // only the networks that have a blocked device
-                return macs.some(function (m) { return S.devices[m].ifid === i.id; });
-            }
-            return S.filter === 'all' || i.id === S.filter;
-        });
-        var kids = nets.map(function (n) {
+        /* only networks with devices to show: an empty bridge port draws nothing */
+        var groups = S.interfaces.filter(function (i) {
+            return !i.uplink && (S.filter === 'all' || S.filter === 'blocked' || i.id === S.filter);
+        }).map(function (n) {
             var all = Object.keys(S.devices).filter(function (m) { return S.devices[m].ifid === n.id; });
             var list = sortDevices(macs.filter(function (m) { return S.devices[m].ifid === n.id; }).map(function (m) { return S.devices[m]; }));
-            return {
-                id: 'net:' + n.id, kind: 'net', net: n, link: 'cable',
-                online: all.filter(function (m) { return S.devices[m].online; }).length, total: all.length,
-                kids: deviceNodes(list)
-            };
-        });
+            return { id: 'net:' + n.id, net: n, online: all.filter(function (m) { return S.devices[m].online; }).length,
+                total: all.length, kids: deviceNodes(list) };
+        }).filter(function (g) { return g.kids.length; });
         /* devices on an uplink (e.g. the ISP router) or on no known network */
         var unassigned = macs.filter(function (m) { return !lanSet[S.devices[m].ifid]; });
         if (unassigned.length && (S.filter === 'all' || S.filter === 'blocked')) {
-            kids.push({
-                id: 'other', kind: 'other', link: 'net', online: unassigned.length, total: unassigned.length,
-                kids: deviceNodes(sortDevices(unassigned.map(function (m) { return S.devices[m]; })))
-            });
+            groups.push({ id: 'other', net: null, online: unassigned.length, total: unassigned.length,
+                kids: deviceNodes(sortDevices(unassigned.map(function (m) { return S.devices[m]; }))) });
         }
-        return { id: 'internet', kind: 'internet', kids: [{ id: 'fw', kind: 'fw', link: 'cable', kids: kids }] };
+        var fw = { id: 'fw', kind: 'fw', link: 'cable', groups: groups, kids: [] };
+        groups.forEach(function (g) { fw.kids = fw.kids.concat(g.kids); });
+        return { id: 'internet', kind: 'internet', kids: [fw] };
     }
 
     function countAll(n) {
@@ -1109,11 +1107,14 @@
     }
 
     /* columns by depth; leaves one under the other; a parent in the middle of its children */
+    /* columns by depth; leaves one under the other; a parent in the middle of its children;
+       a heading above each group when there is more than one */
     function layoutTree(top) {
         var slot = 0;
         var depthMax = 0;
         var nodes = [];
         var links = [];
+        var heads = [];
         var place = function (n, depth, parent) {
             n.x = PAD + depth * COL;
             depthMax = Math.max(depthMax, depth);
@@ -1121,19 +1122,76 @@
             if (parent) {
                 links.push([parent, n]);
             }
-            if (n.kids.length && !S.collapsed[n.id]) {
+            var open = n.kids.length && !(n.kind === 'dev' && S.collapsed[n.id]);
+            if (open && n.groups && n.groups.length > 1) {
+                n.groups.forEach(function (g, i) {
+                    slot += HEAD + (i ? 0.25 : 0);
+                    heads.push({ g: g, x: PAD + (depth + 1) * COL, y: PAD + slot * ROW - 22 });
+                    g.kids.forEach(function (k) { place(k, depth + 1, n); });
+                });
+                n.y = (n.kids[0].y + n.kids[n.kids.length - 1].y) / 2;
+            } else if (open) {
                 n.kids.forEach(function (k) { place(k, depth + 1, n); });
                 n.y = (n.kids[0].y + n.kids[n.kids.length - 1].y) / 2;
             } else {
                 n.y = PAD + slot * ROW;
                 slot += 1;
             }
-            if (n.kind === 'net' || n.kind === 'other') {
-                slot += NET_GAP;      // a little air between networks
-            }
         };
         place(top, 0, null);
-        return { nodes: nodes, links: links, w: PAD * 2 + depthMax * COL + NODE_W, h: Math.max(PAD * 2 + NODE_H, PAD + (slot - 1) * ROW + NODE_H + PAD) };
+        return { nodes: nodes, links: links, heads: heads, w: PAD * 2 + depthMax * COL + NODE_W,
+            h: Math.max(NODE_H + PAD * 2, PAD + (slot - 1) * ROW + NODE_H + 26 + PAD) };
+    }
+
+    function headHtml(h, style) {
+        var g = h.g;
+        var name = g.net ? g.net.name : t('upstream', 'Other');
+        var sub = g.net ? (g.net.addr4 || g.net.addr6 || g.net.device || '') + (g.net.vlan ? ' · VLAN ' + g.net.vlan : '') : t('upstreamSub', 'outside your networks');
+        return '<div class="usn-group-head" data-usn-group="' + esc(g.id) + '"' + (style ? ' style="' + style + '"' : '') + '>' +
+            '<b>' + esc(name) + '</b><span>' + esc(sub) + '</span><span class="usn-n-count">' + g.online + '/' + g.total + '</span>' +
+            (g.net ? '<span class="usn-n-rate" data-usn-net-rate="' + esc(g.net.id) + '"></span>' : '') + '</div>';
+    }
+
+    function wanText() {
+        var wans = S.interfaces.filter(function (i) { return i.uplink; });
+        return wans.map(function (u) { return u.name + ' · ' + (u.addr4 || u.addr6 || u.status); }).join(' · ');
+    }
+
+    /* the firewall is the gateway of your networks: their addresses, not the WAN's */
+    function lanText(fw) {
+        var nets = fw.groups.filter(function (g) { return g.net; }).map(function (g) { return g.net; });
+        if (!nets.length) {
+            nets = S.interfaces.filter(function (i) { return !i.uplink && (i.addr4 || i.addr6); });
+        }
+        if (nets.length === 1) {
+            return nets[0].addr4 || nets[0].addr6 || nets[0].name;
+        }
+        return nets.map(function (n) { return n.name + ' ' + (n.addr4 || n.addr6 || ''); }).join(' · ');
+    }
+
+    function nodeHtml(n, style) {
+        if (n.kind === 'dev') {
+            return tile(n.d, n.up, style, foldButton(n));
+        }
+        var icon, name, sub, extra = '', rate = '';
+        if (n.kind === 'internet') {
+            var gw = S.gateways[0];
+            icon = 'fa-globe';
+            name = t('internet', 'Internet');
+            sub = esc(wanText() || (gw ? gw.name : t('noGateway', 'no gateway'))) +
+                (gw && gw.delay && gw.delay !== '~' ? ' · ' + esc(gw.delay) : '');
+            extra = gw ? '<span class="usn-dot usn-gw-' + gwState(gw) + (gwState(gw) === 'ok' ? ' is-on' : '') + '" title="' +
+                esc((gw.name || '') + ': ' + (gw.status_translated || gw.status || '')) + '"></span>' : '';
+        } else {
+            var sys = S.system || {};
+            icon = 'fa-shield-halved';
+            name = String(sys.name || '').trim() || 'OPNsense';
+            sub = esc(lanText(n));
+            rate = '<span class="usn-n-rate" data-usn-total-rate></span>';
+        }
+        return '<div class="usn-n usn-n-' + n.kind + '" data-usn-node="' + esc(n.id) + '"' + (style ? ' style="' + style + '"' : '') + '>' +
+            '<span class="usn-n-icon"><i class="fa ' + icon + '" aria-hidden="true"></i></span>' +
+            '<span class="usn-n-text"><b>' + esc(name) + '</b><small>' + sub + '</small></span>' + extra + rate + '</div>';
     }
 
     function foldButton(n) {
@@ -1147,47 +1205,6 @@
             (shut ? '<span>' + count + '</span>' : '') + '</button>';
     }
 
-    function nodeHtml(n) {
-        var pos = 'left:' + n.x + 'px;top:' + n.y + 'px';
-        if (n.kind === 'dev') {
-            return tile(n.d, n.up, pos, foldButton(n));
-        }
-        var icon, name, sub, extra = '', rate = '';
-        if (n.kind === 'internet') {
-            var gw = S.gateways[0];
-            icon = 'fa-globe';
-            name = t('internet', 'Internet');
-            sub = S.gateways.length ? S.gateways.map(function (g) {
-                return esc(g.name) + (g.delay && g.delay !== '~' ? ' · ' + esc(g.delay) : '');
-            }).join(' · ') : esc(t('noGateway', 'no gateway'));
-            extra = gw ? '<span class="usn-dot usn-gw-' + gwState(gw) + (gwState(gw) === 'ok' ? ' is-on' : '') + '" title="' +
-                esc(gw.status_translated || gw.status || '') + '"></span>' : '';
-        } else if (n.kind === 'fw') {
-            var sys = S.system || {};
-            var ver = Array.isArray(sys.versions) ? String(sys.versions[0] || '') : '';
-            var wans = S.interfaces.filter(function (i) { return i.uplink; });
-            icon = 'fa-shield-halved';
-            name = String(sys.name || '').trim() || 'OPNsense';
-            sub = esc(wans.length ? wans.map(function (u) { return u.name + ' ' + (u.addr4 || u.addr6 || u.status); }).join(' · ') : (ver || t('firewall', 'Firewall')));
-            rate = '<span class="usn-n-rate" data-usn-total-rate></span>';
-        } else if (n.kind === 'net') {
-            icon = 'fa-network-wired';
-            name = n.net.name;
-            sub = esc(n.net.addr4 || n.net.addr6 || n.net.device) + (n.net.vlan ? ' · VLAN ' + esc(n.net.vlan) : '');
-            extra = '<span class="usn-n-count">' + n.online + '/' + n.total + '</span>';
-            rate = '<span class="usn-n-rate" data-usn-net-rate="' + esc(n.net.id) + '"></span>';
-        } else {
-            icon = 'fa-ethernet';
-            name = t('upstream', 'Other');
-            sub = esc(t('upstreamSub', 'outside your networks'));
-            extra = '<span class="usn-n-count">' + n.total + '</span>';
-        }
-        return '<div class="usn-n usn-n-' + n.kind + (n.kind === 'net' && n.net.status !== 'up' ? ' is-down' : '') + '" data-usn-node="' + esc(n.id) + '" style="' + pos + '">' +
-            '<span class="usn-n-icon"><i class="fa ' + icon + '" aria-hidden="true"></i></span>' +
-            '<span class="usn-n-text"><b>' + esc(name) + '</b><small>' + sub + '</small></span>' + extra + rate + foldButton(n) + '</div>';
-    }
-
-    /* a wire: out of the parent's right side, a smooth bend, into the child's left side */
     function wirePoints(p, c) {
         var x1 = p.x + NODE_W, y1 = p.y + NODE_H / 2, x2 = c.x, y2 = c.y + NODE_H / 2;
         var pts = [[x1, y1]];
@@ -1208,276 +1225,108 @@
 
     function wireHtml(link) {
         var p = link[0], c = link[1];
-        var key = c.kind === 'dev' ? 'dev:' + c.d.mac : c.kind === 'fw' ? 'wan' : c.id;
+        var key = c.kind === 'dev' ? 'dev:' + c.d.mac : 'wan';
         var mac = c.kind === 'dev' ? c.d.mac : '';
         var cls = ' is-' + (c.link || 'cable') + (mac && S.blocked[mac] ? ' is-blocked' : '') +
             (mac && !c.d.online ? ' is-off' : '') + (mac && S.selected === mac ? ' is-selected' : '');
         var pts = wirePoints(p, c);
         var d = poly(pts, 0);
-        var tag = '';
-        if (c.kind === 'net' && c.net.device) {     // the port, where the wire meets the network
-            tag = '<text class="usn-wire-tag" x="' + (c.x - 8) + '" y="' + (c.y + NODE_H / 2 - 6) + '" text-anchor="end">' + esc(c.net.device) + '</text>';
-        }
         return '<g class="usn-link' + cls + '" data-usn-wire="' + esc(key) + '">' +
             '<path class="usn-link-track" d="' + d + '"/><path class="usn-link-base" d="' + d + '"/>' +
             '<path class="usn-link-flow usn-link-dl" d="' + poly(pts, LANE) + '"/>' +
-            '<path class="usn-link-flow usn-link-ul" d="' + poly(pts, -LANE) + '"/>' + tag + '</g>';
+            '<path class="usn-link-flow usn-link-ul" d="' + poly(pts, -LANE) + '"/></g>';
+    }
+
+    /* phones: Internet, the firewall, then each device as a full-width card, indented under
+       what it connects through, with a line down the left */
+    function mobileHtml(top) {
+        var fw = top.kids[0];
+        var branch = function (n) {
+            var shut = S.collapsed[n.id];
+            return '<div class="usn-mb is-' + n.link + (n.d && S.blocked[n.d.mac] ? ' is-blocked' : '') + '">' + nodeHtml(n, '') +
+                (n.kids.length && !shut ? '<div class="usn-mkids">' + n.kids.map(branch).join('') + '</div>' : '') + '</div>';
+        };
+        var html = '<div class="usn-mlist">' + nodeHtml(top, '') + '<div class="usn-mkids usn-mroot"><div class="usn-mb is-cable">' + nodeHtml(fw, '') +
+            '<div class="usn-mkids">';
+        fw.groups.forEach(function (g) {
+            if (fw.groups.length > 1) {
+                html += headHtml({ g: g }, '');
+            }
+            html += g.kids.map(branch).join('');
+        });
+        return html + '</div></div></div></div>';
     }
 
     function renderMap() {
         var map = root.querySelector('[data-usn="map"]');
         var wires = root.querySelector('[data-usn="wires"]');
         var world = root.querySelector('[data-usn="world"]');
-        if (!map || !wires || !world) {
+        var box = root.querySelector('[data-usn="topo"]');
+        if (!map || !wires || !world || !box) {
             return;
         }
         if (S.failed) {
-            setHtml(map, '<div class="usn-n-msg alert alert-warning">' + esc(t('error', 'Could not load network data.')) + '</div>');
+            setHtml(map, '<div class="alert alert-warning">' + esc(t('error', 'Could not load network data.')) + '</div>');
             wires.innerHTML = '';
+            world.style.width = world.style.height = box.style.height = '';
+            world.style.transform = '';
             return;
         }
-        var L = layoutTree(buildTree());
-        S.layout = L;
-        var html = L.nodes.map(nodeHtml).join('');
-        if (L.nodes.length <= 4 && !Object.keys(S.devices).some(function (m) { return matches(S.devices[m]); })) {
-            html += '<div class="usn-n-msg" style="left:' + (PAD + 3 * COL) + 'px;top:' + PAD + 'px">' +
-                esc(S.query ? t('noMatch', 'No devices match your search.') : t('noDevices', 'No devices found.')) + '</div>';
-        }
+        var top = buildTree();
+        var mobile = isMobile();
+        S.mobile = mobile;
+        box.classList.toggle('is-mobile', mobile);
+        var none = !Object.keys(S.devices).some(function (m) { return matches(S.devices[m]); });
+        var empty = none ? '<div class="usn-empty">' + esc(S.query ? t('noMatch', 'No devices match your search.') : t('noDevices', 'No devices found.')) + '</div>' : '';
         var focused = document.activeElement && map.contains(document.activeElement) ?
             document.activeElement.getAttribute('data-mac') : null;
-        world.style.width = L.w + 'px';
-        world.style.height = L.h + 'px';
-        wires.setAttribute('width', L.w);
-        wires.setAttribute('height', L.h);
-        wires.setAttribute('viewBox', '0 0 ' + L.w + ' ' + L.h);
-        var w = L.links.map(wireHtml).join('');
-        if (wires.__usnSig !== w) {
-            wires.__usnSig = w;
-            wires.innerHTML = w;
+        var changed;
+        if (mobile) {
+            S.layout = null;
+            wires.innerHTML = '';
+            wires.__usnSig = '';
+            world.style.width = world.style.height = box.style.height = '';
+            world.style.transform = '';
+            changed = setHtml(map, mobileHtml(top) + empty);
+        } else {
+            var L = layoutTree(top);
+            S.layout = L;
+            var html = L.nodes.map(function (n) { return nodeHtml(n, 'left:' + n.x + 'px;top:' + n.y + 'px'); }).join('') +
+                L.heads.map(function (h) { return headHtml(h, 'left:' + h.x + 'px;top:' + h.y + 'px'); }).join('');
+            world.style.width = L.w + 'px';
+            world.style.height = L.h + 'px';
+            wires.setAttribute('width', L.w);
+            wires.setAttribute('height', L.h);
+            wires.setAttribute('viewBox', '0 0 ' + L.w + ' ' + L.h);
+            var w = L.links.map(wireHtml).join('');
+            if (wires.__usnSig !== w) {
+                wires.__usnSig = w;
+                wires.innerHTML = w;
+            }
+            changed = setHtml(map, html + (empty ? '<div class="usn-n-msg" style="left:' + (PAD + 2 * COL) + 'px;top:' + PAD + 'px">' + empty + '</div>' : ''));
+            fitWidth();
         }
-        if (setHtml(map, html) && focused) {
+        if (changed && focused) {
             var again = map.querySelector('[data-mac="' + focused.replace(/"/g, '') + '"]');
             if (again) {
                 again.focus({ preventScroll: true });
             }
         }
-        if (!S.viewReady && S.loaded) {
-            S.viewReady = true;
-            if (!S.view || !viewShowsSomething()) {
-                firstView();
-            } else {
-                applyView(false);
-            }
-        }
         updateRates();
     }
 
-    /* --------------------------------------------------- pan and zoom */
-    function canvasEl() {
-        return root.querySelector('[data-usn="canvas"]');
-    }
-
-    function applyView(animate) {
-        var c = canvasEl();
+    /* the layout keeps its size; it is only scaled down to fit narrower pages */
+    function fitWidth() {
+        var box = root.querySelector('[data-usn="topo"]');
         var world = root.querySelector('[data-usn="world"]');
-        if (!c || !world || !S.view) {
-            return;
-        }
-        var v = S.view;
-        world.classList.toggle('is-gliding', !!animate && !reduceMotion());
-        world.style.transform = 'translate(' + v.x.toFixed(1) + 'px,' + v.y.toFixed(1) + 'px) scale(' + v.k.toFixed(4) + ')';
-        /* the dot grid moves and scales with the map */
-        var g = 24 * v.k;
-        c.style.backgroundSize = g.toFixed(2) + 'px ' + g.toFixed(2) + 'px';
-        c.style.backgroundPosition = (v.x % g).toFixed(1) + 'px ' + (v.y % g).toFixed(1) + 'px';
-        clearTimeout(S.viewSave);
-        S.viewSave = setTimeout(function () {
-            try {
-                window.localStorage.setItem(VIEW_KEY, JSON.stringify(S.view));
-            } catch (e) { /* ignore */ }
-        }, 400);
-    }
-
-    function viewShowsSomething() {
-        var c = canvasEl();
         var L = S.layout;
-        if (!c || !L || !S.view) {
-            return false;
-        }
-        var r = c.getBoundingClientRect();
-        var v = S.view;
-        return v.x + L.w * v.k > 40 && v.y + L.h * v.k > 40 && v.x < r.width - 40 && v.y < r.height - 40;
-    }
-
-    /* the whole map in view (never bigger than life) */
-    function fitView(animate) {
-        var c = canvasEl();
-        var L = S.layout;
-        if (!c || !L) {
+        if (!box || !world || !L || S.mobile) {
             return;
         }
-        var r = c.getBoundingClientRect();
-        if (!r.width || !r.height) {
-            return;
-        }
-        var k = Math.max(ZOOM_MIN, Math.min(1, (r.width - 32) / L.w, (r.height - 32) / L.h));
-        S.view = { x: (r.width - L.w * k) / 2, y: Math.max(16, (r.height - L.h * k) / 2), k: k };
-        applyView(animate);
-    }
-
-    /* the first look: everything, unless that would be too small to read (a phone): then
-       readable, starting at the firewall */
-    function firstView() {
-        fitView(false);
-        var c = canvasEl();
-        var fw = S.layout && S.layout.nodes.filter(function (n) { return n.kind === 'fw'; })[0];
-        if (!S.view || S.view.k >= 0.55 || !c || !fw) {
-            return;
-        }
-        var r = c.getBoundingClientRect();
-        var k = 0.55;
-        S.view = { x: 16 - fw.x * k, y: r.height / 2 - (fw.y + NODE_H / 2) * k, k: k };
-        applyView(false);
-    }
-
-    function zoomAt(factor, cx, cy, animate) {
-        var v = S.view;
-        if (!v) {
-            return;
-        }
-        var k = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, v.k * factor));
-        S.view = { x: cx - (cx - v.x) * (k / v.k), y: cy - (cy - v.y) * (k / v.k), k: k };
-        applyView(animate);
-    }
-
-    function zoomCentre(factor) {
-        var r = canvasEl().getBoundingClientRect();
-        zoomAt(factor, r.width / 2, r.height / 2, true);
-    }
-
-    function bindCanvas() {
-        var c = canvasEl();
-        var pts = {};
-        var drag = null;
-        var pinch = null;
-        var count = function () { return Object.keys(pts).length; };
-        c.addEventListener('pointerdown', function (e) {
-            if (e.pointerType === 'mouse' && e.button !== 0) {
-                return;
-            }
-            if (e.target.closest && e.target.closest('button, input, select, a, textarea, [data-usn="panel"], [data-usn="zoom"]')) {
-                return;
-            }
-            pts[e.pointerId] = { x: e.clientX, y: e.clientY };
-            if (count() === 1) {
-                drag = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: S.view ? S.view.x : 0, vy: S.view ? S.view.y : 0, moved: false };
-            } else if (count() === 2) {
-                var p = Object.keys(pts).map(function (k) { return pts[k]; });
-                var r = c.getBoundingClientRect();
-                pinch = { d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, k: S.view.k, x: S.view.x, y: S.view.y,
-                    cx: (p[0].x + p[1].x) / 2 - r.left, cy: (p[0].y + p[1].y) / 2 - r.top };
-                drag = null;
-            }
-        });
-        c.addEventListener('pointermove', function (e) {
-            if (!pts[e.pointerId] || !S.view) {
-                return;
-            }
-            pts[e.pointerId] = { x: e.clientX, y: e.clientY };
-            if (pinch && count() === 2) {
-                var p = Object.keys(pts).map(function (k) { return pts[k]; });
-                var r = c.getBoundingClientRect();
-                var k = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, pinch.k * (Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) / pinch.d)));
-                var mx = (p[0].x + p[1].x) / 2 - r.left, my = (p[0].y + p[1].y) / 2 - r.top;
-                S.view = { x: mx - (pinch.cx - pinch.x) * (k / pinch.k), y: my - (pinch.cy - pinch.y) * (k / pinch.k), k: k };
-                S.suppressClick = true;
-                applyView(false);
-                return;
-            }
-            if (!drag || drag.id !== e.pointerId) {
-                return;
-            }
-            var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-            if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 5) {
-                return;
-            }
-            if (!drag.moved) {
-                drag.moved = true;
-                c.classList.add('is-panning');
-                try {
-                    c.setPointerCapture(e.pointerId);
-                } catch (err) { /* ignore */ }
-            }
-            S.view = { x: drag.vx + dx, y: drag.vy + dy, k: S.view.k };
-            applyView(false);
-        });
-        var end = function (e) {
-            if (!pts[e.pointerId]) {
-                return;
-            }
-            delete pts[e.pointerId];
-            if (drag && drag.moved) {
-                S.suppressClick = true;
-                setTimeout(function () { S.suppressClick = false; }, 0);
-            }
-            if (pinch) {
-                setTimeout(function () { S.suppressClick = false; }, 0);
-            }
-            if (!count()) {
-                drag = null;
-                pinch = null;
-                c.classList.remove('is-panning');
-            }
-        };
-        c.addEventListener('pointerup', end);
-        c.addEventListener('pointercancel', end);
-        c.addEventListener('wheel', function (e) {
-            if (!S.view) {
-                return;
-            }
-            e.preventDefault();
-            var r = c.getBoundingClientRect();
-            /* trackpad pinch arrives as ctrl+wheel with small steps */
-            zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX - r.left, e.clientY - r.top, false);
-        }, { passive: false });
-        c.addEventListener('keydown', function (e) {
-            if (e.target !== c) {
-                return;
-            }
-            var step = 60;
-            var v = S.view;
-            if (!v) {
-                return;
-            }
-            if (e.key === '+' || e.key === '=') {
-                zoomCentre(1.2);
-            } else if (e.key === '-' || e.key === '_') {
-                zoomCentre(1 / 1.2);
-            } else if (e.key === '0') {
-                fitView(true);
-            } else if (e.key.indexOf('Arrow') === 0) {
-                S.view = { x: v.x + (e.key === 'ArrowLeft' ? step : e.key === 'ArrowRight' ? -step : 0),
-                    y: v.y + (e.key === 'ArrowUp' ? step : e.key === 'ArrowDown' ? -step : 0), k: v.k };
-                applyView(true);
-            } else {
-                return;
-            }
-            e.preventDefault();
-        });
-        root.querySelector('[data-usn="zoom"]').addEventListener('click', function (e) {
-            var b = e.target.closest ? e.target.closest('button[data-usn-zoom]') : null;
-            if (!b) {
-                return;
-            }
-            var z = b.getAttribute('data-usn-zoom');
-            if (z === 'in') {
-                zoomCentre(1.25);
-            } else if (z === 'out') {
-                zoomCentre(1 / 1.25);
-            } else {
-                fitView(true);
-            }
-        });
+        var cw = box.clientWidth;
+        var k = Math.min(1, cw / L.w);
+        world.style.transform = k < 1 ? 'scale(' + k.toFixed(4) + ')' : '';
+        box.style.height = Math.ceil(L.h * k) + 'px';
     }
 
     function renderAll() {
@@ -1506,7 +1355,7 @@
                 }
             });
         }
-        var icon = kind === 'blocked' ? 'fa-lock' : kind === 'allowed' ? 'fa-lock-open' : 'fa-triangle-exclamation';
+        var icon = kind === 'blocked' ? 'fa-lock' : kind === 'allowed' ? 'fa-lock-open' : kind === 'info' ? 'fa-copy' : 'fa-triangle-exclamation';
         el.className = 'usn-toast is-' + kind;
         el.innerHTML = '<i class="fa ' + icon + '" aria-hidden="true"></i><span></span>' +
             (undoMac ? '<button type="button" data-usn-undo="' + esc(undoMac) + '">' + esc(t('undo', 'Undo')) + '</button>' : '');
@@ -1734,6 +1583,89 @@
         return html;
     }
 
+    /* the address of a page, as this GUI's own menu has it (so only what is installed and allowed) */
+    function menuLink(prefix) {
+        var a = document.querySelector('#mainmenu a[href^="' + prefix + '"]');
+        return a ? a.getAttribute('href') : '';
+    }
+
+    /* where in OPNsense to change things about this device: each says where it goes; what the
+       page needs (the MAC, the IP) is copied first */
+    function manageActions(d) {
+        var ip4 = d.ips.filter(function (i) { return i.indexOf(':') === -1; })[0] || '';
+        var ip = ip4 || d.ips[0] || '';
+        var host = (S.labels[d.mac] && S.labels[d.mac].name) || d.hostname || '';
+        var out = [];
+        var add = function (icon, title, where, href, copy, note) {
+            if (href) {
+                out.push({ icon: icon, title: title, where: where, href: href, copy: copy || '', note: note || '' });
+            }
+        };
+        var res = t('reserve', 'Give it a fixed IP address');
+        var resText = t('reserveText', 'Add a reservation with its MAC address');
+        if (menuLink('/ui/kea/')) {
+            add('fa-thumbtack', res, 'Services › Kea DHCP › Kea DHCPv4 › Reservations', menuLink('/ui/kea/dhcp/v4') && '/ui/kea/dhcp/v4#reservations', d.mac, resText);
+        }
+        if (menuLink('/ui/dnsmasq/')) {
+            add('fa-thumbtack', res, 'Services › Dnsmasq DNS & DHCP › Hosts', '/ui/dnsmasq/settings#hosts', d.mac, resText);
+        }
+        if (menuLink('/services_dhcp.php')) {
+            add('fa-thumbtack', res, 'Services › ISC DHCPv4 › ' + (d.ifname || 'LAN') + ' › static mapping',
+                '/services_dhcp_edit.php?if=' + encodeURIComponent(d.ifid || 'lan') + '&mac=' + encodeURIComponent(d.mac) +
+                (host ? '&hostname=' + encodeURIComponent(host.replace(/[^A-Za-z0-9-]/g, '-')) : ''), d.mac, resText);
+        }
+        add('fa-signature', t('dnsName', 'Give it a name in local DNS'), 'Services › Unbound DNS › Overrides', menuLink('/ui/unbound/overrides'), ip,
+            t('dnsText', 'Other devices then find it by name'));
+        add('fa-list-check', t('fwRules', 'Firewall rules for it'), 'Firewall › Rules', menuLink('/ui/firewall/filter') || menuLink('/firewall_rules.php'), ip,
+            t('fwText', 'Allow or block single ports or services'));
+        add('fa-gauge', t('shaper', 'Limit its speed'), 'Firewall › Shaper', menuLink('/ui/trafficshaper'), ip,
+            t('shaperText', 'A pipe and a rule with its address'));
+        add('fa-power-off', t('wol', 'Wake it up'), 'Services › Wake on LAN', menuLink('/ui/wol'), d.mac, t('wolText', 'Wake on LAN with its MAC address'));
+        add('fa-satellite-dish', t('ping', 'Ping it'), 'Interfaces › Diagnostics › Ping', menuLink('/ui/diagnostics/ping'), ip);
+        add('fa-route', t('trace', 'Trace the route to it'), 'Interfaces › Diagnostics › Trace Route', menuLink('/ui/diagnostics/traceroute'), ip);
+        add('fa-table-list', t('leases', 'DHCP leases'), 'Services › DHCP › Leases',
+            menuLink('/ui/kea/dhcp/leases4') || menuLink('/ui/dnsmasq/leases') || menuLink('/status_dhcp_leases.php'), d.mac);
+        add('fa-network-wired', t('arp', 'ARP table'), 'Interfaces › Diagnostics › ARP Table', menuLink('/ui/diagnostics/interface/arp'), d.mac);
+        return out;
+    }
+
+    function panelManage(d) {
+        var acts = manageActions(d);
+        S.manage = acts;
+        return '<p class="usn-hint usn-p-lead">' + esc(t('manageLead', 'Change this device in OPNsense. Each opens the right page in a new tab; what it needs is copied first.')) + '</p>' +
+            (acts.length ? '<div class="usn-acts">' + acts.map(function (a, i) {
+                return '<a class="usn-act" href="' + esc(a.href) + '" target="_blank" rel="noopener" data-usn-manage="' + i + '">' +
+                    '<span class="usn-act-icon"><i class="fa ' + a.icon + '" aria-hidden="true"></i></span>' +
+                    '<span class="usn-act-text"><b>' + esc(a.title) + '</b><small>' + esc(a.where) + '</small>' +
+                    (a.copy ? '<small class="usn-act-copy"><i class="fa fa-copy"></i> ' + esc(a.copy) + (a.note ? ' · ' + esc(a.note) : '') + '</small>' : '') +
+                    '</span><i class="fa fa-arrow-up-right-from-square usn-act-go" aria-hidden="true"></i></a>';
+            }).join('') + '</div>' : '<p>' + esc(t('noManage', 'Nothing to manage here with your privileges.')) + '</p>');
+    }
+
+    function copyText(text) {
+        if (!text) {
+            return Promise.resolve(false);
+        }
+        try {
+            if (navigator.clipboard && window.isSecureContext) {
+                return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return false; });
+            }
+        } catch (e) { /* fall through */ }
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = false;
+        try {
+            ok = document.execCommand('copy');
+        } catch (e) { /* ignore */ }
+        document.body.removeChild(ta);
+        return Promise.resolve(ok);
+    }
+
     /* the profiles (Shield privilege): asked once per opened device */
     function loadRules() {
         if (S.rulesLoading) {
@@ -1769,8 +1701,10 @@
         var k = iconKey(d);
         var up = parentOf(d.mac);
         var lt = linkType(d.mac, up && S.devices[up] ? up : '');
-        var tabs = [['overview', 'fa-eye', t('overview', 'Overview')], ['settings', 'fa-gear', t('settings', 'Settings')], ['rules', 'fa-shield-halved', t('rules', 'Rules')]];
-        var body = S.panelTab === 'settings' ? panelSettings(d) : S.panelTab === 'rules' ? panelRules(d) : panelOverview(d);
+        var tabs = [['overview', 'fa-eye', t('overview', 'Overview')], ['settings', 'fa-gear', t('settings', 'Settings')],
+            ['rules', 'fa-shield-halved', t('rules', 'Rules')], ['manage', 'fa-sliders', t('manage', 'Manage')]];
+        var body = S.panelTab === 'settings' ? panelSettings(d) : S.panelTab === 'rules' ? panelRules(d) :
+            S.panelTab === 'manage' ? panelManage(d) : panelOverview(d);
         var scroll = p.querySelector('.usn-p-body') ? p.querySelector('.usn-p-body').scrollTop : 0;
         p.innerHTML = '<header class="usn-p-head"><span class="usn-tile-icon"><i class="fa ' + ICONS[k] + '" aria-hidden="true"></i></span>' +
             '<span class="usn-p-title"><b id="usn-p-name">' + esc(label(d)) + '</b><small>' + esc(t('link_' + lt, LINK_NAMES[lt])) +
@@ -1780,6 +1714,10 @@
                 return '<button type="button" role="tab" data-usn-tab="' + x[0] + '" aria-selected="' + (S.panelTab === x[0]) + '"><i class="fa ' + x[1] + '"></i> ' + esc(x[2]) + '</button>';
             }).join('') + '</nav><div class="usn-p-body" role="tabpanel">' + body + '</div>';
         p.querySelector('.usn-p-body').scrollTop = force ? 0 : scroll;
+        /* below the page's own top bar, whatever theme draws it */
+        var bar = document.querySelector('.navbar-fixed-top, .page-head');
+        var top = bar && getComputedStyle(bar).position === 'fixed' ? Math.max(0, Math.round(bar.getBoundingClientRect().bottom)) : 0;
+        p.style.setProperty('--usn-top', top + 'px');
         p.classList.add('is-open');
         p.setAttribute('aria-hidden', 'false');
         p.setAttribute('aria-labelledby', 'usn-p-name');
@@ -1800,6 +1738,18 @@
         var p = panelEl();
         p.addEventListener('click', function (e) {
             e.stopPropagation();            // never a click on the canvas behind it
+            var m = e.target.closest ? e.target.closest('[data-usn-manage]') : null;
+            if (m) {                        // copy what the page needs; the link opens it
+                var a = (S.manage || [])[+m.getAttribute('data-usn-manage')];
+                if (a && a.copy) {
+                    copyText(a.copy).then(function (ok) {
+                        if (ok) {
+                            toast(a.copy + ' ' + t('copied', 'copied: paste it on the page that opened.'), 'info');
+                        }
+                    });
+                }
+                return;
+            }
             var b = e.target.closest ? e.target.closest('[data-usn-tab], [data-usn-act], [data-usn-goto], .usn-icon-opt') : null;
             if (!b) {
                 return;

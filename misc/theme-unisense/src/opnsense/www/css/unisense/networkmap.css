@@ -168,36 +168,36 @@
 }
 .usn-nw { white-space: nowrap; }
 
-/* ------------------------------------------------------------- the canvas
-   A topology read left to right (Internet -> firewall -> networks -> devices), laid out
-   by networkmap.js on a dotted canvas that pans and zooms. Every node has its own wire:
-   solid = cable, dashed = Wi-Fi, dotted = through the network (the firewall cannot tell). */
-.usn-canvas {
+/* --------------------------------------------------------------- the map
+   A fixed layout read left to right (Internet -> firewall -> devices), placed by
+   networkmap.js and scaled down only to fit narrower pages. Every device has its own wire:
+   solid = cable, dashed = Wi-Fi, dotted = through the network (the firewall cannot tell).
+   Phones get a vertical tree instead (.is-mobile). */
+.usn-topo {
   position: relative;
-  height: max(560px, calc(100vh - 300px));
+  min-height: 160px;
   overflow: hidden;
-  border: 1px solid var(--usn-line);
-  border-radius: var(--usn-radius);
-  background-color: color-mix(in srgb, var(--usn-surface-2) 70%, transparent);
-  background-image: radial-gradient(circle, color-mix(in srgb, var(--usn-text-3) 34%, transparent) 1px, transparent 1.3px);
-  background-size: 24px 24px;
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
+  padding: 0;
 }
-.usn-canvas:focus-visible { outline: 2px solid var(--usn-accent); outline-offset: 2px; }
-.usn-canvas.is-panning { cursor: grabbing; }
 .usn-world {
   position: absolute;
   top: 0;
   left: 0;
   transform-origin: 0 0;
-  will-change: transform;
 }
-.usn-world.is-gliding { transition: transform .32s cubic-bezier(.2, .8, .2, 1); }
 .usn-wires { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
 .usn-nodes { position: absolute; inset: 0; }
+.usn-group-head {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--usn-text-3);
+}
+.usn-group-head b { color: var(--usn-heading); font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; }
+.usn-group-head .usn-n-rate { position: static; }
 
 /* nodes: all the same small card */
 .usn-n,
@@ -216,6 +216,7 @@
   box-shadow: 0 1px 2px rgba(0, 0, 0, .12);
 }
 .usn-n { cursor: default; }
+.usn-tile { cursor: pointer; }
 .usn-n-icon,
 .usn-nodes .usn-tile-icon {
   display: inline-flex;
@@ -293,62 +294,58 @@
 .usn-link.is-wifi .usn-link-base { stroke-dasharray: 7 5; }
 .usn-link.is-net .usn-link-base { stroke-dasharray: 1.5 5; }
 .usn-link.is-selected .usn-link-base { stroke: var(--usn-accent); }
-.usn-wire-tag { fill: var(--usn-text-3); font-size: 10px; font-weight: 600; }
 
-/* zoom and legend */
-.usn-zoom {
-  position: absolute;
-  left: 14px;
-  bottom: 14px;
-  z-index: 3;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-}
-.usn-zoom-pair { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--usn-line); border-radius: 10px; background: var(--usn-surface); }
-.usn-zoom button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: 0;
-  background: var(--usn-surface);
-  color: var(--usn-text-2);
-  font-size: 13px;
-  cursor: pointer;
-}
-.usn-zoom > button { border: 1px solid var(--usn-line); border-radius: 10px; }
-.usn-zoom-pair button + button { border-top: 1px solid var(--usn-line); }
-.usn-zoom button:hover, .usn-zoom button:focus-visible { background: var(--usn-hover); color: var(--usn-accent); outline: none; }
+/* the key, under the map */
 .usn-legend {
-  position: absolute;
-  right: 16px;
-  bottom: 14px;
-  z-index: 3;
   display: flex;
-  gap: 16px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--usn-surface) 80%, transparent);
-  color: var(--usn-text-2);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 6px;
+  color: var(--usn-text-3);
   font-size: 12px;
-  pointer-events: none;
 }
 .usn-legend span { display: inline-flex; align-items: center; gap: 7px; }
 .usn-legend i { display: inline-block; width: 22px; height: 0; border-top: 2px solid var(--usn-text-3); }
 .usn-legend .is-wifi i { border-top-style: dashed; }
 .usn-legend .is-net i { border-top-style: dotted; }
 
+/* ------------------------------------------------------------- phones: a vertical tree */
+.usn-topo.is-mobile { overflow: visible; }
+.usn-topo.is-mobile .usn-world, .usn-topo.is-mobile .usn-nodes { position: static; transform: none; }
+.usn-topo.is-mobile .usn-wires { display: none; }
+.usn-mlist { display: flex; flex-direction: column; gap: 8px; }
+.usn-mlist .usn-n,
+.usn-mlist .usn-tile { position: relative; width: 100%; height: auto; min-height: 52px; padding: 8px 10px; }
+.usn-mlist .usn-n-rate,
+.usn-mlist .usn-tile-rate { position: static; flex: none; margin-left: auto; text-align: right; }
+.usn-mlist .usn-tile-rate .usn-rate, .usn-mlist .usn-n-rate .usn-rate { flex-direction: column; align-items: flex-end; gap: 0; }
+.usn-mlist .usn-lock { opacity: 1; }
+.usn-mlist .usn-fold { right: auto; left: 22px; top: auto; bottom: -9px; margin-top: 0; }
+.usn-mkids { display: flex; flex-direction: column; gap: 8px; margin-left: 14px; padding: 8px 0 0 16px; border-left: 2px solid var(--usn-line); }
+.usn-mroot { padding-top: 0; }
+.usn-mb { position: relative; display: flex; flex-direction: column; }
+/* the tick from the line to each card, drawn by kind */
+.usn-mkids > .usn-mb::before {
+  content: '';
+  position: absolute;
+  top: 26px;
+  left: -16px;
+  width: 14px;
+  border-top: 2px solid var(--usn-line);
+}
+.usn-mkids > .usn-mb.is-wifi::before { border-top-style: dashed; border-top-color: var(--usn-text-3); }
+.usn-mkids > .usn-mb.is-net::before { border-top-style: dotted; border-top-color: var(--usn-text-3); }
+.usn-mkids > .usn-mb.is-blocked::before { border-top: 2px dashed var(--usn-crit-text); }
+.usn-mlist .usn-group-head { position: static; flex-wrap: wrap; padding: 6px 0 0; white-space: normal; }
+
 /* ------------------------------------------------------------- device panel */
 .usn-panel {
-  position: absolute;
-  top: 0;
+  position: fixed;
+  top: var(--usn-top, 56px);       /* under the page's top bar */
   right: 0;
   bottom: 0;
-  z-index: 5;
+  z-index: 1045;
   display: flex;
   flex-direction: column;
   width: min(400px, 100%);
@@ -412,8 +409,7 @@
 .usn-p-list small { display: block; color: var(--usn-text-3); }
 
 @media (max-width: 767px) {
-  .usn-canvas { height: 64vh; }
-  .usn-legend { right: 10px; bottom: 10px; gap: 10px; font-size: 11px; }
+  .usn-legend { justify-content: flex-start; gap: 6px 12px; font-size: 11px; }
   .usn-legend i { width: 16px; }
   /* the panel becomes a sheet from the bottom */
   .usn-panel {
@@ -432,7 +428,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .usn-world.is-gliding, .usn-panel, .usn-panel.is-open { transition: none; }
+  .usn-panel, .usn-panel.is-open { transition: none; }
 }
 
 /* ---------------------------------------------------------- connectors */
@@ -827,3 +823,17 @@
 .usn-through-opt span { display: flex; flex-direction: column; min-width: 0; }
 .usn-through-opt b { color: var(--usn-heading); font-weight: 600; }
 .usn-through-opt small { color: var(--usn-text-3); font-size: 11.5px; }
+
+/* Manage: where in OPNsense to change this device */
+.usn-p-lead { margin: 0 0 12px; }
+.usn-acts { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--usn-line); border-radius: 12px; }
+.usn-act { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-top: 1px solid var(--usn-line); color: var(--usn-heading); text-decoration: none; }
+.usn-act:first-child { border-top: 0; }
+.usn-act:hover, .usn-act:focus-visible { background: var(--usn-hover); color: var(--usn-heading); text-decoration: none; outline: none; }
+.usn-act-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 9px; background: var(--usn-accent-soft); color: var(--usn-accent); }
+.usn-act-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
+.usn-act-text b { font-weight: 600; }
+.usn-act-text small { color: var(--usn-text-3); font-size: 11.5px; overflow-wrap: anywhere; }
+.usn-act-copy { color: var(--usn-text-2) !important; }
+.usn-act-go { flex: none; color: var(--usn-text-3); font-size: 12px; }
+.usn-toast.is-info .fa { color: var(--usn-accent); }
