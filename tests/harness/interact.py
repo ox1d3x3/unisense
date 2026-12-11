@@ -202,8 +202,8 @@ def main():
                      net: q('[data-usn-wire="dev:00:11:32:aa:bb:cc"]').classList.contains('is-net'),
                      legend: document.querySelectorAll('.usn-legend span').length,
                      grid: getComputedStyle(q('[data-usn="topo"]')).backgroundImage,
-                     fits: r(q('[data-usn="world"]')).right <= r(q('[data-usn="topo"]')).right + 1,
-                     tall: Math.abs(r(q('[data-usn="topo"]')).height - r(q('[data-usn="world"]')).height) < 2 };
+                     inView: tiles.every(t => { const a = r(t), c = r(q('[data-usn="topo"]'));
+                        return a.left >= c.left && a.right <= c.right && a.top >= c.top && a.bottom <= c.bottom; }) };
         })()""")
         check(geo['chain'] and geo['boxes'] == 2, f'Internet, then the firewall, then the devices: no box per network {geo["boxes"]}')
         check('100.64.12.34' in geo['inet'] and '192.168.1.1/24' in geo['fwText'] and '100.64.12.34' not in geo['fwText'],
@@ -213,13 +213,28 @@ def main():
               f"a wire for every device, each with a download and an upload lane ({geo['links']})")
         check(geo['apRight'], 'devices connected through the access point hang off it, to its right')
         check(geo['wifi'] and geo['net'] and geo['legend'] == 3, 'wires drawn by kind: Wi-Fi under the access point, dotted otherwise; a key')
-        check(geo['grid'] == 'none' and geo['fits'] and geo['tall'], 'a fixed layout: no grid, fits the page width, the page grows with it')
-        check(pg.locator('[data-usn-zoom]').count() == 0 and pg.locator('.usn-canvas').count() == 0, 'no canvas to drag or zoom')
-        pg.set_viewport_size({'width': 1100, 'height': 1000}); pg.wait_for_timeout(500)
-        check(pg.evaluate("""(() => { const r = e => e.getBoundingClientRect();
-            return r(document.querySelector('[data-usn="world"]')).right <= r(document.querySelector('[data-usn="topo"]')).right + 1 &&
-                   document.querySelector('[data-usn="world"]').style.transform.indexOf('scale') !== -1; })()"""), 'a narrower page scales it down to fit')
-        pg.set_viewport_size({'width': 1440, 'height': 1000}); pg.wait_for_timeout(500)
+        check(geo['grid'] == 'none' and geo['inView'], 'a plain canvas (no grid); the first view shows everything')
+        # pan, zoom, fit, remembered
+        tf = lambda: pg.evaluate("document.querySelector('[data-usn=world]').style.transform")
+        t0 = tf()
+        cb = pg.locator('[data-usn="topo"]').bounding_box()
+        pg.mouse.move(cb['x'] + 60, cb['y'] + 40); pg.mouse.down(); pg.mouse.move(cb['x'] + 200, cb['y'] + 120, steps=6); pg.mouse.up()
+        pg.wait_for_timeout(100)
+        check(tf() != t0 and pg.locator('.usn-panel.is-open').count() == 0, 'drag the empty canvas to move the map (no click)')
+        k0 = pg.evaluate("UniSenseNetworkMap.state.view.k")
+        pg.mouse.move(cb['x'] + cb['width'] / 2, cb['y'] + cb['height'] / 2); pg.mouse.wheel(0, -200); pg.wait_for_timeout(150)
+        k1 = pg.evaluate("UniSenseNetworkMap.state.view.k")
+        check(k1 > k0 * 1.2, f'scroll zooms ({k0:.2f} -> {k1:.2f})')
+        pg.click('[data-usn-zoom="in"]'); pg.wait_for_timeout(400)
+        check(pg.evaluate("UniSenseNetworkMap.state.view.k") > k1, 'the + button zooms in')
+        pg.wait_for_timeout(500)
+        saved = pg.evaluate("JSON.parse(localStorage.getItem('unisense.netmap.view2'))")
+        pg.reload(); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(600)
+        check(abs(pg.evaluate("UniSenseNetworkMap.state.view.k") - saved['k']) < 0.001, 'the view is remembered')
+        pg.click('[data-usn-zoom="fit"]'); pg.wait_for_timeout(500)
+        check(pg.evaluate("""(() => { const c = document.querySelector('[data-usn="topo"]').getBoundingClientRect();
+            return [...document.querySelectorAll('.usn-tile')].every(t => { const a = t.getBoundingClientRect();
+                return a.left >= c.left && a.right <= c.right && a.top >= c.top && a.bottom <= c.bottom; }); })()"""), 'the centre button shows everything again')
         # fold
         pg.click('[data-usn-fold="dev:b4:fb:e4:12:34:56"]'); pg.wait_for_timeout(300)
         check(pg.locator('[data-mac="3c:5a:b4:77:88:99"]').count() == 0 and '2' in pg.inner_text('[data-usn-fold="dev:b4:fb:e4:12:34:56"]'),

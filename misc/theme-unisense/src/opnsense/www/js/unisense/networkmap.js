@@ -230,6 +230,9 @@
         collapsed: {},      // node id -> true: its connected devices folded away
         layout: null,
         mobile: false,      // the phone view (a vertical tree)
+        view: null,         // {x, y, k}: where the map is panned and zoomed to
+        viewReady: false,
+        suppressClick: false,
         selected: null,     // the device whose panel is open
         panelTab: 'overview',
         panelMsg: '',
@@ -243,6 +246,10 @@
         }
         if (typeof pref.live === 'boolean') {
             S.live = pref.live;
+        }
+        var view = JSON.parse(window.localStorage.getItem('unisense.netmap.view2') || 'null');
+        if (view && isFinite(view.x) && isFinite(view.y) && isFinite(view.k) && view.k >= 0.3 && view.k <= 2) {
+            S.view = { x: +view.x, y: +view.y, k: +view.k };
         }
         if (pref.collapsed && typeof pref.collapsed === 'object') {
             Object.keys(pref.collapsed).forEach(function (k) {
@@ -648,9 +655,14 @@
             '  </div>' +
             '</div>' +
             '<div class="usn-stats" data-usn="stats"></div>' +
-            '<div class="usn-topo" data-usn="topo">' +
+            '<div class="usn-topo" data-usn="topo" tabindex="0" role="group" aria-label="' + esc(t('mapLabel', 'Network map: drag to move, scroll to zoom')) + '">' +
             '  <div class="usn-world" data-usn="world"><svg class="usn-wires" data-usn="wires" aria-hidden="true"></svg>' +
             '    <div class="usn-nodes" data-usn="map"></div></div>' +
+            '  <div class="usn-zoom" data-usn="zoom">' +
+            '    <button type="button" data-usn-zoom="fit" title="' + esc(t('fit', 'Show everything')) + '" aria-label="' + esc(t('fit', 'Show everything')) + '"><i class="fa fa-crosshairs"></i></button>' +
+            '    <span class="usn-zoom-pair"><button type="button" data-usn-zoom="in" title="' + esc(t('zoomIn', 'Zoom in')) + '" aria-label="' + esc(t('zoomIn', 'Zoom in')) + '"><i class="fa fa-plus"></i></button>' +
+            '    <button type="button" data-usn-zoom="out" title="' + esc(t('zoomOut', 'Zoom out')) + '" aria-label="' + esc(t('zoomOut', 'Zoom out')) + '"><i class="fa fa-minus"></i></button></span>' +
+            '  </div>' +
             '</div>' +
             '<div class="usn-legend" aria-hidden="true">' +
             '  <span class="is-cable"><i></i>' + esc(t('link_cable', 'Cable')) + '</span>' +
@@ -695,7 +707,12 @@
             }
         });
         root.querySelector('[data-usn="topo"]').addEventListener('click', function (e) {
-            if (!root.contains(e.target)) {
+            if (S.suppressClick) {          // the end of a drag, not a click
+                S.suppressClick = false;
+                e.stopPropagation();
+                return;
+            }
+            if (!root.contains(e.target) || (e.target.closest && e.target.closest('[data-usn="zoom"]'))) {
                 return;
             }
             var lock = e.target.closest ? e.target.closest('[data-usn-block]') : null;
@@ -722,6 +739,7 @@
                 openDevice(hitTile.getAttribute('data-mac'));
             }
         });
+        bindCanvas();
         bindPanel();
         /* a click anywhere else closes the panel */
         document.addEventListener('click', function (e) {
@@ -732,7 +750,11 @@
             }
         });
         if (window.ResizeObserver) {         // the page got narrower or wider (sidebar folded)
-            new ResizeObserver(function () { fitWidth(); }).observe(root.querySelector('[data-usn="topo"]'));
+            new ResizeObserver(function () {
+                if (!S.mobile && S.view && !viewShowsSomething()) {
+                    fitView(false);
+                }
+            }).observe(root.querySelector('[data-usn="topo"]'));
         }
         var resizeTimer = null;
         window.addEventListener('resize', function () {
@@ -740,8 +762,6 @@
             resizeTimer = setTimeout(function () {
                 if (isMobile() !== S.mobile) {
                     renderMap();            // phone <-> desktop: the other view
-                } else {
-                    fitWidth();
                 }
             }, 120);
         });
@@ -952,10 +972,11 @@
      * (your networks' gateway) -> its devices; a device connected through another one (an
      * access point, a switch: "Connected via", set in its panel) hangs off that one. Every
      * device has its own wire. With devices on more than one network they come in groups,
-     * each under a small heading. A fixed layout that fits the page width; phones get a
-     * vertical tree instead.
+     * each under a small heading. Drawn on a plain canvas that pans (drag) and zooms (wheel,
+     * pinch, buttons), so a big network still has room; phones get a vertical tree instead.
      */
     var NODE_W = 204, NODE_H = 46, COL = 280, ROW = 66, HEAD = 0.62, PAD = 28;
+    var ZOOM_MIN = 0.3, ZOOM_MAX = 2;
 
     function parentOf(mac) {
         var l = S.labels[mac];
@@ -1268,7 +1289,7 @@
         if (S.failed) {
             setHtml(map, '<div class="alert alert-warning">' + esc(t('error', 'Could not load network data.')) + '</div>');
             wires.innerHTML = '';
-            world.style.width = world.style.height = box.style.height = '';
+            world.style.width = world.style.height = '';
             world.style.transform = '';
             return;
         }
@@ -1285,8 +1306,9 @@
             S.layout = null;
             wires.innerHTML = '';
             wires.__usnSig = '';
-            world.style.width = world.style.height = box.style.height = '';
+            world.style.width = world.style.height = '';
             world.style.transform = '';
+            S.viewReady = false;            // back on a wide screen: look again
             changed = setHtml(map, mobileHtml(top) + empty);
         } else {
             var L = layoutTree(top);
@@ -1304,7 +1326,16 @@
                 wires.innerHTML = w;
             }
             changed = setHtml(map, html + (empty ? '<div class="usn-n-msg" style="left:' + (PAD + 2 * COL) + 'px;top:' + PAD + 'px">' + empty + '</div>' : ''));
-            fitWidth();
+            if (!S.viewReady && S.loaded) {
+                S.viewReady = true;
+                if (!S.view || !viewShowsSomething()) {
+                    firstView();
+                } else {
+                    applyView(false);
+                }
+            } else {
+                applyView(false);
+            }
         }
         if (changed && focused) {
             var again = map.querySelector('[data-mac="' + focused.replace(/"/g, '') + '"]');
@@ -1315,18 +1346,208 @@
         updateRates();
     }
 
-    /* the layout keeps its size; it is only scaled down to fit narrower pages */
-    function fitWidth() {
-        var box = root.querySelector('[data-usn="topo"]');
+    /* --------------------------------------------------- pan and zoom */
+    function canvasEl() {
+        return root.querySelector('[data-usn="topo"]');
+    }
+
+    function applyView(animate) {
+        var c = canvasEl();
         var world = root.querySelector('[data-usn="world"]');
-        var L = S.layout;
-        if (!box || !world || !L || S.mobile) {
+        if (!c || !world || !S.view || S.mobile) {
             return;
         }
-        var cw = box.clientWidth;
-        var k = Math.min(1, cw / L.w);
-        world.style.transform = k < 1 ? 'scale(' + k.toFixed(4) + ')' : '';
-        box.style.height = Math.ceil(L.h * k) + 'px';
+        var v = S.view;
+        world.classList.toggle('is-gliding', !!animate && !reduceMotion());
+        world.style.transform = 'translate(' + v.x.toFixed(1) + 'px,' + v.y.toFixed(1) + 'px) scale(' + v.k.toFixed(4) + ')';
+        clearTimeout(S.viewSave);
+        S.viewSave = setTimeout(function () {
+            try {
+                window.localStorage.setItem('unisense.netmap.view2', JSON.stringify(S.view));
+            } catch (e) { /* ignore */ }
+        }, 400);
+    }
+
+    function viewShowsSomething() {
+        var c = canvasEl();
+        var L = S.layout;
+        if (!c || !L || !S.view) {
+            return false;
+        }
+        var r = c.getBoundingClientRect();
+        var v = S.view;
+        return v.x + L.w * v.k > 40 && v.y + L.h * v.k > 40 && v.x < r.width - 40 && v.y < r.height - 40;
+    }
+
+    /* the whole map in view (never bigger than life) */
+    function fitView(animate) {
+        var c = canvasEl();
+        var L = S.layout;
+        if (!c || !L) {
+            return;
+        }
+        var r = c.getBoundingClientRect();
+        if (!r.width || !r.height) {
+            return;
+        }
+        var k = Math.max(ZOOM_MIN, Math.min(1, (r.width - 32) / L.w, (r.height - 32) / L.h));
+        S.view = { x: (r.width - L.w * k) / 2, y: Math.max(16, (r.height - L.h * k) / 2), k: k };
+        applyView(animate);
+    }
+
+    /* the first look: everything, unless that would be too small to read (a phone): then
+       readable, starting at the firewall */
+    function firstView() {
+        fitView(false);
+        var c = canvasEl();
+        var fw = S.layout && S.layout.nodes.filter(function (n) { return n.kind === 'fw'; })[0];
+        if (!S.view || S.view.k >= 0.55 || !c || !fw) {
+            return;
+        }
+        var r = c.getBoundingClientRect();
+        var k = 0.55;
+        S.view = { x: 16 - fw.x * k, y: r.height / 2 - (fw.y + NODE_H / 2) * k, k: k };
+        applyView(false);
+    }
+
+    function zoomAt(factor, cx, cy, animate) {
+        var v = S.view;
+        if (!v) {
+            return;
+        }
+        var k = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, v.k * factor));
+        S.view = { x: cx - (cx - v.x) * (k / v.k), y: cy - (cy - v.y) * (k / v.k), k: k };
+        applyView(animate);
+    }
+
+    function zoomCentre(factor) {
+        var r = canvasEl().getBoundingClientRect();
+        zoomAt(factor, r.width / 2, r.height / 2, true);
+    }
+
+    function bindCanvas() {
+        var c = canvasEl();
+        var pts = {};
+        var drag = null;
+        var pinch = null;
+        var count = function () { return Object.keys(pts).length; };
+        c.addEventListener('pointerdown', function (e) {
+            if (S.mobile || (e.pointerType === 'mouse' && e.button !== 0)) {
+                return;
+            }
+            if (e.target.closest && e.target.closest('button, input, select, a, textarea, [data-usn="panel"], [data-usn="zoom"]')) {
+                return;
+            }
+            pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+            if (count() === 1) {
+                drag = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: S.view ? S.view.x : 0, vy: S.view ? S.view.y : 0, moved: false };
+            } else if (count() === 2) {
+                var p = Object.keys(pts).map(function (k) { return pts[k]; });
+                var r = c.getBoundingClientRect();
+                pinch = { d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, k: S.view.k, x: S.view.x, y: S.view.y,
+                    cx: (p[0].x + p[1].x) / 2 - r.left, cy: (p[0].y + p[1].y) / 2 - r.top };
+                drag = null;
+            }
+        });
+        c.addEventListener('pointermove', function (e) {
+            if (!pts[e.pointerId] || !S.view) {
+                return;
+            }
+            pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+            if (pinch && count() === 2) {
+                var p = Object.keys(pts).map(function (k) { return pts[k]; });
+                var r = c.getBoundingClientRect();
+                var k = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, pinch.k * (Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) / pinch.d)));
+                var mx = (p[0].x + p[1].x) / 2 - r.left, my = (p[0].y + p[1].y) / 2 - r.top;
+                S.view = { x: mx - (pinch.cx - pinch.x) * (k / pinch.k), y: my - (pinch.cy - pinch.y) * (k / pinch.k), k: k };
+                S.suppressClick = true;
+                applyView(false);
+                return;
+            }
+            if (!drag || drag.id !== e.pointerId) {
+                return;
+            }
+            var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+            if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 5) {
+                return;
+            }
+            if (!drag.moved) {
+                drag.moved = true;
+                c.classList.add('is-panning');
+                try {
+                    c.setPointerCapture(e.pointerId);
+                } catch (err) { /* ignore */ }
+            }
+            S.view = { x: drag.vx + dx, y: drag.vy + dy, k: S.view.k };
+            applyView(false);
+        });
+        var end = function (e) {
+            if (!pts[e.pointerId]) {
+                return;
+            }
+            delete pts[e.pointerId];
+            if (drag && drag.moved) {
+                S.suppressClick = true;
+                setTimeout(function () { S.suppressClick = false; }, 0);
+            }
+            if (pinch) {
+                setTimeout(function () { S.suppressClick = false; }, 0);
+            }
+            if (!count()) {
+                drag = null;
+                pinch = null;
+                c.classList.remove('is-panning');
+            }
+        };
+        c.addEventListener('pointerup', end);
+        c.addEventListener('pointercancel', end);
+        c.addEventListener('wheel', function (e) {
+            if (!S.view || S.mobile) {
+                return;
+            }
+            e.preventDefault();
+            var r = c.getBoundingClientRect();
+            /* trackpad pinch arrives as ctrl+wheel with small steps */
+            zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX - r.left, e.clientY - r.top, false);
+        }, { passive: false });
+        c.addEventListener('keydown', function (e) {
+            if (e.target !== c || S.mobile) {
+                return;
+            }
+            var step = 60;
+            var v = S.view;
+            if (!v) {
+                return;
+            }
+            if (e.key === '+' || e.key === '=') {
+                zoomCentre(1.2);
+            } else if (e.key === '-' || e.key === '_') {
+                zoomCentre(1 / 1.2);
+            } else if (e.key === '0') {
+                fitView(true);
+            } else if (e.key.indexOf('Arrow') === 0) {
+                S.view = { x: v.x + (e.key === 'ArrowLeft' ? step : e.key === 'ArrowRight' ? -step : 0),
+                    y: v.y + (e.key === 'ArrowUp' ? step : e.key === 'ArrowDown' ? -step : 0), k: v.k };
+                applyView(true);
+            } else {
+                return;
+            }
+            e.preventDefault();
+        });
+        root.querySelector('[data-usn="zoom"]').addEventListener('click', function (e) {
+            var b = e.target.closest ? e.target.closest('button[data-usn-zoom]') : null;
+            if (!b) {
+                return;
+            }
+            var z = b.getAttribute('data-usn-zoom');
+            if (z === 'in') {
+                zoomCentre(1.25);
+            } else if (z === 'out') {
+                zoomCentre(1 / 1.25);
+            } else {
+                fitView(true);
+            }
+        });
     }
 
     function renderAll() {

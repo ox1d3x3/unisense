@@ -33,6 +33,11 @@ or email.
 Plugin Changelog
 ================
 
+1.12
+
+* Network Map: the firewall as your networks' gateway, groups per network, no grid
+* Network Map: a vertical tree on phones, and Manage (the right OPNsense page per device)
+
 1.11
 
 * Network Map: a live topology canvas (pan, zoom, fold), every device its own wire

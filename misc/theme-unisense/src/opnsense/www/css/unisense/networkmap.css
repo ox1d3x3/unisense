@@ -169,22 +169,40 @@
 .usn-nw { white-space: nowrap; }
 
 /* --------------------------------------------------------------- the map
-   A fixed layout read left to right (Internet -> firewall -> devices), placed by
-   networkmap.js and scaled down only to fit narrower pages. Every device has its own wire:
-   solid = cable, dashed = Wi-Fi, dotted = through the network (the firewall cannot tell).
-   Phones get a vertical tree instead (.is-mobile). */
+   Read left to right (Internet -> firewall -> devices), placed by networkmap.js on a plain
+   canvas that pans and zooms, so a big network still has room. Every device has its own
+   wire: solid = cable, dashed = Wi-Fi, dotted = through the network (the firewall cannot
+   tell). Phones get a vertical tree instead (.is-mobile). */
 .usn-topo {
   position: relative;
-  min-height: 160px;
+  height: max(560px, calc(100vh - 300px));
   overflow: hidden;
-  padding: 0;
+  border: 1px solid var(--usn-line);
+  border-radius: var(--usn-radius);
+  background: color-mix(in srgb, var(--usn-surface-2) 60%, transparent);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
+.usn-topo:focus-visible { outline: 2px solid var(--usn-accent); outline-offset: 2px; }
+.usn-topo.is-panning { cursor: grabbing; }
 .usn-world {
   position: absolute;
   top: 0;
   left: 0;
   transform-origin: 0 0;
+  will-change: transform;
 }
+.usn-world.is-gliding { transition: transform .32s cubic-bezier(.2, .8, .2, 1); }
+
+/* zoom buttons, bottom left */
+.usn-zoom { position: absolute; left: 14px; bottom: 14px; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.usn-zoom-pair { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--usn-line); border-radius: 10px; background: var(--usn-surface); }
+.usn-zoom button { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; background: var(--usn-surface); color: var(--usn-text-2); font-size: 13px; cursor: pointer; }
+.usn-zoom > button { border: 1px solid var(--usn-line); border-radius: 10px; }
+.usn-zoom-pair button + button { border-top: 1px solid var(--usn-line); }
+.usn-zoom button:hover, .usn-zoom button:focus-visible { background: var(--usn-hover); color: var(--usn-accent); outline: none; }
 .usn-wires { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
 .usn-nodes { position: absolute; inset: 0; }
 .usn-group-head {
@@ -311,7 +329,8 @@
 .usn-legend .is-net i { border-top-style: dotted; }
 
 /* ------------------------------------------------------------- phones: a vertical tree */
-.usn-topo.is-mobile { overflow: visible; }
+.usn-topo.is-mobile { height: auto; overflow: visible; border: 0; background: none; cursor: auto; touch-action: auto; user-select: auto; -webkit-user-select: auto; }
+.usn-topo.is-mobile .usn-zoom { display: none; }
 .usn-topo.is-mobile .usn-world, .usn-topo.is-mobile .usn-nodes { position: static; transform: none; }
 .usn-topo.is-mobile .usn-wires { display: none; }
 .usn-mlist { display: flex; flex-direction: column; gap: 8px; }
@@ -428,7 +447,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .usn-panel, .usn-panel.is-open { transition: none; }
+  .usn-world.is-gliding, .usn-panel, .usn-panel.is-open { transition: none; }
 }
 
 /* ---------------------------------------------------------- connectors */
