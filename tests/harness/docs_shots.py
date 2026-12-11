@@ -33,7 +33,7 @@ def main():
         pg.goto(f'{base}/{page}.html' + ('#' + frag if frag else ''))
         pg.wait_for_timeout(wait)
         # never publish an empty page: wait for what each page is about, and stop if it never came
-        must = {'dashboard': '.grid-stack-item', 'networkmap': '.usn-netcard',
+        must = {'dashboard': '.grid-stack-item', 'networkmap': '.usn-n-net',
                 'trafficmap': 'svg path', 'shield': '.utm-stat-value'}.get(page)
         if must and frag not in ('privacy', 'requests', 'profiles'):
             try:
@@ -82,7 +82,7 @@ def main():
         shot(b, 'networkmap-dark', 'networkmap', 'dark', wait=7000)
         shot(b, 'networkmap-light', 'networkmap', 'light', wait=7000)
         shot(b, 'networkmap-device', 'networkmap', 'light', wait=2500,
-             action=lambda pg: (pg.click('[data-mac="7c:2e:0d:de:ad:01"]'), pg.wait_for_timeout(700)))
+             action=lambda pg: (pg.locator('[data-mac="3c:5a:b4:77:88:99"]').dispatch_event('click'), pg.wait_for_timeout(700)))
         shot(b, 'sidebar-collapsed', 'cron', 'dark', init="localStorage.setItem('toggle_sidebar_preset','1');", action=flyout)
         shot(b, 'dialog-light', 'cron', 'light', action=dialog)
         shot(b, 'legacy-dark', 'legacy', 'dark')

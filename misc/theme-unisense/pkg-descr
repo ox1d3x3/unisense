@@ -33,6 +33,11 @@ or email.
 Plugin Changelog
 ================
 
+1.11
+
+* Network Map: a live topology canvas (pan, zoom, fold), every device its own wire
+* Network Map: connected via, cable or Wi-Fi, and a device side panel
+
 1.10
 
 * Network Map: block or allow any device with one click

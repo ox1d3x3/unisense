@@ -113,9 +113,9 @@ cat > "$S/model.php" <<'PHP'
 <?php
 require_once('script/load_phalcon.php');
 $m = new \OPNsense\Unisense\NetworkMap();
-$check = function ($mac, $name, $icon, $parent = '') use ($m) {
+$check = function ($mac, $name, $icon, $parent = '', $link = '') use ($m) {
     $d = $m->devices->device->Add();
-    $d->setNodes(['mac' => $mac, 'name' => $name, 'icon' => $icon, 'parent' => $parent]);
+    $d->setNodes(['mac' => $mac, 'name' => $name, 'icon' => $icon, 'parent' => $parent, 'link' => $link]);
     $n = count($m->performValidation());
     $m->devices->device->del($d->getAttributes()['uuid']);
     return $n === 0 ? 'valid' : 'invalid';
@@ -126,6 +126,8 @@ echo $check('aa:bb:cc:dd:ee:03', 'NAS', 'rocket'), "\n";
 echo $check('not-a-mac', 'x', 'auto'), "\n";
 echo $check('aa:bb:cc:dd:ee:05', '', '', 'aa:bb:cc:dd:ee:09'), "\n";
 echo $check('aa:bb:cc:dd:ee:06', '', '', 'nope'), "\n";
+echo $check('aa:bb:cc:dd:ee:07', '', '', '', 'wifi'), "\n";
+echo $check('aa:bb:cc:dd:ee:08', '', '', '', 'fibre'), "\n";
 $d = $m->devices->device->Add();
 $d->setNodes(['mac' => 'aa:bb:cc:dd:ee:04', 'name' => 'Kitchen speaker', 'icon' => 'speaker', 'parent' => 'aa:bb:cc:dd:ee:09']);
 $m->serializeToConfig();
@@ -138,6 +140,7 @@ t "HTML in a name is rejected" '[ "$(printf "%s\n" "$out" | sed -n 2p)" = invali
 t "unknown icon is rejected" '[ "$(printf "%s\n" "$out" | sed -n 3p)" = invalid ]'
 t "bad MAC is rejected" '[ "$(printf "%s\n" "$out" | sed -n 4p)" = invalid ]'
 t "connected via: a MAC address (no name or icon needed)" '[ "$(printf "%s\n" "$out" | sed -n 5p)" = valid ] && [ "$(printf "%s\n" "$out" | sed -n 6p)" = invalid ]' show
+t "link: cable, Wi-Fi or guessed" '[ "$(printf "%s\n" "$out" | sed -n 7p)" = valid ] && [ "$(printf "%s\n" "$out" | sed -n 8p)" = invalid ]' show
 t "device saved to config" 'grep -q "Kitchen speaker" /conf/config.xml && grep -q "<parent>aa:bb:cc:dd:ee:09</parent>" /conf/config.xml'
 
 echo "Shield (real Alias / Filter models)"

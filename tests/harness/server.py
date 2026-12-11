@@ -208,8 +208,8 @@ MOCKS = {
 
 
 LABELS = {   # two devices drawn under the access point they connect through
-    'a0000000-0000-4000-8000-000000000001': {'mac': '3c:5a:b4:77:88:99', 'name': '', 'icon': '', 'parent': 'b4:fb:e4:12:34:56'},
-    'a0000000-0000-4000-8000-000000000002': {'mac': 'a4:83:e7:11:22:33', 'name': '', 'icon': '', 'parent': 'b4:fb:e4:12:34:56'},
+    'a0000000-0000-4000-8000-000000000001': {'mac': '3c:5a:b4:77:88:99', 'name': '', 'icon': '', 'parent': 'b4:fb:e4:12:34:56', 'link': ''},
+    'a0000000-0000-4000-8000-000000000002': {'mac': 'a4:83:e7:11:22:33', 'name': '', 'icon': '', 'parent': 'b4:fb:e4:12:34:56', 'link': ''},
 }
 NAME_RE = re.compile(r'^[^\x00-\x1f\x7f<>]{0,64}$')
 ICON_RE = re.compile(r'^(|auto|laptop|desktop|mobile|tablet|tv|game|server|nas|printer|camera|ap|switch|router|iot|speaker|watch|car|other)$')
@@ -230,6 +230,8 @@ def validate_label(dev, own_uuid):
         errs['device.icon'] = 'Unknown icon.'
     if dev.get('parent') and not re.match(r'^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$', str(dev['parent'])):
         errs['device.parent'] = 'Choose a device from this network.'
+    if str(dev.get('link', '')) not in ('', 'cable', 'wifi'):
+        errs['device.link'] = 'Choose cable or Wi-Fi.'
     return errs
 
 
@@ -348,7 +350,7 @@ class Handler(SimpleHTTPRequestHandler):
             if name == 'set_device' and uid not in LABELS:
                 return self._json({'result': 'failed'})
             LABELS[uid] = {'mac': dev['mac'].lower(), 'name': dev.get('name', ''), 'icon': dev.get('icon', ''),
-                           'parent': str(dev.get('parent', '')).lower()}
+                           'parent': str(dev.get('parent', '')).lower(), 'link': str(dev.get('link', ''))}
             return self._json({'result': 'saved', 'uuid': uid} if name == 'add_device' else {'result': 'saved'})
         if name == 'del_device':
             if arg in LABELS:

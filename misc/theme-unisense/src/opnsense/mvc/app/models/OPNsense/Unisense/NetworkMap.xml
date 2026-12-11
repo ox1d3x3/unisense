@@ -1,7 +1,7 @@
 <model>
     <mount>//OPNsense/unisense/networkmap</mount>
     <version>1.1.0</version>
-    <description>UniSense network map device labels (name, icon, connected through)</description>
+    <description>UniSense network map device labels (name, icon, connected through, link)</description>
     <items>
         <devices>
             <device type="ArrayField">
@@ -26,6 +26,11 @@
                 <parent type="MacAddressField">
                     <ValidationMessage>Choose a device from this network.</ValidationMessage>
                 </parent>
+                <!-- how its wire is drawn: empty = guessed (Wi-Fi under an access point, cable under a switch) -->
+                <link type="TextField">
+                    <Mask>/^(|cable|wifi)$/</Mask>
+                    <ValidationMessage>Choose cable or Wi-Fi.</ValidationMessage>
+                </link>
             </device>
         </devices>
     </items>

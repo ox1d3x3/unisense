@@ -50,11 +50,11 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/networkmap-dark.png" alt="Network Map"></td>
-    <td width="50%"><img src="docs/screenshots/networkmap-device.png" alt="Renaming a device on the Network Map"></td>
+    <td width="50%"><img src="docs/screenshots/networkmap-device.png" alt="A device's panel on the Network Map"></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Network Map with live traffic</b></sub></td>
-    <td align="center"><sub><b>Name any device and pick its icon</b></sub></td>
+    <td align="center"><sub><b>Network Map: your network as a live topology</b></sub></td>
+    <td align="center"><sub><b>Click a device: overview, settings and rules</b></sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/trafficmap-dark.png" alt="Traffic Map"></td>
@@ -136,14 +136,15 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - **Keep all sections open**: an option in the same menu that shows every menu section at once (clicking a header still folds just that one)
 
 **Network Map** (Lobby → Network Map)
-- Laid out in columns like a network diagram: Internet and the firewall on the left, one card per network in the middle, each network's devices to its right; gateway health and WAN addresses on the Internet and firewall cards
+- A live topology on a canvas you can drag and zoom: Internet → firewall → each network → its devices, left to right, every device with its own wire
+- Tell it what a device connects through (an access point, a switch) and it hangs off that one; wires show **cable**, **Wi-Fi** or **through the network**; fold an access point's devices away with its dot
 - Every device that is online (ARP) or has a DHCP lease (Kea, Dnsmasq or ISC), grouped by network, with vendor and hostname
 - Live per-device download/upload rates, network totals, search, per-network filters, hide offline devices
-- Click a device to give it a name and an icon — stored in the OPNsense configuration, so every browser and admin sees it (and it is included in backups)
+- Click a device for its side panel: overview, settings (name, icon, connected via, cable or Wi-Fi) and rules (block, its profiles) — stored in the OPNsense configuration, so every browser and admin sees it (and it is included in backups)
 - Icons are guessed automatically (phones, laptops, TVs, consoles, cameras, NAS, access points, smart-home…)
 - Live data flow: a busy connector becomes a soft cable with two lanes — download (blue streaks) towards the devices, upload (green dashes) back — at a speed that follows the traffic; idle links stay a plain line
 - A live dot right after each device's name, which ripples while the device is busy
-- **Block or allow any device with one click**: the lock on its card (or in its window) cuts it off completely, with a short animation; *Undo* is right there
+- **Block or allow any device with one click**: the lock on its card (or in its panel) cuts it off completely, with a short animation; *Undo* is right there
 
 **Traffic Map** (Lobby → Traffic Map)
 - World map of where your traffic goes right now: countries shaded by traffic, arcs from your firewall with streaks of light (download towards you, upload away); speeds glide and arcs fade in and out between refreshes
@@ -256,15 +257,19 @@ curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" https://raw.githubuserconten
 
 ## Network Map
 
-**Lobby → Network Map** shows your network the way a controller does:
+**Lobby → Network Map** shows your network the way a controller does: a live topology, read left to right.
 
-- **Left:** the internet, your gateways with their status and latency, and the firewall with its WAN addresses and total traffic.
-- **Middle:** one card per network (LAN, VLANs, …), connected to the firewall, with its subnet, how many devices are online, and live traffic.
-- **Right:** each network's devices, side by side; each shows its name with a live dot, IP, vendor and live download/upload.
-- On narrower screens the networks stack under the firewall, each with its devices underneath.
-- **Click a device** for details (IP, MAC, vendor, hostname, network, traffic) and to set a **name** and **icon**. *Reset* returns to the detected name and the automatic icon.
+- **The chain:** the Internet (your gateways, their status and latency), the firewall (its WAN addresses and total traffic), one node per network (LAN, VLANs, …, with the port, subnet and how many devices are online), then each network's devices. Every node has its own wire, with live download and upload under it.
+- **Connected via:** the firewall can't see Wi-Fi or switch ports, so tell it: in a device's panel, pick what it connects through (an access point, a switch). It then hangs off that one, and that device's wire carries the traffic of everything behind it. From an access point you can tick all its devices at once. Loops are refused.
+- **Wires by kind:** solid for **cable**, dashed for **Wi-Fi**, dotted for **through the network** (not known). A device under something with the access-point icon is Wi-Fi, under a switch a cable; you can set it yourself. The key is in the corner.
+- **Move around:** drag the canvas, scroll (or pinch) to zoom, **+ / −**, and the target button to see everything again. It remembers where you left it. With the canvas focused: arrow keys move, + and − zoom, 0 shows everything.
+- **Fold:** the dot on the right of an access point, a switch or a network hides what hangs off it (and shows how many); click it again to open.
+- **Click a device** for its panel (a sheet from the bottom on a phone):
+  - **Overview:** status, live traffic, IP, MAC, vendor, hostname, network, what it connects through;
+  - **Settings:** name, icon, *Connected via*, cable or Wi-Fi, and the devices connected through it. *Reset* returns to the detected name and the automatic icon;
+  - **Rules:** block or allow it, and the Shield profiles it is in.
 
-**Block / allow.** Hover a device and click its lock (on a phone the lock is always there), or use **Block device** in its window. The card is cut through, greys out and shows **Blocked**; click the lock again (or *Undo*) and it lights back up.
+**Block / allow.** Hover a device and click its lock (on a phone the lock is always there), or use **Block device** in its panel (*Rules*). The card is cut through, greys out and shows **Blocked**; click the lock again (or *Undo*) and it lights back up.
 
 <p align="center"><img src="docs/screenshots/networkmap-block.gif" alt="Blocking and allowing a device on the Network Map" width="524"></p>
 
