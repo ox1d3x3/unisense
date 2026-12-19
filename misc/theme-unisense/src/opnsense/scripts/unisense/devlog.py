@@ -81,7 +81,8 @@ KEEP_EXPORTS = 3
 ERRORS_KEEP = 200
 FLUSH_EVENTS = 50
 FLUSH_SECS = 10
-QUIET = {'status', 'flows', 'conns', 'history', 'hits', 'alerts', 'get', 'usage', 'devices', 'list', 'device', 'check'}
+QUIET = {'status', 'flows', 'conns', 'history', 'hits', 'alerts', 'get', 'usage', 'devices', 'list', 'device', 'check',
+         'log', 'summary', 'clients'}
 QUIET_SLOW = 1.5                 # a quiet poll slower than this is kept
 ROUTINE = {'sample', 'tick'}     # the every-minute jobs: a fine, quick run keeps one line (its timing)
 ROUTINE_SLOW = 3.0

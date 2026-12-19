@@ -3,7 +3,8 @@
     UniSense Privacy backend (configd: "unisense privacy ...")
 
     privacy.py summary              queries, blocked, 24 h series, top domains / blocked / clients (JSON)
-    privacy.py log [n]              the latest queries (JSON)
+    privacy.py log [n] [since]      the latest queries, each with why it was blocked or allowed (JSON)
+    privacy.py explain DOMAIN IP    would DOMAIN be blocked for IP now: the entry, list and policy (JSON)
     privacy.py test                 can the provider be reached? (JSON)
     privacy.py rule <allow|block|remove> <domain>
                                     AdGuard Home: change one of your own rules
@@ -23,6 +24,7 @@
     Copyright (c) 2026 Ox1d3x3 — BSD 2-Clause (see LICENSE)
 """
 import base64
+import ipaddress
 import json
 import os
 import re
@@ -41,6 +43,8 @@ UNBOUND_XML = os.environ.get('UNISENSE_UNBOUND_MODEL',
 PYTHON = os.environ.get('UNISENSE_PYTHON', '/usr/local/bin/python3')
 DNSCLIENTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dnsclients.py')
 LISTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lists.py')
+QUERYLOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'querylog.py')
+DNSBL_JSON = os.environ.get('UNISENSE_DNSBL', '/var/unbound/data/dnsbl.json')
 CLIENTS_CACHE = os.environ.get('UNISENSE_DNS_CLIENTS', '/var/db/unisense/privacy/clients.json')
 PROFILES_STATE = os.environ.get('UNISENSE_PROFILES_STATE', '/var/db/unisense/profiles/state.json')
 CLIENTS_TTL = 300                  # per-device counts: at most one database query every 5 minutes
@@ -111,7 +115,13 @@ def settings():
     return {'provider': text('provider', 'off'), 'url': text('agh_url').rstrip('/'),
             'user': text('agh_user'), 'password': text('agh_pass'),
             'services': [x for x in text('services').split(',') if x in SERVICE_BY_ID],
-            'safesearch': text('safesearch') == '1'}
+            'safesearch': text('safesearch') == '1', 'gaming': text('gaming', '1') == '1',
+            'allow': domains(text('allow')), 'block': domains(text('block')), 'root': root}
+
+
+def domains(value):
+    """your allow / block lists: one domain per line (or comma separated), lower case"""
+    return [d for d in (x.strip().lower().rstrip('.') for x in re.split(r'[\s,]+', value or '')) if d]
 
 
 # ------------------------------------------------------------------ built in
@@ -177,18 +187,186 @@ def unbound_summary():
     }
 
 
-def unbound_log(n):
-    names = list_names()
+# ------------------------------------------------------------- why
+def match_entry(domain, entries):
+    """the entry that covers domain: itself or a parent (example.com covers ads.example.com)"""
+    d = (domain or '').lower().rstrip('.')
+    while d:
+        if d in entries:
+            return d
+        if '.' not in d:
+            return None
+        d = d.split('.', 1)[1]
+    return None
+
+
+class Why:
+    """turns what Unbound recorded for a lookup (its policy and list) into plain words"""
+    PROFILE = re.compile(r'^UniSense profile: (.*?)( \(IPv6\))?$')
+
+    def __init__(self, cfg):
+        root = cfg.get('root')
+        self.lists = list_names()
+        self.block = set(cfg.get('block') or [])
+        self.allow = set(cfg.get('allow') or [])
+        self.gaming = set(GAMING) if cfg.get('gaming', True) else set()
+        self.home_services = list(cfg.get('services') or [])
+        self.policies = {}
+        self.profiles = {}
+        if root is not None:
+            for b in root.findall('OPNsense/unboundplus/dnsbl/blocklist'):
+                self.policies[b.get('uuid', '')] = (b.findtext('description') or '').strip()
+            for p in root.findall('OPNsense/unisense/profiles/profiles/profile'):
+                name = (p.findtext('name') or '').strip()
+                self.profiles[name] = [x for x in (p.findtext('services') or '').split(',') if x in SERVICE_BY_ID]
+        self.svc_domains = {}
+        for svc in SERVICES:
+            for d in svc['domains']:
+                self.svc_domains.setdefault(d, svc)
+
+    def scope(self, uuid):
+        """(kind, words): whose policy blocked it"""
+        desc = self.policies.get(uuid or '', '')
+        if desc == 'UniSense Privacy':
+            return 'home', 'every device'
+        m = self.PROFILE.match(desc)
+        if m:
+            return 'profile', '%s profile' % m.group(1)
+        if desc:
+            return 'policy', 'Unbound policy "%s"' % desc
+        return 'policy', ''
+
+    def blocked(self, domain, bl, uuid):
+        kind, scope = self.scope(uuid)
+        res = {'scope': scope}
+        if bl == 'Custom' or not bl:
+            rule = match_entry(domain, self.block)
+            if rule:
+                return dict(res, kind='rule', why='Your block list', rule=rule)
+            ids = list(self.home_services)
+            if kind == 'profile':
+                ids = self.profiles.get(scope[:-len(' profile')], []) + ids
+            hit = match_entry(domain, {d for d, svc in self.svc_domains.items() if svc['id'] in ids} or {})
+            if hit:
+                return dict(res, kind='service', why='Blocked service: %s' % self.svc_domains[hit]['name'], rule=hit,
+                            service=self.svc_domains[hit]['id'])
+            return dict(res, kind='custom', why='Blocked by a rule of %s' % (scope or 'a blocklist policy'))
+        name = self.lists.get(bl, bl)
+        return dict(res, kind='list', why='On the %s list' % name, list=name)
+
+    def passed(self, domain, source):
+        rule = match_entry(domain, self.allow)
+        if rule:
+            return {'kind': 'allow', 'why': 'Your allow list', 'rule': rule}
+        if match_entry(domain, self.gaming):
+            return {'kind': 'gaming', 'why': 'Gaming-safe: never blocked'}
+        if source == 'Local-data':
+            return {'kind': 'local', 'why': 'Answered by the firewall (Safe Search or a host override)'}
+        if source == 'Cache':
+            return {'kind': 'cache', 'why': 'Allowed, from the cache'}
+        return {'kind': 'pass', 'why': 'Allowed'}
+
+
+def unbound_rows(n, since):
+    """the newest lookups: the quick database reader, else core's statistics script"""
+    r = subprocess.run([PYTHON, QUERYLOG, str(n), str(since)], capture_output=True, text=True, timeout=60)
+    try:
+        d = json.loads(r.stdout or 'null')
+    except ValueError:
+        d = None
+    if isinstance(d, dict) and d.get('ok'):
+        return d['rows']
     rows = stats('details', '--limit', str(n))
     if not isinstance(rows, list):
+        return None
+    return [{'t': int(x.get('time') or 0), 'ip': '', 'name': x.get('client') or '', 'type': x.get('type') or '',
+             'domain': (x.get('domain') or '').rstrip('.'), 'action': x.get('action') or 'Pass', 'source': x.get('source') or '',
+             'blocklist': x.get('blocklist') or '', 'policy': x.get('uuid') or '', 'rcode': x.get('rcode') or '',
+             'ms': x.get('resolve_time_ms') or 0} for x in rows if int(x.get('time') or 0) >= since]
+
+
+def unbound_log(n, since=0, cfg=None):
+    rows = unbound_rows(n, since)
+    if rows is None:
         return {'ok': False, 'error': 'no statistics yet'}
+    why = Why(cfg or settings())
     res = []
     for r in rows:
-        res.append({'t': int(r.get('time') or 0), 'client': r.get('client') or '', 'domain': (r.get('domain') or '').rstrip('.'),
-                    'type': r.get('type') or '', 'blocked': r.get('action') in ('Block', 'Drop'),
-                    'list': names.get(r.get('blocklist'), r.get('blocklist') or '') if r.get('blocklist') else '',
-                    'source': r.get('source') or '', 'rcode': r.get('rcode') or '', 'ms': r.get('resolve_time_ms') or 0})
-    return {'ok': True, 'rows': res}
+        blocked = r['action'] in ('Block', 'Drop')
+        w = why.blocked(r['domain'], r['blocklist'], r['policy']) if blocked else why.passed(r['domain'], r['source'])
+        res.append({'t': r['t'], 'client': r['name'] or r['ip'], 'ip': r['ip'] or r['name'], 'name': r['name'],
+                    'domain': r['domain'], 'type': r['type'], 'blocked': blocked,
+                    'list': w.get('list', '') if blocked else '', 'why': w,
+                    'source': r['source'], 'rcode': r['rcode'], 'ms': r['ms']})
+    return {'ok': True, 'rows': res, 'now': int(time.time())}
+
+
+def load_dnsbl(path=None):
+    try:
+        import ujson as fastjson
+    except ImportError:
+        fastjson = json
+    with open(path or DNSBL_JSON) as f:
+        return fastjson.load(f)
+
+
+def in_nets(client, nets):
+    if not nets:
+        return True
+    try:
+        ip = ipaddress.ip_address(client)
+    except ValueError:
+        return False
+    for n in nets:
+        try:
+            if ip in ipaddress.ip_network(str(n), strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def unbound_explain(domain, client, cfg=None):
+    """would domain be blocked for client right now, by which entry, list and policy (the walk core's
+    blocklist module does: the name, then each parent for entries that cover subdomains)"""
+    domain = (domain or '').lower().rstrip('.')
+    if not DOMAIN.match(domain):
+        return {'ok': False, 'error': 'not a domain name'}
+    cfg = cfg or settings()
+    why = Why(cfg)
+    try:
+        bl = load_dnsbl()
+    except (OSError, ValueError):
+        return {'ok': False, 'error': 'Unbound has no compiled blocklist yet'}
+    data = bl.get('data') or {}
+    config = bl.get('config') or {}
+    wild = (config.get('general') or {}).get('has_wildcards', True)
+    sub = domain
+    while sub:
+        for meta in data.get(sub) or []:
+            if sub != domain and not meta.get('wildcard'):
+                continue
+            pol = config.get(str(meta.get('idx'))) or {}
+            if not pol:
+                continue
+            if not in_nets(client, pol.get('source_nets')):
+                continue
+            rx = pol.get('pass_regex')
+            if rx:
+                try:
+                    if re.match(rx, domain):
+                        w = why.passed(domain, '')
+                        return {'ok': True, 'blocked': False, 'domain': domain, 'client': client, 'why': w,
+                                'allowed_by': 'an allow rule of %s' % (why.scope(str(meta.get('idx')))[1] or 'a policy')}
+                except re.error:
+                    pass
+            w = why.blocked(domain, meta.get('bl') or '', str(meta.get('idx')))
+            return {'ok': True, 'blocked': True, 'domain': domain, 'client': client, 'entry': sub,
+                    'covers_subdomains': bool(meta.get('wildcard')), 'why': w}
+        if '.' not in sub or not wild:
+            break
+        sub = sub.split('.', 1)[1]
+    return {'ok': True, 'blocked': False, 'domain': domain, 'client': client, 'why': why.passed(domain, '')}
 
 
 def unbound_why(host, client):
@@ -381,7 +559,7 @@ def clients(cfg, ts=None):
     return d
 
 
-def agh_log(cfg, n):
+def agh_log(cfg, n, since=0):
     d = AGH(cfg).call('/control/querylog?limit=%d' % n)
     res = []
     for r in d.get('data') or []:
@@ -393,11 +571,39 @@ def agh_log(cfg, n):
         except ValueError:
             t = 0
         rule = (r.get('rules') or [{}])[0].get('text', '') if r.get('rules') else r.get('rule', '')
+        blocked = reason.startswith('Filtered') and 'Allowlist' not in reason
         res.append({'t': t, 'client': (r.get('client_info') or {}).get('name') or r.get('client', ''),
                     'ip': r.get('client', ''), 'domain': (q.get('name') or '').rstrip('.'), 'type': q.get('type', ''),
-                    'blocked': reason.startswith('Filtered') and 'Allowlist' not in reason,
-                    'list': rule, 'source': reason, 'rcode': r.get('status', ''), 'ms': float(r.get('elapsedMs') or 0)})
-    return {'ok': True, 'rows': res}
+                    'blocked': blocked, 'list': rule, 'why': agh_why(reason, rule, r.get('service_name') or ''),
+                    'source': reason, 'rcode': r.get('status', ''), 'ms': float(r.get('elapsedMs') or 0)})
+    if since:
+        res = [x for x in res if x['t'] >= since]
+    return {'ok': True, 'rows': res, 'now': int(time.time())}
+
+
+AGH_REASONS = {
+    'FilteredBlackList': ('list', 'On a blocklist'),
+    'FilteredBlockedService': ('service', 'Blocked service'),
+    'FilteredSafeBrowsing': ('list', 'AdGuard Safe Browsing'),
+    'FilteredParental': ('list', 'AdGuard Parental control'),
+    'FilteredSafeSearch': ('local', 'Safe Search'),
+    'FilteredInvalid': ('list', 'Not a valid name'),
+    'NotFilteredWhiteList': ('allow', 'Your allow list'),
+    'NotFilteredAllowList': ('allow', 'Your allow list'),
+    'Rewrite': ('local', 'A DNS rewrite in AdGuard Home'),
+    'RewriteEtcHosts': ('local', 'A hosts entry in AdGuard Home'),
+    'RewriteRule': ('local', 'A rewrite rule in AdGuard Home'),
+}
+
+
+def agh_why(reason, rule, service):
+    kind, words = AGH_REASONS.get(reason, ('pass', 'Allowed'))
+    if kind == 'service' and service:
+        words = 'Blocked service: %s' % service
+    out = {'kind': kind, 'why': words}
+    if rule:
+        out['rule'] = rule
+    return out
 
 
 def rule_change(cfg, action, domain):
@@ -475,11 +681,16 @@ def main(argv):
             return out({'ok': False, 'provider': 'off'})
         if cmd == 'log':
             n = max(10, min(1000, int(argv[2]) if len(argv) > 2 and argv[2].isdigit() else 200))
+            since = int(argv[3]) if len(argv) > 3 and argv[3].isdigit() else 0
             if prov == 'unbound':
-                return out(unbound_log(n))
+                return out(unbound_log(n, since, cfg))
             if prov == 'adguard':
-                return out(agh_log(cfg, n))
+                return out(agh_log(cfg, n, since))
             return out({'ok': False, 'rows': []})
+        if cmd == 'explain':
+            if prov == 'unbound':
+                return out(unbound_explain(argv[2] if len(argv) > 2 else '', argv[3] if len(argv) > 3 else '', cfg))
+            return out({'ok': False, 'error': 'only for the built-in blocking (AdGuard Home explains each line itself)'})
         if cmd == 'why':
             if prov == 'unbound':
                 return out(unbound_why(argv[2] if len(argv) > 2 else '', argv[3] if len(argv) > 3 else ''))

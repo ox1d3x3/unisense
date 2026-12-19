@@ -1544,10 +1544,36 @@ def main():
         pg.click('[data-upv-filter="blocked"]'); pg.wait_for_timeout(200)
         rows = pg.locator('[data-upv="log"] tbody tr')
         check(rows.count() > 0 and rows.count() == pg.locator('[data-upv="log"] tbody tr.is-blocked').count(), 'log: blocked only')
-        pg.fill('[data-upv="search"]', 'dropbox'); pg.wait_for_timeout(200)
-        check(all('dropbox' in x for x in pg.locator('[data-upv="log"] .upv-domain').all_inner_texts()), 'log: search')
+        pg.fill('[data-upv="search"]', 'tiktok'); pg.wait_for_timeout(200)
+        doms = pg.locator('[data-upv="log"] .upv-domain').all_inner_texts()
+        check(doms and all('tiktok' in x for x in doms), 'log: search')
         check(pg.evaluate("document.querySelector('.upv-log-wrap').scrollWidth <= document.querySelector('.upv-log-wrap').clientWidth"),
               'log fits its card')
+        why = pg.inner_text('[data-upv="log"] tbody tr.is-blocked .upv-why')
+        check(why == 'Blocked service: TikTok (tiktok.com) · Kids profile', f'why: each blocked line says what blocked it and for whom ({why!r})')
+        pg.fill('[data-upv="search"]', 'service: tiktok'); pg.wait_for_timeout(200)
+        check(pg.locator('[data-upv="log"] tbody tr').count() > 0, 'log: search finds lines by their reason too')
+        pg.click('[data-upv="log"] tbody tr.is-blocked .upv-dom-btn'); pg.wait_for_selector('.upv-why-box:has-text("it matches")', timeout=8000)
+        box = pg.inner_text('.upv-why-box')
+        check(box.startswith('Blocked service: TikTok · Kids profile') and 'it matches tiktok.com, which covers all of its subdomains' in box and
+              'To let it through: switch TikTok off in Blocked services (or in the Kids profile).' in box and
+              pg.get_attribute('[data-upv="log"] .upv-dom-btn[aria-expanded="true"]', 'title') == 'Why was this blocked?',
+              f'Why?: the entry that matched and how to let it through ({box!r})')
+        pg.click('[data-upv="log"] .upv-dom-btn[aria-expanded="true"]'); pg.wait_for_timeout(200)
+        check(pg.locator('.upv-why-box').count() == 0, 'Why?: a second click closes it')
+        pg.fill('[data-upv="search"]', ''); pg.click('[data-upv-filter="all"]'); pg.wait_for_timeout(200)
+        pass_why = pg.locator('[data-upv="log"] tbody tr:not(.is-blocked) .upv-why-pass').all_inner_texts()
+        check(any(x == 'Gaming-safe: never blocked' for x in pass_why), f'why allowed: gaming-safe lines say so {set(pass_why)}')
+        top0 = pg.inner_text('[data-upv="log"] tbody tr:first-child td:first-child')
+        pg.click('[data-upv-live]')
+        pg.wait_for_selector('[data-upv="log"] tbody tr.is-new', timeout=10000)
+        calls = [c for c in pg.evaluate("fetch('/__pvlogcalls', {method: 'POST'}).then(r => r.json())") if c.count('/') == 2]
+        check(pg.get_attribute('[data-upv-live]', 'aria-pressed') == 'true' and calls and
+              pg.inner_text('[data-upv="log"] tbody tr:first-child td:first-child') >= top0,
+              f'Live: new lookups appear at the top, asked for since the newest shown ({calls[-1:]})')
+        pg.click('[data-upv-live]'); pg.wait_for_timeout(200)
+        check(pg.get_attribute('[data-upv-live]', 'aria-pressed') == 'false', 'Live off again')
+        pg.click('[data-upv-filter="blocked"]'); pg.wait_for_timeout(200)
         # the query log: one device
         pg.fill('[data-upv="search"]', ''); pg.click('[data-upv-filter="all"]'); pg.wait_for_timeout(200)
         opts = pg.locator('[data-upv="dev"] option').all_inner_texts()
@@ -1610,7 +1636,7 @@ def main():
         check(not grid['clip'] and grid['h'] == 1 and not grid['out'], f'service tiles fit, one height {grid}')
         hd = pg.evaluate('''() => { const h = document.querySelector('[data-upv="log-card"] .utm-card-head');
             return [...h.children].map(x => Math.round(x.getBoundingClientRect().top)); }''')
-        check(len(set(hd)) <= 2 and max(hd) - min(hd) < 20, f'query log header on one line at 1440 {hd}')
+        check(max(hd) - min(hd) < 12, f'query log header on one line at 1440 {hd}')
         check(pg.locator('[data-upv="agh-link"]').is_hidden(), 'no AdGuard Home link when built in')
         check(pg.is_visible('.upv-bp') and pg.locator('[data-upv-ca] option').count() == 2 and 'running' in pg.inner_text('.upv-bp'),
               'block page card: address, CA choice, running')

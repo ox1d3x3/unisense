@@ -116,7 +116,9 @@
         bypass: ['DNS-over-HTTPS, VPN and proxy services', 'Stops apps and browsers using their own encrypted DNS. Also blocks public VPN and proxy services: leave off if you use one.']
     };
 
-    var S = { settings: null, info: null, sum: null, log: null, names: {}, filter: 'all', search: '', dev: '', timer: null, busy: false };
+    var S = { settings: null, info: null, sum: null, log: null, names: {}, filter: 'all', search: '', dev: '', timer: null, busy: false,
+        live: false, liveTimer: null, fresh: {}, open: '', why: {}, shown: [] };
+    var LIVE_MS = 3000;
     /* #privacy&dev=10.10.0.20 (from the Network Map): open the query log on that device */
     var hashDev = /[#&]dev=([0-9a-fA-F:.]{2,45})(?:&|$)/.exec(location.hash);
     if (hashDev) {
@@ -146,6 +148,8 @@
             '<div class="ush-grid"><div class="ush-col">' +
             '<div class="upv-pair">' + card('top-blocked', t('topBlocked', 'Top blocked'), '', '') + card('top-domains', t('topDomains', 'Top domains'), '', '') + '</div>' +
             card('log', t('log', 'Query log'), '', '',
+                '<button type="button" class="btn btn-default btn-xs upv-live" data-upv-live aria-pressed="false" ' +
+                'title="Show new lookups as they happen"><span class="upv-live-dot" aria-hidden="true"></span> Live</button>' +
                 '<span class="ush-seg"><button type="button" class="is-active" data-upv-filter="all">All</button>' +
                 '<button type="button" data-upv-filter="blocked">Blocked</button></span>' +
                 '<select class="form-control upv-dev" data-upv="dev" aria-label="Show one device"><option value="">All devices</option></select>' +
@@ -312,6 +316,7 @@
             S.sumError = r[0] && r[0].ok ? '' : ((r[0] && r[0].error) || 'Could not read the statistics.');
             S.sum = r[0] && r[0].ok ? r[0] : (good ? S.sum : r[0]);
             S.log = r[1] && r[1].ok ? r[1].rows : (S.log || []);
+            S.newest = Math.max.apply(null, [S.newest || 0].concat((S.log || []).map(function (x) { return x.t || 0; })));
             renderDash();
         });
     }
@@ -354,6 +359,123 @@
             });
             renderDash();
         });
+    }
+
+    /* Live: ask for the lookups since the newest shown, every 3 s, while the page is in view */
+    function rowKey(r) {
+        return r.t + ' ' + (r.ip || r.client) + ' ' + r.domain + ' ' + (r.type || '');
+    }
+
+    function liveTick() {
+        clearTimeout(S.liveTimer);
+        if (!S.live) {
+            return;
+        }
+        if (document.hidden || root.offsetParent === null) {
+            S.liveTimer = setTimeout(liveTick, LIVE_MS);
+            return;
+        }
+        fetchJson(API + 'log/200/' + (S.newest || 0), 15000).then(function (d) {
+            if (d && d.ok && d.rows && d.rows.length) {
+                var have = {};
+                (S.log || []).forEach(function (r) {
+                    have[rowKey(r)] = 1;
+                });
+                var add = d.rows.filter(function (r) {
+                    return !have[rowKey(r)];
+                });
+                if (add.length) {
+                    S.fresh = {};
+                    add.forEach(function (r) {
+                        S.fresh[rowKey(r)] = 1;
+                        S.newest = Math.max(S.newest || 0, r.t || 0);
+                    });
+                    S.log = add.concat(S.log || []).slice(0, 600);
+                    renderLog();
+                }
+            }
+            S.liveTimer = setTimeout(liveTick, LIVE_MS);
+        });
+    }
+
+    function setLive(on) {
+        S.live = on;
+        var b = root.querySelector('[data-upv-live]');
+        if (b) {
+            b.classList.toggle('is-on', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+        if (on) {
+            liveTick();
+        } else {
+            clearTimeout(S.liveTimer);
+        }
+    }
+
+    /* the reason under a result: what blocked it (or let it through) and for whom */
+    function whyText(r) {
+        var w = r.why || {};
+        var bits = [];
+        if (w.why && (r.blocked || ['allow', 'gaming', 'local'].indexOf(w.kind) !== -1)) {
+            bits.push(w.why + (w.rule && w.rule !== r.domain && w.kind !== 'list' ? ' (' + w.rule + ')' : ''));
+        }
+        if (r.blocked && w.scope) {
+            bits.push(w.scope);
+        }
+        if (!r.blocked && !bits.length) {
+            bits.push((r.source || 'Allowed') + (r.ms ? ' · ' + r.ms + ' ms' : ''));
+        }
+        return bits.join(' · ');
+    }
+
+    /* "Why?": ask the firewall which entry, list and policy decide this name for this device now */
+    function explain(r) {
+        var key = rowKey(r);
+        if (S.open === key) {
+            S.open = '';
+            renderLog();
+            return;
+        }
+        S.open = key;
+        var ip = /^[0-9.]+$|:/.test(r.ip || '') ? r.ip : '';
+        if (!S.why[key] && S.settings && S.settings.provider === 'unbound') {
+            S.why[key] = { loading: true };
+            fetchJson(API + 'explain?domain=' + encodeURIComponent(r.domain) + '&client=' + encodeURIComponent(ip), 30000).then(function (d) {
+                S.why[key] = d || { ok: false, error: 'No answer from the firewall.' };
+                renderLog();
+            });
+        }
+        renderLog();
+    }
+
+    function whyPanel(r) {
+        var w = r.why || {};
+        var e = S.why[rowKey(r)];
+        var lines = [];
+        var now = e && e.ok;
+        var ww = now ? (e.why || {}) : w;
+        lines.push('<b>' + esc(ww.why || (r.blocked ? 'Blocked' : 'Allowed')) + '</b>' + (ww.scope ? ' · ' + esc(ww.scope) : ''));
+        if (e && e.loading) {
+            lines.push('<span class="utm-muted"><i class="fa fa-spinner fa-pulse"></i> Checking the blocklist…</span>');
+        } else if (now && e.blocked) {
+            lines.push('Blocked for this device right now: it matches <code>' + esc(e.entry) + '</code>' +
+                (e.covers_subdomains && e.entry !== e.domain ? ', which covers all of its subdomains' : '') + '.');
+        } else if (now) {
+            lines.push((r.blocked ? 'Not blocked any more for this device' : 'Not blocked for this device') +
+                (ww.kind === 'allow' ? ': your allow list lets <code>' + esc(ww.rule || e.domain) + '</code> through' :
+                    e.allowed_by ? ' (' + esc(e.allowed_by) + ')' : '') + '.');
+        } else if (e && !e.ok) {
+            lines.push('<span class="utm-muted">' + esc(e.error || 'Could not check.') + '</span>');
+        }
+        if (r.blocked && !(now && !e.blocked)) {
+            var how = ww.kind === 'service' ? 'switch ' + (ww.why || '').replace('Blocked service: ', '') + ' off in Blocked services' +
+                (ww.scope && ww.scope !== 'every device' ? ' (or in the ' + ww.scope + ')' : '') :
+                ww.kind === 'rule' ? 'remove it from Your rules' : 'press Allow: it is then never blocked, on any device';
+            lines.push('<span class="utm-muted">To let it through: ' + esc(how) + '.</span>');
+        }
+        return '<tr class="upv-why-row"><td colspan="5"><div class="upv-why-box">' + lines.map(function (l) {
+            return '<div>' + l + '</div>';
+        }).join('') + '</div></td></tr>';
     }
 
     function poll() {
@@ -569,19 +691,27 @@
                 return false;
             }
             if (S.search) {
-                var hay = (r.domain + ' ' + r.client + ' ' + (r.ip || '') + ' ' + (S.names[r.ip || r.client] || '')).toLowerCase();
+                var hay = (r.domain + ' ' + r.client + ' ' + (r.ip || '') + ' ' + (S.names[r.ip || r.client] || '') + ' ' + whyText(r)).toLowerCase();
                 return hay.indexOf(S.search) !== -1;
             }
             return true;
         }).slice(0, 150);
+        S.shown = rows;
         setHtml(q('log'), rows.length ? '<div class="utm-table-wrap upv-log-wrap"><table class="utm-table ush-table"><thead><tr><th>Time</th><th>Device</th>' +
-            '<th>Domain</th><th>Result</th><th></th></tr></thead><tbody>' + rows.map(function (r) {
-            return '<tr class="' + (r.blocked ? 'is-blocked' : '') + '"><td class="ush-nowrap utm-muted">' + esc(clock(r.t)) + '</td>' +
-                '<td>' + devLabel(r) + '</td><td class="upv-domain">' + esc(r.domain) + (r.type ? '<small>' + esc(r.type) + '</small>' : '') + '</td>' +
-                '<td>' + (r.blocked ? '<span class="ush-tag is-both">Blocked</span>' + (r.list ? '<small>' + esc(r.list) + '</small>' : '') :
-                    '<span class="utm-muted">' + esc(r.source || 'Allowed') + (r.ms ? ' · ' + esc(r.ms) + ' ms' : '') + '</span>') + '</td>' +
-                '<td class="ush-c-act">' + actBtn(r.domain, r.blocked ? 'allow' : 'block', true) + '</td></tr>';
-        }).join('') + '</tbody></table></div>' : '<div class="utm-empty">No queries' + (S.search || S.dev || S.filter !== 'all' ? ' match.' : ' yet.') + '</div>');
+            '<th>Domain</th><th>Result</th><th></th></tr></thead><tbody>' + rows.map(function (r, i) {
+            var key = rowKey(r);
+            var why = whyText(r);
+            return '<tr class="' + (r.blocked ? 'is-blocked' : '') + (S.fresh[key] ? ' is-new' : '') + (S.open === key ? ' is-open' : '') + '">' +
+                '<td class="ush-nowrap utm-muted">' + esc(clock(r.t)) + '</td>' +
+                '<td>' + devLabel(r) + '</td><td class="upv-domain"><button type="button" class="upv-dom-btn" data-upv-why="' + i + '" aria-expanded="' +
+                (S.open === key) + '" title="Why was this ' + (r.blocked ? 'blocked' : 'allowed') + '?">' + esc(r.domain) + '</button>' +
+                (r.type ? '<small>' + esc(r.type) + '</small>' : '') + '</td>' +
+                '<td>' + (r.blocked ? '<span class="ush-tag is-both">Blocked</span>' + (why ? '<small class="upv-why" title="' + esc(why) + '">' + esc(why) + '</small>' : '') :
+                    '<span class="utm-muted upv-why-pass" title="' + esc(why) + '">' + esc(why) + '</span>') + '</td>' +
+                '<td class="ush-c-act">' + actBtn(r.domain, r.blocked ? 'allow' : 'block', true) + '</td></tr>' +
+                (S.open === key ? whyPanel(r) : '');
+        }).join('') + '</tbody></table></div>' : '<div class="utm-empty">No queries' + (S.search || S.dev || S.filter !== 'all' ? ' match.' : ' yet.') +
+            (S.live ? ' Watching for new ones…' : '') + '</div>');
     }
 
     /* the device picker of the query log: every device seen in it, busiest first */
@@ -947,6 +1077,19 @@
             S.settings.services = cur;               // show it at once
             renderServices();
             save({ services: cur }, 'svc-msg');
+            return;
+        }
+        var lvb = c('[data-upv-live]');
+        if (lvb) {
+            setLive(!S.live);
+            return;
+        }
+        var wy = c('[data-upv-why]');
+        if (wy) {
+            var row = S.shown[+wy.getAttribute('data-upv-why')];
+            if (row) {
+                explain(row);
+            }
             return;
         }
         var dm = c('[data-upv-domain]');

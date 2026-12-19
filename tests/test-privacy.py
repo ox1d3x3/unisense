@@ -294,6 +294,70 @@ def run(work, url):
         m = P.clients(P.settings(), time.time() + P.CLIENTS_TTL + 1)['macs']
         t('per MAC: all its addresses, IPv6 too (NDP)', m == {'aa:bb:cc:00:00:20': {'total': 58, 'blocked': 11}}, m)
         t('…then read again', P.clients(P.settings(), time.time() + 2 * P.CLIENTS_TTL + 2)['clients']['10.10.0.20']['total'] == 51)
+        print('live query log and why (Unbound)')
+        d3 = duckdb.connect(str(db))
+        d3.execute('CREATE TABLE IF NOT EXISTS client (ipaddr TEXT UNIQUE, hostname TEXT)')
+        d3.execute("INSERT INTO client VALUES ('10.10.0.50', 'kids-ipad')")
+        K, H = '11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222'
+        t1 = nowi + 100
+        d3.executemany('INSERT INTO query (uuid, time, client, type, domain, action, source, blocklist, rcode, resolve_time_ms) '
+                       'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+                           (K, t1, '10.10.0.50', 'A', 'www.tiktok.com.', 1, 0, 'Custom', 0, 0),
+                           (H, t1 + 1, '10.10.0.20', 'A', 'ads.example.net.', 1, 0, 'hgz003', 0, 0),
+                           (H, t1 + 2, '10.10.0.20', 'A', 'testing-blocked-website.example.', 2, 0, 'Custom', 0, 0),
+                           (None, t1 + 3, '10.10.0.20', 'A', 'api.steampowered.com.', 0, 0, None, 0, 12),
+                           (None, t1 + 4, '10.10.0.20', 'A', 'www.my-bank.example.', 0, 3, None, 0, 0),
+                           (None, t1 + 5, '10.10.0.20', 'A', 'www.google.com.', 0, 2, None, 0, 0)])
+        d3.close()
+        cfgp.write_text('''<?xml version="1.0"?><opnsense><OPNsense><unisense><privacy><provider>unbound</provider>
+<block>testing-blocked-website.example</block><allow>my-bank.example</allow><services></services><gaming>1</gaming></privacy>
+<profiles><profiles><profile uuid="p1"><name>Kids</name><services>tiktok</services></profile></profiles></profiles></unisense>
+<unboundplus><dnsbl><blocklist uuid="%s"><description>UniSense profile: Kids</description></blocklist>
+<blocklist uuid="%s"><description>UniSense Privacy</description></blocklist></dnsbl></unboundplus></OPNsense></opnsense>''' % (K, H))
+        t0 = time.time()
+        lg = call('log', '50', str(t1))
+        took = time.time() - t0
+        rows = lg.get('rows', [])
+        w = {r['domain']: r['why'] for r in rows}
+        t('live: only lookups since the last ones shown, newest first, in %.2f s with 200,000 older rows' % took,
+          lg['ok'] and [r['domain'] for r in rows] == ['www.google.com', 'www.my-bank.example', 'api.steampowered.com',
+                                                        'testing-blocked-website.example', 'ads.example.net', 'www.tiktok.com']
+          and took < 2, [r['domain'] for r in rows])
+        t('why: a service a profile blocks, named, with whose profile',
+          w['www.tiktok.com'] == {'scope': 'Kids profile', 'kind': 'service', 'why': 'Blocked service: TikTok', 'rule': 'tiktok.com',
+                                  'service': 'tiktok'}, w['www.tiktok.com'])
+        t('why: a list, by its name, for every device', w['ads.example.net'] == {'scope': 'every device', 'kind': 'list',
+          'why': 'On the hagezi Multi PRO - Extended protection list', 'list': 'hagezi Multi PRO - Extended protection'}, w['ads.example.net'])
+        t('why: your own block (a drop counts as blocked)', w['testing-blocked-website.example']['kind'] == 'rule' and
+          w['testing-blocked-website.example']['rule'] == 'testing-blocked-website.example', w['testing-blocked-website.example'])
+        t('why allowed: gaming-safe, your allow list (a parent entry), answered by the firewall',
+          w['api.steampowered.com']['kind'] == 'gaming' and w['www.my-bank.example'] == {'kind': 'allow', 'why': 'Your allow list',
+                                                                                          'rule': 'my-bank.example'}
+          and w['www.google.com']['kind'] == 'local', w)
+        t('the device by its name from Unbound, and its address', rows[-1]['client'] == 'kids-ipad' and rows[-1]['ip'] == '10.10.0.50'
+          and rows[-1]['blocked'] and not rows[0]['blocked'], rows[-1])
+        (work / 'dnsbl.json').write_text(json.dumps({
+            'data': {'tiktok.com': [{'bl': 'Custom', 'wildcard': True, 'idx': K}],
+                     'ads.example.net': [{'bl': 'hgz003', 'wildcard': False, 'idx': H}],
+                     'example.org': [{'bl': 'hgz003', 'wildcard': True, 'idx': H}],
+                     'my-bank.example': [{'bl': 'hgz003', 'wildcard': True, 'idx': H}]},
+            'config': {'general': {'has_wildcards': True}, K: {'source_nets': ['10.10.0.50/32'], 'pass_regex': ''},
+                       H: {'source_nets': [], 'pass_regex': r'^(my-bank\.example)$'}}}))
+        os.environ['UNISENSE_DNSBL'] = str(work / 'dnsbl.json')
+        importlib.reload(P)
+        e = call('explain', 'www.tiktok.com', '10.10.0.50')
+        t('explain: the entry that matched (a parent covering its subdomains), the service and the profile',
+          e['blocked'] and e['entry'] == 'tiktok.com' and e['covers_subdomains'] and e['why']['why'] == 'Blocked service: TikTok' and
+          e['why']['scope'] == 'Kids profile', e)
+        t('explain: another device is not in that profile, so not blocked',
+          call('explain', 'www.tiktok.com', '10.10.0.20')['blocked'] is False)
+        e = call('explain', 'cdn.example.org', '10.10.0.20')
+        t('explain: a list entry for the whole domain', e['blocked'] and e['entry'] == 'example.org' and e['why']['kind'] == 'list', e)
+        t('explain: an exact entry does not cover subdomains', call('explain', 'x.ads.example.net', '10.10.0.20')['blocked'] is False
+          and call('explain', 'ads.example.net', '10.10.0.20')['blocked'] is True)
+        e = call('explain', 'my-bank.example', '10.10.0.20')
+        t('explain: on a list but let through by the allow rule', e['blocked'] is False and e['why']['kind'] == 'allow', e)
+        t('explain: only domain names', call('explain', 'not a domain', '10.10.0.20')['ok'] is False)
         os.environ['UNISENSE_UNBOUND_DB'] = str(work / 'missing.duckdb')
         (work / 'clients.json').unlink()
         importlib.reload(P)

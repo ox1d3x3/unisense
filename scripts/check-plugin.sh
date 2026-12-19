@@ -32,7 +32,7 @@ fi
 for f in settheme.php setup_cron.php setup_shield.php setup_privacy.php; do
 	head -n 1 "$TREE/scripts/unisense/$f" | grep -qx '#!/usr/local/bin/php' || { echo "✗ $f shebang"; fail=1; }
 done
-for f in trafficmap.py shield.py privacy.py dnsclients.py lists.py dnsbl_quick.py blockpage.py ports.py internet.py update.py devlog.py hostnames.py; do
+for f in trafficmap.py shield.py privacy.py dnsclients.py lists.py dnsbl_quick.py blockpage.py ports.py internet.py update.py devlog.py hostnames.py querylog.py; do
 	head -n 1 "$TREE/scripts/unisense/$f" | grep -qx '#!/usr/local/bin/python3' || { echo "✗ $f shebang"; fail=1; }
 	python3 -m py_compile "$TREE/scripts/unisense/$f" || { echo "✗ $f syntax"; fail=1; }
 done

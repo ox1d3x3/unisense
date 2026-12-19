@@ -1085,17 +1085,44 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(d)
         if action.startswith('log'):
             r = random.Random(9)
-            doms = [('app-measurement.com', True, 'hagezi Multi PRO - Extended protection'), ('www.google.com', False, ''),
-                    ('i.ytimg.com', False, ''), ('ads.tiktok.com', True, 'hagezi Multi PRO - Extended protection'),
-                    ('api.steampowered.com', False, ''), ('telemetry.dropbox.com', True, 'hagezi Multi PRO - Extended protection')]
+            W = {'app-measurement.com': {'kind': 'list', 'why': 'On the hagezi PRO list', 'list': 'hagezi PRO', 'scope': 'every device'},
+                 'testing-blocked-website.example': {'kind': 'rule', 'why': 'Your block list', 'rule': 'testing-blocked-website.example',
+                                                     'scope': 'every device'},
+                 'www.tiktok.com': {'kind': 'service', 'why': 'Blocked service: TikTok', 'rule': 'tiktok.com', 'service': 'tiktok',
+                                    'scope': 'Kids profile'},
+                 'api.steampowered.com': {'kind': 'gaming', 'why': 'Gaming-safe: never blocked'},
+                 'www.google.com': {'kind': 'local', 'why': 'Answered by the firewall (Safe Search or a host override)'},
+                 'i.ytimg.com': {'kind': 'pass', 'why': 'Allowed'}}
+            doms = [('app-measurement.com', True), ('www.google.com', False), ('i.ytimg.com', False), ('www.tiktok.com', True),
+                    ('api.steampowered.com', False), ('testing-blocked-website.example', True)]
+            parts = action.split('/')
+            since = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+            Handler.PV_LOG_CALLS = getattr(Handler, 'PV_LOG_CALLS', []) + [action]
+            if since:
+                # live: one new lookup a second since the last one shown
+                rows = []
+                for k, t in enumerate(range(max(since + 1, now - 5), now + 1)):
+                    dmn, b = doms[(t + k) % len(doms)]
+                    rows.append({'t': t, 'client': 'kids-ipad', 'ip': '192.168.1.42', 'name': 'kids-ipad', 'domain': dmn, 'type': 'A',
+                                 'blocked': b, 'list': W[dmn].get('list', ''), 'why': W[dmn], 'source': 'Recursion', 'rcode': 'NOERROR', 'ms': 0 if b else 9})
+                return self._json({'ok': True, 'rows': rows[::-1], 'now': now})
             rows = []
             for i in range(80):
-                dmn, b, l = doms[r.randrange(len(doms))]
+                dmn, b = doms[r.randrange(len(doms))]
                 ip = r.choice(['192.168.1.20', '192.168.1.42', '192.168.20.15', '192.168.1.31'])
-                rows.append({'t': now - i * 7, 'client': ip, 'ip': ip, 'domain': dmn, 'type': r.choice(['A', 'AAAA', 'HTTPS']),
-                             'blocked': b, 'list': l, 'source': 'Cache' if r.random() < .4 else 'Recursion', 'rcode': 'NOERROR',
-                             'ms': 0 if b else r.randint(0, 40)})
-            return self._json({'ok': True, 'rows': rows})
+                rows.append({'t': now - 10 - i * 7, 'client': ip, 'ip': ip, 'domain': dmn, 'type': r.choice(['A', 'AAAA', 'HTTPS']),
+                             'blocked': b, 'list': W[dmn].get('list', ''), 'why': W[dmn], 'source': 'Cache' if r.random() < .4 else 'Recursion',
+                             'rcode': 'NOERROR', 'ms': 0 if b else r.randint(0, 40)})
+            return self._json({'ok': True, 'rows': rows, 'now': now})
+        if action.startswith('explain'):
+            from urllib.parse import parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            dom = (qs.get('domain') or [''])[0]
+            if dom == 'www.tiktok.com':
+                return self._json({'ok': True, 'blocked': True, 'domain': dom, 'client': (qs.get('client') or [''])[0], 'entry': 'tiktok.com',
+                                   'covers_subdomains': True, 'why': {'kind': 'service', 'why': 'Blocked service: TikTok', 'rule': 'tiktok.com',
+                                                                      'scope': 'Kids profile'}})
+            return self._json({'ok': True, 'blocked': False, 'domain': dom, 'why': {'kind': 'pass', 'why': 'Allowed'}})
         if action == 'test':
             return self._json({'ok': True, 'version': 'v0.107.55', 'protection': True})
         if action == 'lists':
@@ -1283,6 +1310,8 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == '/api/core/dashboard/save_widgets':   # the dashboard's own Save (tests read what was sent)
             Handler.DASH_SAVED = json.loads(self.body or b'{}')
             return self._json({'result': 'saved'})
+        if self.path == '/__pvlogcalls':      # tests: which query log calls the page made
+            return self._json(getattr(Handler, 'PV_LOG_CALLS', []))
         if self.path == '/__devlogdemo':     # docs: a recording in progress with a few problems
             import base64
             devlog_run('stop')

@@ -69,6 +69,24 @@ def main():
         shot(b, 'trafficmap-light', 'trafficmap', 'light', size=(1440, 1400), wait=6000)
         shot(b, 'shield-dark', 'shield', 'dark', size=(1440, 1200), wait=3500)
         shot(b, 'privacy-dark', 'shield#privacy', 'dark', size=(1440, 1200), wait=3500)
+
+        def query_log(pg):
+            card = pg.locator('[data-upv="log-card"]')
+            card.scroll_into_view_if_needed()
+            pg.click('[data-upv-filter="blocked"]')
+            pg.click('[data-upv-live]')
+            pg.wait_for_selector('[data-upv="log"] tbody tr.is-new', timeout=10000)
+            pg.click('[data-upv-live]')
+            pg.locator('[data-upv="log"] tbody tr.is-blocked .upv-dom-btn', has_text='www.tiktok.com').first.click()
+            pg.wait_for_selector('.upv-why-box:has-text("it matches")', timeout=8000)
+            pg.evaluate("document.querySelector('.upv-log-wrap').scrollTop = 0")
+            pg.mouse.move(5, 5)
+            pg.wait_for_timeout(400)
+            box = card.bounding_box()
+            pg.screenshot(path=str(OUT / 'querylog-dark.png'), clip={'x': box['x'] - 8, 'y': box['y'] - 8,
+                                                                    'width': box['width'] + 16, 'height': min(box['height'], 620) + 16})
+
+        shot(b, 'querylog-scratch', 'shield#privacy', 'dark', size=(1440, 2000), wait=3500, action=query_log)
         shot(b, 'requests-dark', 'shield#requests', 'dark', size=(1440, 700), wait=2500)
         shot(b, 'profiles-dark', 'shield#profiles', 'dark', size=(1440, 760), wait=2500)
 

@@ -822,6 +822,31 @@ t "List health: names as Unbound shows them; your own list by its address" 'grep
 t "Unbound Safe Search state offered; no PHP warnings from Privacy" 'grep -q "^core-safe true$" "$S/papi.out" && ! grep -qiE "(warning|notice|deprecated|fatal).*unisense" "$S/priv.err"' show
 t "a blocked service: saved, catalogue offered, just its names cleared from the cache" 'grep -q "^saved tiktok true$" "$S/papi.out" && grep -q "\"services\":15" "$S/papi.out" && grep -qE "unisense privacy apply .?dnsbl,stats,flush:tiktok.com,flush:tiktokv.com" "$S/configd.log"' show
 
+echo "Privacy query log: why and the live view (real controller)"
+cat > "$S/qlog.php" <<'PHP'
+<?php
+require_once('script/load_phalcon.php');
+$c = new \OPNsense\Unisense\Api\PrivacyController();
+$c->response = new \OPNsense\Mvc\Response();
+$ask = function ($get) use ($c) {
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_GET = $get;
+    $_REQUEST = $get;
+    $c->request = new \OPNsense\Mvc\Request();
+    return json_encode($c->explainAction());
+};
+echo 'bad-domain ', $ask(['domain' => 'x; rm -rf /', 'client' => '10.0.0.1']), "\n";
+echo 'bad-client ', $ask(['domain' => 'www.tiktok.com', 'client' => '10.0.0.1; ls']), "\n";
+echo 'good ', $ask(['domain' => 'WWW.TikTok.com', 'client' => '192.168.1.42']), "\n";
+echo 'log ', json_encode($c->logAction('5000', '1797600000')), "\n";
+PHP
+: > "$S/configd.log"
+out="$("$PHP" "$S/qlog.php" 2>&1)" || true
+t "Why?: anything but a domain or an address is refused before configd" 'printf "%s\n" "$out" | grep -q "^bad-domain .*not a domain" && printf "%s\n" "$out" | grep -q "^bad-client .*not an address" && ! grep -q "rm -rf\|; ls" "$S/configd.log"' show
+t "Why?: the domain (lower case) and the device go to configd" 'grep -qE "^unisense privacy explain .?www\.tiktok\.com.? .?192\.168\.1\.42" "$S/configd.log"' show
+t "live: the newest lookups since a time, at most 1000" 'grep -qE "^unisense privacy log .?1000.? .?1797600000" "$S/configd.log"' show
+t "no PHP warnings from the query log" '! printf "%s" "$out" | grep -qiE "warning|notice|deprecated|fatal"' show
+
 echo "Dev logs API (real controller, through configd)"
 cat > "$S/dl.php" <<'PHP'
 <?php

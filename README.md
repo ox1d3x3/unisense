@@ -189,6 +189,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - **List health**: each list's size, the domains only it has, how much it overlaps the others, when it was last downloaded, and how long the last rebuild took. An extra that adds almost nothing, and a list whose download is failing, are pointed out. A daily job (04:17) keeps the lists fresh.
 - **DNS per device** in the Network Map's device panel: lookups in the last 24 hours and how many were blocked, with a link to that device's query log
 - A dashboard: queries and share blocked, the last 24 hours, top blocked domains, top domains, busiest devices, and a searchable query log with **Allow / Block** on every line
+- **Live query log with why:** switch on **Live** to watch lookups as they happen. Every line says why it was blocked or let through, and for whom (*Blocked service: TikTok · Kids profile*, *On the hagezi PRO list · every device*, *Your allow list*, *Gaming-safe*). Click a domain for the exact entry that matched and how to let it through
 - **Already run AdGuard Home?** Connect it instead: the same dashboard, allow / block and its filtering switch
 - **Stops devices going around it**: sends hard-coded DNS (8.8.8.8) to the firewall and refuses DNS-over-TLS to other servers
 
@@ -432,7 +433,16 @@ Access is a separate privilege, **Lobby: Shield**. Uninstalling UniSense removes
 
 **Safe Search** makes Google, Bing, DuckDuckGo and YouTube show family-safe results. Built in, it uses Unbound's own Safe Search switch (if you had it on already, UniSense leaves it on); with AdGuard Home, its Safe Search setting.
 
-**Allow and block.** Every line of the top lists and the query log has an Allow or Block button; *Your rules* lists them, and you can type a domain. A blocked domain includes all its subdomains. The query log can be narrowed to blocked queries, a search, or one device.
+**Allow and block.** Every line of the top lists and the query log has an Allow or Block button; *Your rules* lists them, and you can type a domain. A blocked domain includes all its subdomains. The query log can be narrowed to blocked queries, a search (domains, devices and reasons), or one device.
+
+**Live and why.** **Live** in the query log's header shows new lookups at the top as they happen, every 3 seconds, only while the page is open and in view. Each line's result says why:
+- *Your block list* or *Your allow list*, with the rule that matched (a rule for a domain covers its subdomains);
+- *Blocked service: TikTok*;
+- *On the hagezi PRO list*;
+- *Gaming-safe: never blocked*;
+- *Answered by the firewall* (Safe Search or a host override).
+
+Blocked lines also say for whom: *every device*, or *Kids profile*. Click the domain to check it again right now for that device: you get the exact entry in Unbound's blocklist that matched (*tiktok.com, which covers all of its subdomains*), and what to change to let it through. Reasons come from what Unbound recorded for each lookup (its policy and list). The live view reads only the new rows from Unbound's own database, so it stays light. With AdGuard Home, the reasons come from AdGuard Home's own log.
 
 **Stop devices going around it.** Some devices use their own DNS. Choose the interfaces (LAN, IoT, Guest …), then:
 - *Send all plain DNS to this firewall* (built in, OPNsense 26.1+): a port forward answers hard-coded 8.8.8.8 / 1.1.1.1 queries from the firewall, so blocking still applies;
@@ -572,7 +582,7 @@ Open **Lobby → Shield → Recent blocks**, find the address and click 🔍 to 
 <details>
 <summary><b>A site or app stopped working after I turned on Privacy.</b></summary>
 
-Open **Lobby → Shield → Privacy**, filter the query log to *Blocked* and type part of the site's name or the device: click **Allow** on the domain. If several domains are involved, step the level down to *Balanced* or *Light*. Games should not be affected (gaming-safe is on by default); if one is, tell me which so it can be added.
+Open **Lobby → Shield → Privacy**, filter the query log to *Blocked* and type part of the site's name or the device (or switch on **Live** and load the site again). The line says what blocked it; click the domain for the exact entry and the fix, or click **Allow**. If several domains are involved, step the level down to *Balanced* or *Light*. Games should not be affected (gaming-safe is on by default); if one is, tell me which so it can be added.
 </details>
 
 <details>

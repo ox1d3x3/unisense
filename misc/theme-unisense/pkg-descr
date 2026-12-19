@@ -35,6 +35,11 @@ or email.
 Plugin Changelog
 ================
 
+1.36.0
+
+* Privacy: a live query log, and why each lookup was blocked or allowed
+  (list, your rule, blocked service, profile); Why? shows the exact entry
+
 1.35.0
 
 * Device names from DHCP (dnsmasq, Kea, ISC: reservations and leases) in

@@ -329,9 +329,24 @@ class PrivacyController extends ApiControllerBase
         return $this->runJson('unisense privacy summary');
     }
 
-    public function logAction($n = '200')
+    /** the newest lookups, each with why; since (epoch) = only newer ones, for the live view */
+    public function logAction($n = '200', $since = '0')
     {
-        return $this->runJson('unisense privacy log', [(string)max(10, min(1000, (int)$n))]);
+        return $this->runJson('unisense privacy log', [(string)max(10, min(1000, (int)$n)), (string)max(0, (int)$since)]);
+    }
+
+    /** would a domain be blocked for a device right now, and by what (the entry, list and policy) */
+    public function explainAction()
+    {
+        $domain = strtolower(trim((string)$this->request->get('domain', null, '')));
+        $client = trim((string)$this->request->get('client', null, ''));
+        if (!preg_match('/^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}$/', $domain)) {
+            return ['ok' => false, 'error' => 'not a domain name'];
+        }
+        if ($client !== '' && filter_var($client, FILTER_VALIDATE_IP) === false) {
+            return ['ok' => false, 'error' => 'not an address'];
+        }
+        return $this->runJson('unisense privacy explain', [$domain, $client === '' ? '127.0.0.1' : $client], 30);
     }
 
     public function testAction()
