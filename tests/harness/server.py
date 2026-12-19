@@ -215,6 +215,7 @@ LABELS = {   # two devices drawn under the access point they connect through
     'a0000000-0000-4000-8000-000000000001': {'mac': '3c:5a:b4:77:88:99', 'name': '', 'icon': '', 'parent': 'b4:fb:e4:12:34:56', 'link': '', 'port': '', 'color': ''},
     'a0000000-0000-4000-8000-000000000002': {'mac': 'a4:83:e7:11:22:33', 'name': '', 'icon': '', 'parent': 'b4:fb:e4:12:34:56', 'link': '', 'port': '', 'color': ''},
 }
+FORGOTTEN = {}   # mac -> when (Network Map: devices the user forgot)
 PORTS = {   # a four-port box: WAN, the LAN with its VLANs, a homelab port, the access point's port
     'ports': [
         {'name': 'igc0', 'mac': '00:0d:b9:aa:00:00', 'up': True, 'speed': '1000baseT', 'carries': ['igc0']},
@@ -457,8 +458,38 @@ class Handler(SimpleHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    # Q-Feeds and CrowdSec as their own APIs answer (tests switch them; 'deny': no privilege, 'slow': Apply takes 4 s)
+    ADDONS = {'qfeeds': {'installed': True, 'key': True, 'dns': False}, 'crowdsec': {'installed': True, 'bouncer': True, 'agent': True},
+              'deny': False, 'slow': False, 'calls': []}
+
+    def addon_api(self, path):
+        A = Handler.ADDONS
+        body = self.sh_body()
+        A['calls'].append([path, body])
+        k = 'qfeeds' if path.startswith('/api/q_feeds/') else 'crowdsec'
+        if not A[k]['installed']:
+            return self._json({'errorMessage': 'Endpoint not found'}, 404)
+        if A['deny']:
+            return self._json({'status': 403, 'message': 'Forbidden'}, 403)
+        if self.command != 'POST':
+            return self._json({'result': 'failed'})
+        if path in ('/api/q_feeds/settings/set', '/api/crowdsec/general/set'):
+            v = (body.get('connect', {}).get('general', {}).get('enable_unbound_bl') if k == 'qfeeds'
+                 else body.get('general', {}).get('firewall_bouncer_enabled'))
+            if v not in ('0', '1'):
+                return self._json({'result': 'failed', 'validations': {'x': 'bad value'}})
+            A[k]['dns' if k == 'qfeeds' else 'bouncer'] = v == '1'
+            return self._json({'result': 'saved'})
+        if path in ('/api/q_feeds/settings/reconfigure', '/api/crowdsec/service/reconfigure'):
+            if A['slow']:
+                time.sleep(4)
+            return self._json({'status': 'ok'})
+        return self._json({'errorMessage': 'Endpoint not found'}, 404)
+
     def api(self):
         path = urlparse(self.path).path
+        if path.startswith('/api/q_feeds/') or path.startswith('/api/crowdsec/'):
+            return self.addon_api(path)
         if path.startswith('/api/unisense/trafficmap/'):
             return self.trafficmap_api(path[len('/api/unisense/trafficmap/'):])
         if path.startswith('/api/unisense/privacy/'):
@@ -575,6 +606,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(PORTS)
         if name == 'search_device':
             return self._json(grid([dict(uuid=u, **v) for u, v in sorted(LABELS.items())]))
+        if name == 'forgotten':
+            return self._json({'forgotten': [{'mac': m, 't': w} for m, w in sorted(FORGOTTEN.items())]})
         if self.command != 'POST':
             return self._json({'errorMessage': 'POST required'}, 405)
         if name in ('add_device', 'set_device'):
@@ -589,6 +622,29 @@ class Handler(SimpleHTTPRequestHandler):
                            'parent': str(dev.get('parent', '')).lower(), 'link': str(dev.get('link', '')),
                            'port': str(dev.get('port', '')), 'color': str(dev.get('color', ''))}
             return self._json({'result': 'saved', 'uuid': uid} if name == 'add_device' else {'result': 'saved'})
+        if name == 'forget':      # like NetworkmapController::forget(): guards, the label goes, one save
+            mac = str(body.get('mac', '')).lower()
+            if not re.match(r'^([0-9a-f]{2}:){5}[0-9a-f]{2}$', mac):
+                return self._json({'result': 'failed', 'error': 'invalid MAC address'})
+            pr = self.PR
+            reason = 'blocked' if mac in pr['blocked'] else 'quarantine' if mac in pr['quarantine'] else \
+                'profile' if any(mac in x['devices'] for x in pr['profiles']) else ''
+            if reason:
+                return self._json({'result': 'failed', 'reason': reason})
+            label = None
+            for u, v in list(LABELS.items()):
+                if v['mac'] == mac:
+                    label = {k: v[k] for k in ('name', 'icon', 'parent', 'link', 'port', 'color')}
+                    del LABELS[u]
+            FORGOTTEN[mac] = int(time.time())
+            return self._json({'result': 'saved', 'mac': mac, 'label': label})
+        if name == 'unforget':
+            mac = str(body.get('mac', '')).lower()
+            FORGOTTEN.pop(mac, None)
+            lab = body.get('label')
+            if isinstance(lab, dict) and not any(v['mac'] == mac for v in LABELS.values()):
+                LABELS[str(uuid.uuid4())] = dict({k: str(lab.get(k, '')) for k in ('name', 'icon', 'parent', 'link', 'port', 'color')}, mac=mac)
+            return self._json({'result': 'saved', 'mac': mac})
         if name == 'del_device':
             if arg in LABELS:
                 del LABELS[arg]
@@ -725,7 +781,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     # ---- Shield (scripts/unisense/shield.py output) ----
     SH = {'enabled': True, 'countries': ['RU', 'KP'], 'feeds': ['spamhaus', 'feodo', 'et', 'cins', 'dshield'],
-          'allowlist': ['203.0.113.7'], 'vtkey': True, 'abuseipdbkey': False, 'ack': 0, 'allows': {}}
+          'allowlist': ['203.0.113.7'], 'vtkey': True, 'abuseipdbkey': False, 'autolookup': True, 'ack': 0, 'allows': {}}
     SH_FEEDS = [
         ('spamhaus', 'Spamhaus DROP', 'threat', True, 'Hijacked and criminal networks that should never be reached at all.', 1489),
         ('feodo', 'abuse.ch Feodo Tracker', 'threat', True, 'Active botnet command servers (Emotet, QakBot, Dridex …); often only a handful at a time.', 3),
@@ -738,7 +794,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def sh_settings(self):
         sh = self.SH
-        return {k: sh[k] for k in ('enabled', 'countries', 'feeds', 'allowlist', 'vtkey', 'abuseipdbkey')}
+        return {k: sh[k] for k in ('enabled', 'countries', 'feeds', 'allowlist', 'vtkey', 'abuseipdbkey', 'autolookup')}
 
     def sh_status(self):
         now = int(time.time())
@@ -767,7 +823,7 @@ class Handler(SimpleHTTPRequestHandler):
                                            'scanner': {'name': 'unisense_scanners', 'entries': scanner if sh['enabled'] else 0}},
                 'limit': 1000000, 'rules': ['country-in', 'country-out', 'scanner-in', 'threat-in', 'threat-out'],
                 'updated': now - 600, 'stats': {'today': days[-1]['counts'], 'week': week, 'days': days},
-                'alerts': unseen, 'alerts_total': 2, 'keys': {'vt': sh['vtkey'], 'abuseipdb': sh['abuseipdbkey']},
+                'alerts': unseen, 'alerts_total': 2, 'keys': {'vt': sh['vtkey'], 'abuseipdb': sh['abuseipdbkey'], 'auto': sh['autolookup']},
                 'db': True, 'errors': [], 'home': 'AU',
                 'protection': self.sh_protection(unseen), 'timeline': self.sh_timeline(), 'devices': self.sh_devices(),
                 'allows': [{'net': n + '/32', 'addr': n, 'dur': d, 'until': u, 'added': now, 'forever': False}
@@ -946,6 +1002,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def shield_api(self, action):
         sh = self.SH
+        if action == 'addons':
+            return self._json({k: dict(Handler.ADDONS[k]) for k in ('qfeeds', 'crowdsec')})
         if action == 'requests':
             reqs = self.SH_REQS
             return self._json({'ok': True, 'pending': len([r for r in reqs if r['status'] == 'pending']), 'requests': reqs})
@@ -1015,6 +1073,8 @@ class Handler(SimpleHTTPRequestHandler):
                         sh[k] = list(body[k]) if isinstance(body[k], list) else [x for x in str(body[k]).split(',') if x]
                 if 'enabled' in body:
                     sh['enabled'] = str(body['enabled']) == '1'
+                if 'autolookup' in body:
+                    sh['autolookup'] = str(body['autolookup']) == '1'
                 for k in ('vtkey', 'abuseipdbkey'):
                     if k in body:
                         sh[k] = bool(body[k])
@@ -1304,6 +1364,26 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == '/__slow':           # tests: answer saves like a busy firewall (2.5 s)
             Handler.SLOW['on'] = self.body == b'1'
             return self._json({'ok': True})
+        if self.path == '/__addons':         # tests: how the two plugins answer, and what the page sent them
+            req = json.loads(self.body.decode() or '{}')
+            for k, v in req.items():
+                if k in ('qfeeds', 'crowdsec'):
+                    Handler.ADDONS[k].update(v)
+                elif k in ('deny', 'slow'):
+                    Handler.ADDONS[k] = bool(v)
+            calls = Handler.ADDONS['calls'][:]
+            if req.get('clear'):
+                Handler.ADDONS['calls'][:] = []
+            return self._json({'calls': calls, 'qfeeds': Handler.ADDONS['qfeeds'], 'crowdsec': Handler.ADDONS['crowdsec']})
+        if self.path == '/__arp':            # tests: a device connects ({"add": {...}}) or leaves ({"del": mac})
+            req = json.loads(self.body.decode() or '{}')
+            arp = MOCKS['/api/diagnostics/interface/get_arp']
+            if req.get('add'):
+                arp.append(dict({'intf': 'igc1', 'intf_description': 'LAN', 'permanent': False, 'expired': False,
+                                 'manufacturer': '', 'hostname': ''}, **req['add']))
+            if req.get('del'):
+                arp[:] = [a for a in arp if a['mac'] != req['del']]
+            return self._json({'ok': True, 'forgotten': sorted(FORGOTTEN)})
         if self.path == '/__update':         # tests: back to "an update is available"
             UPDATE.update(phase='idle', t=0, auto=True)
             return self._json({'ok': True})

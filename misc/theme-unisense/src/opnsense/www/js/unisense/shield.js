@@ -177,6 +177,9 @@
 
     /* -------------------------------------------------------------- state */
     var S = {
+        addons: null,       // Q-Feeds and CrowdSec, as their own settings have them
+        addonMsg: {},
+        addonBusy: {},
         settings: null,
         status: null,
         hits: null,
@@ -249,6 +252,8 @@
                 '<label class="ush-switch" title="Threat lists on or off"><input type="checkbox" data-ush="enabled"><span></span></label>') +
             card('vpn', t('vpn', 'VPN apps'), t('vpnHelp', 'Stops devices using commercial VPN services (NordVPN, PIA, ExpressVPN, Mullvad …) by their networks and the usual VPN ports. Xbox and PlayStation party chat ports stay open. Leave it off if you use a VPN yourself.'), '',
                 '<label class="ush-switch" title="VPN apps blocked"><input type="checkbox" data-ush-feed="vpn"><span></span></label>') +
+            card('addons', t('addons', 'Q-Feeds and CrowdSec'), t('addonsHelp', 'Two OPNsense plugins that block known-bad addresses too. Switch them here; everything else stays on their own pages.'),
+                '<ul class="ush-feeds" data-ush="addons"></ul>') +
             card('countries', t('countries', 'Blocked countries'), t('countriesHelp', 'Connections from these countries are dropped, and your devices cannot connect to them.'),
                 '<div class="ush-chips" data-ush="chips"></div>' +
                 '<form class="ush-add" data-ush="add-form"><input type="text" class="form-control" list="ush-cc" data-ush="add-cc" ' +
@@ -266,6 +271,10 @@
                 '<input type="password" class="form-control" data-ush="vtkey" autocomplete="off"></label>' +
                 '<label class="ush-field"><span>AbuseIPDB <a href="https://www.abuseipdb.com/register" target="_blank" rel="noopener">get a free key</a></span>' +
                 '<input type="password" class="form-control" data-ush="abuseipdbkey" autocomplete="off"></label>' +
+                '<div class="ush-auto" data-ush="auto-row">' +
+                '<label class="ush-switch ush-switch-sm"><input type="checkbox" data-ush="autolookup" aria-describedby="ush-auto-help"><span></span></label>' +
+                '<span class="ush-feed-body"><span class="ush-feed-name"><b>' + esc(t('autoLookup', 'Look up alert addresses automatically')) + '</b></span>' +
+                '<small id="ush-auto-help" data-ush="auto-help"></small></span></div>' +
                 '<div class="ush-row"><button type="button" class="btn btn-default btn-sm" data-ush-action="save-keys">' + esc(t('save', 'Save')) + '</button>' +
                 '<span class="ush-msg" data-ush="keys-msg"></span></div>') +
             '</div></div>' +
@@ -323,7 +332,20 @@
     }
 
     /* ------------------------------------------------------------ loading */
+    function loadAddons() {
+        return fetchJson(API + 'addons', 30000).then(function (d) {
+            if (d && d.qfeeds && d.crowdsec && !Object.keys(S.addonBusy).length) {
+                S.addons = d;
+                renderAddons();
+                renderSummaries();
+            }
+        });
+    }
+
     function load() {
+        if (!S.addons) {        // once here; again when Settings opens and after a switch (never every poll)
+            loadAddons();
+        }
         return fetchJson(API + 'get', 60000).then(function (d) {
             if (!d || !d.settings) {
                 S.failed = true;
@@ -413,6 +435,14 @@
     window.UniSense.shieldRefresh = function () {
         Promise.all([load(), loadHits(), loadAlerts()]);
     };
+    window.UniSense.shieldAddons = function () {
+        return loadAddons();
+    };
+    document.addEventListener('click', function (e) {
+        if (e.target.closest && e.target.closest('[data-ush-tab="settings"]')) {
+            loadAddons();
+        }
+    });
 
     function poll() {
         clearTimeout(S.timer);
@@ -446,7 +476,7 @@
     }
 
     /* ------------------------------------------------------------ settings sections and the status card */
-    var SECTIONS = ['lists', 'vpn', 'countries', 'allow', 'keys'];
+    var SECTIONS = ['lists', 'vpn', 'addons', 'countries', 'allow', 'keys'];
 
     function sections() {
         // the side column becomes Settings: each card folds, and says how it is set while folded
@@ -490,7 +520,8 @@
             vpn: s.enabled && s.feeds.indexOf('vpn') !== -1 ? 'blocked' : 'off',
             countries: s.countries.length ? s.countries.length + ' blocked' : 'none',
             allow: allows ? allows + ' allowed' : 'none',
-            keys: s.vtkey || s.abuseipdbkey ? 'set' : 'not set'
+            keys: s.vtkey || s.abuseipdbkey ? (s.autolookup === false ? 'set · manual only' : 'set · automatic') : 'not set',
+            addons: addonsSummary()
         };
         Object.keys(sums).forEach(function (k) {
             var el = q(k + '-sum');
@@ -780,8 +811,160 @@
         }).join(''));
     }
 
+    /* ------------------------------------------------------------ Q-Feeds and CrowdSec */
+    var ADDONS = {
+        qfeeds: {
+            name: 'Q-Feeds', title: 'Q-Feeds domain blocking', short: 'Q-Feeds DNS', pkg: 'os-q-feeds-connector', page: '/ui/q_feeds/#settings', home: 'https://qfeeds.com/opnsense/',
+            field: 'dns', switchTitle: 'Q-Feeds domain blocking',
+            about: 'Blocks known malware and phishing domains in Unbound DNS, for every device.',
+            set: '/api/q_feeds/settings/set', apply: '/api/q_feeds/settings/reconfigure',
+            body: function (on) { return { connect: { general: { enable_unbound_bl: on ? '1' : '0' } } }; }
+        },
+        crowdsec: {
+            name: 'CrowdSec', title: 'CrowdSec blocking', short: 'CrowdSec', pkg: 'os-crowdsec', page: '/ui/crowdsec/general/index', home: 'https://www.crowdsec.net/',
+            field: 'bouncer', switchTitle: 'CrowdSec blocking',
+            about: 'Its firewall bouncer drops addresses CrowdSec has banned: attackers seen in your logs and by its community.',
+            set: '/api/crowdsec/general/set', apply: '/api/crowdsec/service/reconfigure',
+            body: function (on) { return { general: { firewall_bouncer_enabled: on ? '1' : '0' } }; }
+        }
+    };
+
+    function addonsSummary() {
+        var a = S.addons;
+        if (!a) {
+            return '';
+        }
+        var parts = Object.keys(ADDONS).filter(function (k) { return a[k] && a[k].installed; }).map(function (k) {
+            return ADDONS[k].short + ' ' + (a[k][ADDONS[k].field] ? 'on' : 'off');
+        });
+        return parts.length ? parts.join(' · ') : 'not installed';
+    }
+
+    function extEntries(name) {
+        return ((S.status || {}).external || []).filter(function (x) { return x.name === name; })
+            .reduce(function (n, x) { return n + (x.entries || 0); }, 0);
+    }
+
+    function renderAddons() {
+        var el = q('addons');
+        var a = S.addons;
+        if (!el || !a) {
+            return;
+        }
+        S.addonMsg = S.addonMsg || {};
+        S.addonBusy = S.addonBusy || {};
+        setHtml(el, Object.keys(ADDONS).map(function (k) {
+            var A = ADDONS[k];
+            var x = a[k] || {};
+            var working = S.addonBusy[k];
+            var on = !!x[A.field];
+            var meta = [];
+            var note = '';
+            var link = '';
+            if (!x.installed) {
+                note = t('notInstalled', 'Not installed. Add') + ' ' + A.pkg + ' ' + t('notInstalled2', 'under System → Firmware → Plugins to use it.');
+                link = '<a href="/ui/core/firmware#plugins">' + esc(t('plugins', 'Plugins')) + '</a> · <a href="' + esc(A.home) + '" target="_blank" rel="noopener">' + esc(t('about', 'About')) + '</a>';
+            } else {
+                link = '<a href="' + esc(A.page) + '">' + esc(A.name + ' ' + t('settingsWord', 'settings')) + '</a>';
+                var n = extEntries(A.name);
+                if (k === 'qfeeds') {
+                    if (!x.key) {
+                        note = t('qfNoKey', 'Needs your free Q-Feeds key first: add it on its settings page.');
+                    }
+                    meta.push(n ? num(n) + ' ' + t('qfAddrs', 'addresses on its firewall lists (used by your own rules)') :
+                        t('qfNoRules', 'Its address lists work through firewall rules you add on its page.'));
+                } else {
+                    if (on) {
+                        meta.push(num(n) + ' ' + (n === 1 ? t('csBanned1', 'address banned right now') : t('csBanned', 'addresses banned right now')));
+                    } else if (x.agent) {
+                        note = t('csWatching', 'Off: CrowdSec still watches and reports, it just does not block.');
+                    }
+                }
+            }
+            var note2 = S.addonMsg[k] || null;
+            return '<li class="ush-feed' + (on && x.installed ? ' is-on' : '') + (x.installed ? '' : ' is-missing') + '" data-ush-addon-row="' + k + '">' +
+                '<label class="ush-switch ush-switch-sm" title="' + esc(t(k + 'Switch', A.switchTitle)) + '"><input type="checkbox" data-ush-addon="' + k + '"' +
+                (on && x.installed ? ' checked' : '') + (!x.installed || working || (k === 'qfeeds' && !x.key) ? ' disabled' : '') +
+                ' aria-label="' + esc(t(k + 'Switch', A.switchTitle)) + '"><span></span></label>' +
+                '<span class="ush-feed-body"><span class="ush-feed-name"><b>' + esc(x.installed ? t(k + 'Title', A.title) : A.name) + '</b>' +
+                (working ? '<span class="ush-tag"><i class="fa fa-spinner fa-pulse"></i> ' + esc(working === 'saving' ? t('saving', 'Saving…') : t('applying', 'Applying…')) + '</span>' : '') +
+                '</span><small>' + esc(t(k + 'About', A.about)) + '</small>' +
+                (note ? '<small>' + esc(note) + '</small>' : '') +
+                (meta.length ? '<small class="ush-feed-meta">' + esc(meta.join(' · ')) + '</small>' : '') +
+                (note2 ? '<small class="' + (note2.error ? 'ush-err' : 'ush-ok') + '">' + (note2.error ? '<i class="fa fa-triangle-exclamation"></i> ' : '<i class="fa fa-check"></i> ') + esc(note2.text) + '</small>' : '') +
+                '<small class="ush-addon-link">' + link + '</small></span></li>';
+        }).join(''));
+    }
+
+    /* the plugin's own API: a POST that tells its status (403: no privilege, 404: not there) */
+    function postStatus(url, body, timeoutMs) {
+        return new Promise(function (resolve) {
+            if (!window.jQuery) {
+                resolve({ status: 0, data: null });
+                return;
+            }
+            window.jQuery.ajax({
+                url: url, type: 'POST', dataType: 'json', data: JSON.stringify(body || {}),
+                contentType: 'application/json; charset=utf-8', global: false, timeout: timeoutMs || 300000,
+                success: function (d, _s, xhr) { resolve({ status: xhr.status, data: d }); },
+                error: function (xhr, why) { resolve({ status: why === 'timeout' ? -1 : xhr.status, data: xhr.responseJSON || null }); }
+            });
+        });
+    }
+
+    /* switch a plugin on or off: its own save, then its own Apply (as its page does) */
+    function switchAddon(k, on) {
+        var A = ADDONS[k];
+        S.addonBusy[k] = 'saving';
+        S.addonMsg[k] = null;
+        renderAddons();
+        var done = function (text, error) {
+            delete S.addonBusy[k];
+            S.addonMsg[k] = text ? { text: text, error: !!error } : null;
+            renderAddons();
+            loadAddons().then(function () {
+                renderSummaries();
+            });
+        };
+        var noRight = function (st) {
+            return st === 403 || st === 401 ? t('addonNoRight', 'Your account may not change') + ' ' + A.name + ' ' + t('addonNoRight2', 'settings. Ask an administrator, or use its own page.') : '';
+        };
+        postStatus(A.set, A.body(on), 60000).then(function (r) {
+            if (noRight(r.status)) {
+                return done(noRight(r.status), true);
+            }
+            if (r.status === 404) {
+                return done(A.name + ' ' + t('addonGone', 'does not answer here: is it still installed?'), true);
+            }
+            var d = r.data || {};
+            if (d.result !== 'saved') {
+                var v = d.validations ? Object.keys(d.validations).map(function (f) { return d.validations[f]; }).join(' ') : '';
+                return done(v || d.error || d.errorMessage || t('saveError', 'Could not save. Try again.'), true);
+            }
+            S.addonBusy[k] = 'applying';
+            S.addons[k][A.field] = on;
+            renderAddons();
+            postStatus(A.apply, {}, 300000).then(function (ra) {
+                if (noRight(ra.status)) {
+                    return done(noRight(ra.status), true);
+                }
+                if (ra.status === -1) {
+                    return done(t('addonSlow', 'Saved. It is still applying in the background: give it a minute.'), false);
+                }
+                var da = ra.data || {};
+                if (ra.status !== 200 || (da.status && String(da.status).toLowerCase() !== 'ok')) {
+                    return done(t('addonApplyFailed', 'Saved, but') + ' ' + A.name + ' ' + t('addonApplyFailed2', 'reported a problem applying it:') + ' ' +
+                        (da.status_msg || da.message || da.errorMessage || da.status || ra.status), true);
+                }
+                done(t(k + 'Title', A.title) + ' ' + (on ? t('addonOn', 'is on.') : t('addonOff', 'is off.')), false);
+                load();
+            });
+        });
+    }
+
     function renderForms() {
         renderAllows();
+        renderAddons();
         var s = S.settings;
         var ta = q('allowlist');
         if (document.activeElement !== ta && !ta.__dirty) {
@@ -791,6 +974,18 @@
             var el = q(k);
             el.placeholder = s[k] ? '•••••••• saved' : 'not set';
         });
+        /* automatic lookups: only meaningful with a key; off keeps the keys for "Check an address" */
+        var key = !!(s.vtkey || s.abuseipdbkey);
+        var auto = q('autolookup');
+        auto.checked = key && s.autolookup !== false;
+        auto.disabled = !key;
+        q('auto-row').classList.toggle('is-off', !key);
+        var help = !key ? t('autoNoKey', 'Add a key above first.') :
+            auto.checked ? t('autoOn', 'A few new alert addresses are scored every 15 minutes, so alerts show how bad an address is.') :
+                t('autoOff', 'Off: your keys are only used when you press Check. Alerts show scores you already looked up.');
+        if (q('auto-help').textContent !== help) {
+            q('auto-help').textContent = help;
+        }
     }
 
     function devName(ip) {
@@ -1574,6 +1769,15 @@
             save({ feeds: feeds }, 'lists-msg').then(function () {
                 setTimeout(load, 8000);
             });
+            return;
+        }
+        var addon = el.getAttribute && el.getAttribute('data-ush-addon');
+        if (addon && ADDONS[addon] && S.addons && !(S.addonBusy || {})[addon]) {
+            switchAddon(addon, el.checked);
+            return;
+        }
+        if (el === q('autolookup')) {
+            save({ autolookup: el.checked ? '1' : '0' }, 'keys-msg');
             return;
         }
         if (el === q('allowlist')) {

@@ -817,6 +817,28 @@ def run(work):
     call('update')
     call('update')
     t('a lookup that fails waits before it is tried again', len(calls) - n == 2, calls[n:])
+
+    # the "Look up alert addresses automatically" switch: off keeps the keys, stops only the automatic lookups
+    S.fetch_text = fake_fetch
+    keyed = (work / 'config.xml').read_text()
+    t('no <autolookup> element (a box upgraded from 1.36): automatic lookups stay on', S.settings()['autolookup'] is True)
+    (work / 'config.xml').write_text(keyed.replace('<rules>', '<autolookup>0</autolookup><rules>'))
+    t('…switched off: the setting reads off, the keys stay', S.settings()['autolookup'] is False and S.settings()['vtkey'] == 'vt-test')
+    with lf.open('a') as f:
+        f.write(filterlog(stamp(4), U['threat-out'], 'igc1', 'in', '10.10.0.52', '1.10.16.99'))
+    call('status')
+    n = len(calls)
+    S.NOW += S.LOOKUP_RETRY + 1
+    call('update')
+    t('…and the list refresh looks nothing up by itself', len(calls) == n, calls[n:])
+    t('…status says lookups are off, keys still set', call('status')['keys'] == {'vt': True, 'abuseipdb': True, 'auto': False})
+    res = call('check', '1.10.16.99')
+    t('…the manual "Check an address" still uses the keys', len(calls) > n and res.get('ok') is not False, calls[n:])
+    (work / 'config.xml').write_text(keyed.replace('<rules>', '<autolookup>1</autolookup><rules>'))
+    n = len(calls)
+    S.NOW += S.LOOKUP_RETRY + 1
+    call('update')
+    t('switched back on: the next refresh looks alert addresses up again', len(calls) > n, calls[n:])
     S.fetch_text = real_fetch
     (work / 'config.xml').write_text(cx)
 

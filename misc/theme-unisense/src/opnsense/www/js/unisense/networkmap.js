@@ -235,6 +235,10 @@
         gateways: [],
         devices: {},        // mac -> device
         labels: {},         // mac -> {uuid, name, icon}
+        forgotten: {},      // mac -> when it was forgotten (kept off the map while offline)
+        forgetting: {},     // mac -> when: being saved
+        unforgetting: {},   // mac -> true: Undo or "came back" being saved
+        forgetAsk: '',      // the device whose "Forget this device" is waiting for a yes
         system: null,
         rates: {},          // ip -> {in, out}
         filter: 'all',
@@ -323,7 +327,8 @@
             S.system ? Promise.resolve(S.system) : fetchJson('/api/diagnostics/system/system_information'),
             fetchJson('/api/unisense/profiles/blocked'),
             fetchJson('/api/unisense/networkmap/ports'),
-            fetchJson('/api/unisense/networkmap/usage', 30000)
+            fetchJson('/api/unisense/networkmap/usage', 30000),
+            fetchJson('/api/unisense/networkmap/forgotten')
         ]).then(function (res) {
             loadDns();
             /* Internet data per device (24 hours, all time); kept when one poll fails */
@@ -456,6 +461,32 @@
                     }
                 }
                 d.ips.sort(function (a, b) { return ipSortKey(a) - ipSortKey(b); });
+            });
+            /* forgotten devices (one-time visitors) stay off the map while offline; one that
+               connects again is simply back, and leaves the list */
+            if (res[11] && Array.isArray(res[11].forgotten)) {
+                var fg = {};
+                res[11].forgotten.forEach(function (x) {
+                    var m = normMac(x && x.mac);
+                    if (m && !(m in S.unforgetting)) {
+                        fg[m] = +x.t || 0;
+                    }
+                });
+                Object.keys(S.forgetting).forEach(function (m) {
+                    fg[m] = S.forgetting[m];
+                });
+                S.forgotten = fg;
+            }
+            Object.keys(S.forgotten).forEach(function (m) {
+                var d = devices[m];
+                if (!d) {
+                    return;
+                }
+                if (d.online) {
+                    cameBack(m);
+                } else {
+                    delete devices[m];
+                }
             });
             S.devices = devices;
 
@@ -2622,11 +2653,17 @@
                 var b = e.target.closest ? e.target.closest('[data-usn-undo]') : null;
                 if (b) {
                     el.classList.remove('is-on');
-                    toggleBlock(b.getAttribute('data-usn-undo'));
+                    var um = b.getAttribute('data-usn-undo');
+                    if (el.classList.contains('is-forgot')) {
+                        unforgetDevice(um, S.undo && S.undo.mac === um ? S.undo.label : null);
+                    } else {
+                        toggleBlock(um);
+                    }
                 }
             });
         }
-        var icon = kind === 'blocked' ? 'fa-lock' : kind === 'allowed' ? 'fa-lock-open' : kind === 'info' ? 'fa-copy' : kind === 'cable' ? 'fa-ethernet' : 'fa-triangle-exclamation';
+        var icon = kind === 'blocked' ? 'fa-lock' : kind === 'allowed' ? 'fa-lock-open' : kind === 'info' ? 'fa-copy' : kind === 'cable' ? 'fa-ethernet' :
+            kind === 'forgot' ? 'fa-eraser' : 'fa-triangle-exclamation';
         el.className = 'usn-toast is-' + kind;
         el.innerHTML = '<i class="fa ' + icon + '" aria-hidden="true"></i><span></span>' +
             (undoMac ? '<button type="button" data-usn-undo="' + esc(undoMac) + '">' + esc(t('undo', 'Undo')) + '</button>' : '');
@@ -2634,7 +2671,7 @@
         void el.offsetWidth;            // restart the slide-in
         el.classList.add('is-on');
         clearTimeout(toastTimer);
-        toastTimer = setTimeout(function () { el.classList.remove('is-on'); }, kind === 'error' ? 6000 : 4500);
+        toastTimer = setTimeout(function () { el.classList.remove('is-on'); }, kind === 'error' ? 6000 : kind === 'forgot' ? 8000 : 4500);
     }
 
     /* block or allow at once on screen (the animation runs while the firewall saves it) */
@@ -2723,6 +2760,8 @@
         S.panelMsg = '';
         if (!same) {
             S.rules = null;
+            S.forgetAsk = '';
+            S.forgetMsg = '';
         }
         renderPanel(true);
         renderMap();
@@ -2782,7 +2821,95 @@
                     esc(t('viaNetwork', 'Directly to') + ' ' + (net ? net.name : t('network', 'the network')))],
                 [t('port', 'Firewall port'), portText(mac)],
                 [t('throughThis', 'Through this'), (S.kids[mac] || []).length ? String(countUnder(mac)) + ' ' + esc(t('devices', 'devices').toLowerCase()) : '&mdash;']
-            ]);
+            ]) + forgetCard(d);
+    }
+
+    /* "Forget this device": for an offline device the user knows is gone (a visitor's phone) */
+    function forgetCard(d) {
+        if (d.online) {
+            return '';
+        }
+        var mac = d.mac;
+        var l = S.labels[mac];
+        var named = !!(l && (l.name || (l.icon && l.icon !== 'auto')));
+        var html = '<section class="usn-p-card usn-forget" data-usn="forget"><h4><i class="fa fa-eraser"></i> ' +
+            esc(t('forgetTitle', 'Forget this device')) + '</h4>';
+        if (S.blocked[mac]) {
+            return html + '<p class="usn-hint">' + esc(t('forgetBlocked', 'It is blocked, so it stays on the map. Allow it first if it is gone for good.')) + '</p></section>';
+        }
+        if (S.forgetAsk === mac) {
+            return html + '<p>' + esc(t('forgetAsk', 'Remove') + ' ' + label(d) + ' ' + t('forgetAsk2', 'from the map?') + ' ' +
+                (named ? t('forgetNamed', 'Its name and icon go too.') + ' ' : '') +
+                t('forgetBack', 'If it ever connects again, it comes back as a new device.')) + '</p>' +
+                '<div class="usn-p-actions"><button type="button" class="btn btn-default" data-usn-act="forget-no">' + esc(t('cancel', 'Cancel')) + '</button>' +
+                '<button type="button" class="btn btn-danger" data-usn-act="forget-yes"><i class="fa fa-eraser"></i> ' + esc(t('forget', 'Forget')) + '</button></div>' +
+                '<div class="usn-dialog-msg" role="alert">' + esc(S.forgetMsg || '') + '</div></section>';
+        }
+        return html + '<p>' + esc(t('forgetText', 'Gone for good, like a guest\'s phone? Remove it from the map. Everything else stays as it is, and it comes back if it connects again.')) + '</p>' +
+            '<button type="button" class="btn btn-default btn-sm" data-usn-act="forget"><i class="fa fa-eraser"></i> ' + esc(t('forgetTitle', 'Forget this device')) + '</button>' +
+            '<div class="usn-dialog-msg" role="alert">' + esc(S.forgetMsg || '') + '</div></section>';
+    }
+
+    var FORGET_REASONS = {
+        blocked: 'It is blocked, so it stays on the map. Allow it first.',
+        quarantine: 'It is quarantined after a new-device alert. Release or block it in Shield first.',
+        profile: 'It is in a profile. Take it out of the profile in Shield first.'
+    };
+
+    function forgetDevice(mac) {
+        var d = S.devices[mac];
+        if (!d || d.online || mac in S.forgetting) {
+            return;
+        }
+        var name = label(d);
+        var when = Math.floor(Date.now() / 1000);
+        S.forgetMsg = '';
+        S.forgetting[mac] = when;
+        postJson('/api/unisense/networkmap/forget', { mac: mac }).then(function (res) {
+            delete S.forgetting[mac];
+            if (!res || res.result !== 'saved') {
+                S.forgetMsg = res && res.reason ? t('forgetWhy_' + res.reason, FORGET_REASONS[res.reason] || '') :
+                    (res && (res.error || res.errorMessage)) || t('saveError', 'Could not save. Try again.');
+                S.forgetAsk = '';
+                renderPanel(true);
+                return;
+            }
+            S.forgotten[mac] = when;
+            delete S.labels[mac];
+            delete S.devices[mac];
+            S.forgetAsk = '';
+            S.undo = { mac: mac, label: res.label || null };
+            if (S.selected === mac) {
+                closePanel();
+            }
+            renderAll();
+            toast(name + ' ' + t('isForgotten', 'is forgotten. It comes back if it connects again.'), 'forgot', mac);
+        });
+    }
+
+    /* Undo: the device and its name are back as they were */
+    function unforgetDevice(mac, labelData) {
+        S.unforgetting[mac] = true;
+        delete S.forgotten[mac];
+        postJson('/api/unisense/networkmap/unforget', { mac: mac, label: labelData || null }).then(function (res) {
+            delete S.unforgetting[mac];
+            if (!res || res.result !== 'saved') {
+                toast((res && (res.error || res.errorMessage)) || t('saveError', 'Could not save. Try again.'), 'error');
+            }
+            refresh(false);
+        });
+    }
+
+    /* a forgotten device connected again: it is shown as it is now, and leaves the list (once) */
+    function cameBack(mac) {
+        if (mac in S.unforgetting) {
+            return;
+        }
+        S.unforgetting[mac] = true;
+        delete S.forgotten[mac];
+        postJson('/api/unisense/networkmap/unforget', { mac: mac }).then(function () {
+            delete S.unforgetting[mac];
+        });
     }
 
     /*
@@ -3142,6 +3269,19 @@
                     save(S.selected, true);
                 } else if (act === 'block') {
                     toggleBlock(S.selected);
+                } else if (act === 'forget') {
+                    S.forgetAsk = S.selected;
+                    S.forgetMsg = '';
+                    renderPanel(true);
+                    var yes = p.querySelector('[data-usn-act="forget-yes"]');
+                    if (yes) {
+                        yes.focus({ preventScroll: true });
+                    }
+                } else if (act === 'forget-no') {
+                    S.forgetAsk = '';
+                    renderPanel(true);
+                } else if (act === 'forget-yes') {
+                    forgetDevice(S.selected);
                 }
             }
         });

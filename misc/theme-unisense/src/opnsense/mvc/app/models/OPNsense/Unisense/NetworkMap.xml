@@ -1,6 +1,6 @@
 <model>
     <mount>//OPNsense/unisense/networkmap</mount>
-    <version>1.3.0</version>
+    <version>1.4.0</version>
     <description>UniSense network map device labels (name, icon, connected through, link, port, cable colour)</description>
     <items>
         <devices>
@@ -43,5 +43,10 @@
                 </color>
             </device>
         </devices>
+        <!-- devices the user forgot (one-time visitors): "mac@when", comma separated; one that connects again is shown again -->
+        <forgotten type="TextField">
+            <Mask>/^(([0-9a-f]{2}:){5}[0-9a-f]{2}@[0-9]{1,10}(,([0-9a-f]{2}:){5}[0-9a-f]{2}@[0-9]{1,10})*)?$/</Mask>
+            <ValidationMessage>Forgotten devices are MAC addresses.</ValidationMessage>
+        </forgotten>
     </items>
 </model>

@@ -666,6 +666,47 @@ def main():
         pg.check('[data-usn="offline"]'); pg.wait_for_timeout(200)
         # ---- the device panel
         open_dev = lambda mac: (pg.locator(f'[data-mac="{mac}"]').dispatch_event('click'), pg.wait_for_selector('.usn-panel.is-open', timeout=5000), pg.wait_for_timeout(350))
+        # ---- Forget this device (1.37): only offline ones the user picks; it comes back if it connects again
+        arp = lambda body: json.loads(urllib.request.urlopen(urllib.request.Request(base.replace('/pages', '') + '/__arp',
+                                                              data=json.dumps(body).encode())).read())
+        guest = '9a:00:00:00:00:30'
+        open_dev(guest); pg.click('[data-usn-tab="settings"]'); pg.wait_for_timeout(200)
+        pg.fill('#usn-name', 'Guest laptop'); pg.click('[data-usn-act="save"]'); pg.wait_for_timeout(700)
+        pg.click('[data-usn-tab="overview"]'); pg.wait_for_timeout(200)
+        check(pg.locator('.usn-panel [data-usn="forget"]').count() == 1 and 'comes back if it connects again' in pg.inner_text('.usn-panel [data-usn="forget"]'),
+              'an offline device: "Forget this device" in its panel, saying it comes back if it connects again')
+        pg.click('[data-usn-act="forget"]'); pg.wait_for_timeout(200)
+        ask = pg.inner_text('.usn-panel [data-usn="forget"]')
+        check('Guest laptop' in ask and 'name and icon go too' in ask and pg.evaluate("document.activeElement.getAttribute('data-usn-act')") == 'forget-yes',
+              f'it asks first, naming the device and that its name goes too ({ask!r})')
+        pg.click('[data-usn-act="forget-no"]'); pg.wait_for_timeout(200)
+        check(pg.locator('[data-usn-act="forget-yes"]').count() == 0 and pg.locator(f'[data-mac="{guest}"]').count() == 1, 'Cancel: nothing happens')
+        pg.click('[data-usn-act="forget"]'); pg.click('[data-usn-act="forget-yes"]'); pg.wait_for_timeout(900)
+        state = arp({})
+        check(pg.locator(f'[data-mac="{guest}"]').count() == 0 and pg.locator('.usn-panel.is-open').count() == 0 and guest in state['forgotten'],
+              'Forget: off the map at once, the panel closes, saved on the firewall')
+        check(pg.is_visible('.usn-toast.is-forgot') and 'Undo' in pg.inner_text('.usn-toast'), 'a note says so, with Undo')
+        check(pg.locator('.usn-tile.is-offline').count() == 1 and pg.is_checked('[data-usn="offline"]'),
+              'Show offline is untouched: the other offline device is still there')
+        pg.click('.usn-toast [data-usn-undo]'); pg.wait_for_timeout(1500)
+        check(pg.locator(f'[data-mac="{guest}"]').count() == 1 and 'Guest laptop' in pg.inner_text(f'[data-mac="{guest}"]') and guest not in arp({})['forgotten'],
+              'Undo: back, with its name', [pg.locator(f'[data-mac="{guest}"]').count(), pg.locator(f'[data-mac="{guest}"]').all_inner_texts(), arp({})])
+        open_dev(guest); pg.click('[data-usn-act="forget"]'); pg.click('[data-usn-act="forget-yes"]'); pg.wait_for_timeout(900)
+        pg.reload(); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(500)
+        check(pg.locator(f'[data-mac="{guest}"]').count() == 0, 'still forgotten after a reload')
+        arp({'add': {'mac': guest, 'ip': '192.168.30.20', 'intf': 'igc1_vlan30', 'intf_description': 'GUEST', 'hostname': 'guest-laptop'}})
+        pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(2500)
+        check(pg.locator(f'[data-mac="{guest}"]:not(.is-offline)').count() == 1 and guest not in arp({})['forgotten'],
+              'it connects again: back on the map as a new device, and off the forgotten list')
+        arp({'del': guest})
+        pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(2500)
+        check(pg.locator(f'[data-mac="{guest}"].is-offline').count() == 1, '…and when it leaves again it stays, as an ordinary offline device')
+        open_dev('7c:2e:0d:de:ad:01')
+        check(pg.locator('.usn-panel [data-usn="forget"]').count() == 0, 'an online device has no Forget')
+        open_dev('8c:85:90:00:00:09'); pg.click('[data-usn-act="forget"]'); pg.click('[data-usn-act="forget-yes"]'); pg.wait_for_timeout(800)
+        check(pg.locator('[data-mac="8c:85:90:00:00:09"]').count() == 1 and 'in a profile' in pg.inner_text('.usn-panel [data-usn="forget"]'),
+              'a device in a profile is not forgotten: the panel says to take it out of the profile first')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
         open_dev('7c:2e:0d:de:ad:01')
         check('7c:2e:0d:de:ad:01' in pg.inner_text('.usn-panel') and pg.locator('[data-mac="7c:2e:0d:de:ad:01"].is-selected').count() == 1,
               'click a device: its panel, and it is highlighted on the map')
@@ -1383,7 +1424,7 @@ def main():
         check(pg.is_visible('[data-ush="lists"]') and pg.get_attribute('[data-ush="lists-card"] .utm-card-head', 'aria-expanded') == 'true',
               'a section opens in place')
         pg.evaluate("document.querySelectorAll('.ush-sec').forEach(function (c) { c.classList.add('is-open'); })")
-        check(pg.locator('#ush .ush-feed').count() == 7 and pg.locator('#ush .ush-feed.is-on').count() == 5, 'threat lists with their switches')
+        check(pg.locator('#ush [data-ush="lists"] .ush-feed').count() == 7 and pg.locator('#ush [data-ush="lists"] .ush-feed.is-on').count() == 5, 'threat lists with their switches')
         check(pg.locator('#ush .ush-chip').count() == 2, 'blocked countries as chips')
         pg.fill('[data-ush="add-cc"]', 'China (CN)')
         pg.click('[data-ush="add-form"] button'); pg.wait_for_timeout(800)
@@ -1391,12 +1432,68 @@ def main():
         check(pg.locator('#ush .ush-chip').count() == 3 and 'blocked' in pg.inner_text('[data-ush="add-msg"]'), 'chip added, ended connections reported')
         pg.click('[data-ush-unblock="KP"]'); pg.wait_for_timeout(800)
         check(any(u.endswith('/api/unisense/shield/unblock/KP') for u, _, _ in posts) and pg.locator('#ush .ush-chip').count() == 2, 'unblock from the chip')
-        pg.click('.ush-feed:not(.is-on) .ush-switch'); pg.wait_for_timeout(800)
+        pg.click('[data-ush="lists"] .ush-feed:not(.is-on) .ush-switch'); pg.wait_for_timeout(800)
         sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/shield/set')]
         check(sent and 'blocklistde' in sent[-1]['shield']['feeds'], f'switching a list on saves it ({sent[-1:] })')
         pg.click('[data-ush="vpn-card"] .ush-switch'); pg.wait_for_timeout(800)
         sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/shield/set')]
         check(sent and 'vpn' in sent[-1]['shield']['feeds'], 'VPN apps switch saves the VPN list')
+        check(pg.is_checked('[data-ush="autolookup"]') and not pg.is_disabled('[data-ush="autolookup"]') and
+              'every 15 minutes' in pg.inner_text('[data-ush="auto-help"]') and pg.inner_text('[data-ush="keys-sum"]') == 'set · automatic',
+              'Reputation: automatic lookups on with a key, and the summary says so')
+        pg.click('[data-ush="auto-row"] .ush-switch'); pg.wait_for_timeout(900)
+        sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/shield/set')]
+        check(sent and sent[-1]['shield'] == {'autolookup': '0'} and not pg.is_checked('[data-ush="autolookup"]') and
+              'only used when you press Check' in pg.inner_text('[data-ush="auto-help"]') and pg.inner_text('[data-ush="keys-sum"]') == 'set · manual only',
+              f'…switched off: only that setting is saved, the keys stay, the help explains it ({sent[-1:]})')
+        pg.click('[data-ush="auto-row"] .ush-switch'); pg.wait_for_timeout(900)
+        sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/shield/set')]
+        check(sent and sent[-1]['shield'] == {'autolookup': '1'} and pg.is_checked('[data-ush="autolookup"]'), '…and back on')
+        # ---- Q-Feeds and CrowdSec (1.37): switched through their own APIs, like their own pages
+        addons = lambda body: json.loads(urllib.request.urlopen(urllib.request.Request(base.replace('/pages', '') + '/__addons',
+                                                                 data=json.dumps(body).encode())).read())
+        addons({'clear': 1})
+        check(pg.locator('[data-ush="addons"] li').count() == 2 and not pg.is_checked('[data-ush-addon="qfeeds"]') and
+              pg.is_checked('[data-ush-addon="crowdsec"]') and pg.inner_text('[data-ush="addons-sum"]') == 'Q-Feeds DNS off · CrowdSec on' and
+              'Q-Feeds domain blocking' in pg.inner_text('[data-ush-addon-row="qfeeds"]') and
+              pg.get_attribute('[data-ush-addon-row="crowdsec"] .ush-addon-link a', 'href') == '/ui/crowdsec/general/index',
+              'Q-Feeds and CrowdSec: how each is set, with a link to its own page')
+        pg.click('[data-ush-addon-row="qfeeds"] .ush-switch'); pg.wait_for_timeout(1200)
+        calls = addons({'clear': 1})['calls']
+        check([c[0] for c in calls] == ['/api/q_feeds/settings/set', '/api/q_feeds/settings/reconfigure'] and
+              calls[0][1] == {'connect': {'general': {'enable_unbound_bl': '1'}}},
+              f'Q-Feeds on: only its DNS switch is sent to its own API, then its own Apply ({calls})')
+        check(pg.is_checked('[data-ush-addon="qfeeds"]') and 'Q-Feeds domain blocking is on' in pg.inner_text('[data-ush-addon-row="qfeeds"]') and
+              pg.inner_text('[data-ush="addons-sum"]') == 'Q-Feeds DNS on · CrowdSec on', '…and the page says so')
+        pg.click('[data-ush-addon-row="crowdsec"] .ush-switch'); pg.wait_for_timeout(1200)
+        calls = addons({'clear': 1})['calls']
+        check([c[0] for c in calls] == ['/api/crowdsec/general/set', '/api/crowdsec/service/reconfigure'] and
+              calls[0][1] == {'general': {'firewall_bouncer_enabled': '0'}} and not pg.is_checked('[data-ush-addon="crowdsec"]') and
+              'still watches' in pg.inner_text('[data-ush-addon-row="crowdsec"]'),
+              f'CrowdSec off: its blocking (the bouncer) only; it says CrowdSec still watches ({calls})')
+        addons({'deny': True})
+        pg.click('[data-ush-addon-row="crowdsec"] .ush-switch'); pg.wait_for_timeout(1200)
+        check(not pg.is_checked('[data-ush-addon="crowdsec"]') and 'may not change CrowdSec' in pg.inner_text('[data-ush-addon-row="crowdsec"]'),
+              'no privilege for the plugin: it stays as it was, and the page says why')
+        errs[:] = [e for e in errs if '403 (Forbidden)' not in e]     # that refusal was the test
+        addons({'deny': False, 'slow': True, 'clear': 1})
+        pg.click('[data-ush-addon-row="crowdsec"] .ush-switch'); pg.wait_for_timeout(1500)
+        busy = pg.inner_text('[data-ush-addon-row="crowdsec"]')
+        check('Applying' in busy and pg.is_disabled('[data-ush-addon="crowdsec"]'), f'a slow Apply: it says Applying… and the switch waits ({busy!r})')
+        pg.wait_for_timeout(4500)
+        check(pg.is_checked('[data-ush-addon="crowdsec"]') and 'CrowdSec blocking is on' in pg.inner_text('[data-ush-addon-row="crowdsec"]'), '…then it is on')
+        addons({'slow': False, 'qfeeds': {'installed': False}, 'crowdsec': {'installed': True}})
+        pg.evaluate("window.UniSense && window.UniSense.shieldAddons && window.UniSense.shieldAddons()"); pg.wait_for_timeout(1000)
+        row = pg.inner_text('[data-ush-addon-row="qfeeds"]')
+        check('Not installed' in row and 'os-q-feeds-connector' in row and pg.is_disabled('[data-ush-addon="qfeeds"]') and
+              pg.get_attribute('[data-ush-addon-row="qfeeds"] .ush-addon-link a', 'href') == '/ui/core/firmware#plugins',
+              'not installed: it says so, with the plugin to add and where')
+        addons({'qfeeds': {'installed': True, 'key': False, 'dns': False}})
+        pg.evaluate("window.UniSense.shieldAddons()"); pg.wait_for_timeout(1000)
+        check(pg.is_disabled('[data-ush-addon="qfeeds"]') and 'key first' in pg.inner_text('[data-ush-addon-row="qfeeds"]'),
+              'Q-Feeds without its key: the switch waits for the key')
+        addons({'qfeeds': {'installed': True, 'key': True, 'dns': False}, 'crowdsec': {'installed': True, 'bouncer': True}, 'clear': 1})
+        pg.evaluate("window.UniSense.shieldAddons()"); pg.wait_for_timeout(600)
         pg.click('[data-ush-tab="overview"]'); pg.wait_for_timeout(400)
         pg.click('[data-ush-preset="gaming"]'); pg.wait_for_timeout(800)
         sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/privacy/set')]

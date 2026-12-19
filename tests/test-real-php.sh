@@ -2,8 +2,10 @@
 # Run the installer's PHP parts for real — settheme.php, run_migrations.php and
 # the Network Map model — against an OPNsense core checkout, with PHP 8 on Linux.
 #
-#   tests/test-real-php.sh CORE_DIR
+#   tests/test-real-php.sh CORE_DIR [PLUGINS_DIR]
 #
+# PLUGINS_DIR (optional) is a checkout of opnsense/plugins: Shield's Q-Feeds and
+# CrowdSec switches are then also checked against those plugins' real models.
 # CORE_DIR is a checkout of opnsense/core with at least src/opnsense/mvc and
 # src/etc. OPNsense code uses absolute paths, so this needs root: it links
 # /usr/local/opnsense and creates /conf for the duration of the test and
@@ -11,7 +13,8 @@
 # shellcheck disable=SC2016,SC2034  # assertions are evaluated later, on purpose
 set -eu
 cd "$(dirname "$0")/.."
-CORE="$(cd "${1:?usage: $0 CORE_DIR}" && pwd)"
+CORE="$(cd "${1:?usage: $0 CORE_DIR [PLUGINS_DIR]}" && pwd)"
+PLUGINS="${2:-}"
 [ -f "$CORE/src/opnsense/mvc/script/load_phalcon.php" ] || { echo "$CORE is not an OPNsense core checkout"; exit 2; }
 [ "$(id -u)" -eq 0 ] || { echo "needs root (uses /usr/local/opnsense and /conf)"; exit 2; }
 for p in /usr/local/opnsense /conf; do
@@ -198,6 +201,64 @@ t "port: one of the firewall's ports, or detected" '[ "$(printf "%s\n" "$out" | 
 t "cable colour: one of the palette, or the port's" '[ "$(printf "%s\n" "$out" | sed -n 11p)" = valid ] && [ "$(printf "%s\n" "$out" | sed -n 12p)" = invalid ]' show
 t "device saved to config" 'grep -q "Kitchen speaker" /conf/config.xml && grep -q "<parent>aa:bb:cc:dd:ee:09</parent>" /conf/config.xml && grep -q "<port>igc2</port>" /conf/config.xml'
 
+echo "Network Map: forget a device (real models, one save each)"
+cat > "$S/forget.php" <<'PHP'
+<?php
+ini_set('display_errors', 'stderr');
+require_once('script/load_phalcon.php');
+$c = new \OPNsense\Unisense\Api\NetworkmapController();
+$call = function ($name, ...$args) use ($c) {
+    $m = new ReflectionMethod($c, $name);
+    $m->setAccessible(true);
+    return $m->invoke($c, ...$args);
+};
+$rev = function () { clearstatcache(); return count(glob('/conf/backup/config-*.xml')); };
+// a profile, a quarantine and a block, so the guards have something to refuse
+$p = new \OPNsense\Unisense\Profiles();
+$n = $p->profiles->profile->Add();
+$n->setNodes(['name' => 'Kids', 'devices' => 'aa:bb:cc:dd:ee:41']);
+$p->setNodes(['quarantine' => 'aa:bb:cc:dd:ee:42', 'blocked' => 'aa:bb:cc:dd:ee:43']);
+$p->serializeToConfig();
+\OPNsense\Core\Config::getInstance()->save();
+$r0 = $rev();
+$r = $call('forget', 'AA-BB-CC-DD-EE-04');
+echo 'forget ', $r['result'], ' ', $r['label']['name'] ?? '-', ' ', $r['label']['parent'] ?? '-', ' ', implode(',', array_keys($call('forgottenList'))), ' revs+', $rev() - $r0, "\n";
+echo 'label gone ', strpos(file_get_contents('/conf/config.xml'), 'Kitchen speaker') === false ? 'yes' : 'no', "\n";
+$r = $call('forget', 'aa:bb:cc:dd:ee:77');
+echo 'unnamed ', $r['result'], ' ', json_encode($r['label']), ' ', implode(',', array_keys($call('forgottenList'))), "\n";
+foreach (['aa:bb:cc:dd:ee:41', 'aa:bb:cc:dd:ee:42', 'aa:bb:cc:dd:ee:43'] as $m) {
+    $r = $call('forget', $m);
+    echo 'guard ', $r['result'], ' ', $r['reason'] ?? '', "\n";
+}
+$r = $call('forget', 'nope; rm -rf /');
+echo 'bad ', $r['result'], "\n";
+$r0 = $rev();
+$r = $call('unforget', 'aa:bb:cc:dd:ee:04', ['name' => 'Kitchen speaker', 'icon' => 'speaker', 'parent' => 'aa:bb:cc:dd:ee:09', 'port' => 'igc2', 'link' => '', 'color' => '']);
+echo 'undo ', $r['result'], ' ', implode(',', array_keys($call('forgottenList'))), ' revs+', $rev() - $r0, "\n";
+echo 'label back ', preg_match('~<mac>aa:bb:cc:dd:ee:04</mac>\s*<name>Kitchen speaker</name>~', file_get_contents('/conf/config.xml')) ? 'yes' : 'no', "\n";
+$r = $call('unforget', 'aa:bb:cc:dd:ee:77', null);
+echo 'back ', $r['result'], ' ', count($call('forgottenList')), "\n";
+$r = $call('unforget', 'aa:bb:cc:dd:ee:77', null);
+echo 'again ', $r['result'], "\n";
+$r = $call('unforget', 'aa:bb:cc:dd:ee:04', ['name' => '<script>']);
+echo 'twice ', $r['result'], ' ', substr_count(file_get_contents('/conf/config.xml'), '<mac>aa:bb:cc:dd:ee:04</mac>'), "\n";
+// leave the profiles as the later sections expect them
+$p = new \OPNsense\Unisense\Profiles();
+$p->profiles->profile->del($n->getAttributes()['uuid']);
+$p->setNodes(['quarantine' => '', 'blocked' => '']);
+$p->serializeToConfig();
+\OPNsense\Core\Config::getInstance()->save();
+PHP
+out="$(cd /usr/local/opnsense/mvc && "$PHP" "$S/forget.php" 2>&1)" || true
+t "forget: the named device's label is removed and it is listed as forgotten, in one save" 'printf "%s\n" "$out" | grep -qx "forget saved Kitchen speaker aa:bb:cc:dd:ee:09 aa:bb:cc:dd:ee:04 revs+1" && printf "%s\n" "$out" | grep -qx "label gone yes"' show
+t "forget: a device without a name (an old lease) is just listed" 'printf "%s\n" "$out" | grep -qx "unnamed saved null aa:bb:cc:dd:ee:04,aa:bb:cc:dd:ee:77"' show
+t "forget: refused for a device in a profile, quarantined or blocked" '[ "$(printf "%s\n" "$out" | grep -c "^guard failed \(profile\|quarantine\|blocked\)$")" = 3 ]' show
+t "forget: anything but a MAC address is refused" 'printf "%s\n" "$out" | grep -qx "bad failed"' show
+t "Undo: the label comes back as it was and the device is no longer forgotten, in one save" 'printf "%s\n" "$out" | grep -qx "undo saved aa:bb:cc:dd:ee:77 revs+1" && printf "%s\n" "$out" | grep -qx "label back yes"' show
+t "comes back online: removed from the list; asking twice is harmless" 'printf "%s\n" "$out" | grep -qx "back saved 0" && printf "%s\n" "$out" | grep -qx "again saved"' show
+t "Undo never adds a second label for the same device" 'printf "%s\n" "$out" | grep -qx "twice saved 1"' show
+t "nothing else written by forget (no warnings)" '! printf "%s\n" "$out" | grep -qE "Warning|Fatal|Deprecated|Exception"' show
+
 echo "Shield (real Alias / Filter models)"
 # some firewall model fields list their choices through configd: a stand-in
 # that answers every query with an empty JSON object
@@ -351,6 +412,11 @@ echo $run(function ($s) { $s['vtkey'] = 'abc123'; return $s; }), "\n";
 echo $run(function ($s) { $s['feeds'] = []; return $s; }), "\n";
 echo json_encode($c->deviceAction('not-an-address; rm -rf /')), "\n";
 $c->deviceAction('192.168.1.42');
+$r = $change->invoke($c, function ($s) { $s['autolookup'] = '0'; return $s; }, 'test');
+echo 'auto ', $r['result'], ' ', var_export($r['settings']['autolookup'], true), ' ', $r['settings']['vtkey'] ? 'key' : 'nokey', ' ',
+    strpos(file_get_contents('/conf/config.xml'), '<autolookup>0</autolookup>') !== false ? 'stored0' : 'not-stored', "\n";
+$r = $change->invoke($c, function ($s) { $s['autolookup'] = true; return $s; }, 'test');
+echo 'auto ', $r['result'], ' ', var_export($r['settings']['autolookup'], true), "\n";
 PHP
 : > "$S/configd.log"
 out="$("$PHP" "$S/api.php" 2>&1)" || true
@@ -362,8 +428,57 @@ t "API key saved, never sent back" '[ "$(printf "%s\n" "$out" | sed -n 5p)" = "s
 t "every list off is saved as empty" '[ "$(printf "%s\n" "$out" | sed -n 6p)" = "saved RU  on" ] && grep -qE "<feeds */>|<feeds></feeds>" /conf/config.xml' show
 t "firewall reloaded and tables loaded through configd" 'grep -q "^filter reload" "$S/configd.log" && grep -q "^unisense shield apply kill" "$S/configd.log"' show
 t "list download started when the lists were switched on" 'grep -q "unisense shield update" "$S/configd.log"' show
+t "alert lookups switched off: saved as 0, the key kept" 'printf "%s\n" "$out" | grep -qx "auto saved false key stored0"' show
+t "…and back on" 'printf "%s\n" "$out" | grep -qx "auto saved true" && grep -q "<autolookup>1</autolookup>" /conf/config.xml' show
 t "device view: anything but an address is refused before configd" 'printf "%s\n" "$out" | sed -n 7p | grep -q "invalid address" && ! grep -q "not-an-address" "$S/configd.log"' show
 t "device view: an address is passed to configd" 'grep -qE "^unisense shield device [\"'\'']?192\.168\.1\.42" "$S/configd.log"' show
+
+echo "Shield: the Q-Feeds and CrowdSec add-ons (their own models, read only)"
+cat > "$S/addons.php" <<'PHP'
+<?php
+ini_set('display_errors', 'stderr');
+require_once('script/load_phalcon.php');
+$c = new \OPNsense\Unisense\Api\ShieldController();
+$a = $c->addonsAction();
+$f = function ($x) { return $x === true ? 'y' : ($x === false ? 'n' : (string)$x); };
+foreach (['qfeeds', 'crowdsec'] as $k) {
+    echo $k, ' ', implode(' ', array_map(function ($kk) use ($a, $k, $f) { return $kk . '=' . $f($a[$k][$kk]); }, array_keys($a[$k]))), "\n";
+}
+if (!empty($argv[1])) {        // a partial save, as the page sends it to the plugin's own API: nothing else changes
+    $q = new \OPNsense\QFeeds\Connector();
+    $q->setNodes(['general' => ['apikey' => 'tip_test123'], 'unbound' => ['nxdomain' => '1']]);
+    $q->serializeToConfig();
+    \OPNsense\Core\Config::getInstance()->save();
+    $q = new \OPNsense\QFeeds\Connector();
+    $q->setNodes(['general' => ['enable_unbound_bl' => '1']]);
+    // 25.7's Q-Feeds has no Unbound options yet: nothing there to keep
+    echo 'qfeeds partial ', count($q->performValidation()), ' ', (string)$q->general->apikey, ' ', $q->unbound !== null ? (string)$q->unbound->nxdomain : '1', "\n";
+    $q->serializeToConfig();
+    \OPNsense\Core\Config::getInstance()->save();
+    $cs = new \OPNsense\CrowdSec\General();
+    $cs->setNodes(['firewall_bouncer_enabled' => '0']);
+    echo 'crowdsec partial ', count($cs->performValidation()), ' ', (string)$cs->agent_enabled, (string)$cs->lapi_enabled, (string)$cs->rules_enabled, "\n";
+    $cs->serializeToConfig();
+    \OPNsense\Core\Config::getInstance()->save();
+    $a = $c->addonsAction();
+    echo 'after ', $f($a['qfeeds']['key']), $f($a['qfeeds']['dns']), ' ', $f($a['crowdsec']['bouncer']), $f($a['crowdsec']['agent']), "\n";
+    echo 'no key in answer ', strpos(json_encode($a), 'tip_test123') === false ? 'yes' : 'no', "\n";
+}
+PHP
+out="$(cd /usr/local/opnsense/mvc && "$PHP" "$S/addons.php" 2>&1)" || true
+t "neither plugin installed: both say so, nothing breaks" 'printf "%s\n" "$out" | grep -q "^qfeeds installed=n" && printf "%s\n" "$out" | grep -q "^crowdsec installed=n" && ! printf "%s\n" "$out" | grep -qE "Fatal|Warning|Exception"' show
+if [ -n "$PLUGINS" ] && [ -d "$PLUGINS/security/crowdsec" ] && [ -d "$PLUGINS/security/q-feeds-connector" ]; then
+	cp -R "$PLUGINS/security/q-feeds-connector/src/opnsense/mvc/app/models/OPNsense/QFeeds" "$S/opnsense/mvc/app/models/OPNsense/QFeeds"
+	cp -R "$PLUGINS/security/crowdsec/src/opnsense/mvc/app/models/OPNsense/CrowdSec" "$S/opnsense/mvc/app/models/OPNsense/CrowdSec"
+	out="$(cd /usr/local/opnsense/mvc && "$PHP" "$S/addons.php" partial 2>&1)" || true
+	t "installed, never set up: Q-Feeds has no key and DNS blocking off; CrowdSec blocks by default (its own default)" 'printf "%s\n" "$out" | grep -qx "qfeeds installed=y key=n dns=n" && printf "%s\n" "$out" | grep -qx "crowdsec installed=y bouncer=y agent=y"' show
+	t "a save with only the switch keeps every other setting (Q-Feeds key and NXDOMAIN; CrowdSec agent, LAPI, rules)" 'printf "%s\n" "$out" | grep -qx "qfeeds partial 0 tip_test123 1" && printf "%s\n" "$out" | grep -qx "crowdsec partial 0 111"' show
+	t "the switches read back as saved: Q-Feeds key set, DNS on; CrowdSec blocking off, its agent still on" 'printf "%s\n" "$out" | grep -qx "after yy ny"' show
+	t "the Q-Feeds key itself never goes to the browser" 'printf "%s\n" "$out" | grep -qx "no key in answer yes"' show
+	rm -rf "$S/opnsense/mvc/app/models/OPNsense/QFeeds" "$S/opnsense/mvc/app/models/OPNsense/CrowdSec"
+else
+	echo "  skip the plugins' own models (no opnsense/plugins checkout given)"
+fi
 
 echo "Privacy (real Unbound / Filter / NAT models)"
 SETUPPRIV=/usr/local/opnsense/scripts/unisense/setup_privacy.php

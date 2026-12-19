@@ -30,6 +30,9 @@ namespace OPNsense\Unisense\Api;
 
 use OPNsense\Base\ApiMutableModelControllerBase;
 use OPNsense\Core\Backend;
+use OPNsense\Core\Config;
+use OPNsense\Unisense\NetworkMap;
+use OPNsense\Unisense\Profiles;
 
 /**
  * Network map device labels: list, add, update and remove custom names, icons and
@@ -84,5 +87,212 @@ class NetworkmapController extends ApiMutableModelControllerBase
     public function delDeviceAction($uuid)
     {
         return $this->delBase('devices.device', $uuid);
+    }
+
+    /* ------------------------------------------------------------ forget a device */
+
+    /** the most devices kept as forgotten (the oldest go first) */
+    const FORGOTTEN_MAX = 500;
+
+    /** the label fields Undo may put back */
+    const LABEL_FIELDS = ['name', 'icon', 'parent', 'link', 'port', 'color'];
+
+    private static function mac($v)
+    {
+        $v = strtolower(str_replace('-', ':', trim((string)$v)));
+        return preg_match('/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/', $v) ? $v : null;
+    }
+
+    private static function macs($v)
+    {
+        return array_values(array_filter(array_map([self::class, 'mac'], explode(',', (string)$v))));
+    }
+
+    /**
+     * forgotten devices: mac => when
+     * @param NetworkMap|null $mdl
+     */
+    private function forgottenList($mdl = null)
+    {
+        $mdl = $mdl ?? new NetworkMap();
+        $out = [];
+        foreach (explode(',', (string)$mdl->forgotten) as $item) {
+            $parts = explode('@', $item, 2);
+            $mac = self::mac($parts[0]);
+            if ($mac !== null) {
+                $out[$mac] = (int)($parts[1] ?? 0);
+            }
+        }
+        return $out;
+    }
+
+    private static function forgottenText(array $list)
+    {
+        arsort($list);
+        $list = array_slice($list, 0, self::FORGOTTEN_MAX, true);
+        $items = [];
+        foreach ($list as $mac => $when) {
+            $items[] = $mac . '@' . (int)$when;
+        }
+        return implode(',', $items);
+    }
+
+    /** the device's label node (uuid => node), or null */
+    private static function labelOf($mdl, $mac)
+    {
+        foreach ($mdl->devices->device->iterateItems() as $uuid => $node) {
+            if (self::mac((string)$node->mac) === $mac) {
+                return [$uuid, $node];
+            }
+        }
+        return null;
+    }
+
+    /** why a device can't be forgotten (it still matters to a rule), or '' */
+    private static function keptBy($mac)
+    {
+        $p = new Profiles();
+        if (in_array($mac, self::macs($p->blocked), true)) {
+            return 'blocked';
+        }
+        if (in_array($mac, self::macs($p->quarantine), true)) {
+            return 'quarantine';
+        }
+        foreach ($p->profiles->profile->iterateItems() as $node) {
+            if (in_array($mac, self::macs($node->devices), true)) {
+                return 'profile';
+            }
+        }
+        return '';
+    }
+
+    /**
+     * one locked change of the Network Map, saved once
+     * @param callable $fn function (NetworkMap $mdl): array|null (null = nothing to save)
+     */
+    private function changeMap($fn, $description)
+    {
+        $cnf = Config::getInstance();
+        $cnf->lock();
+        try {
+            $mdl = new NetworkMap();
+            $res = $fn($mdl);
+            if ($res === null || ($res['result'] ?? '') !== 'saved') {
+                $cnf->unlock();
+                return $res ?? ['result' => 'saved'];
+            }
+            $msgs = [];
+            foreach ($mdl->performValidation() as $msg) {
+                $msgs['networkmap.' . $msg->getField()] = $msg->getMessage();
+            }
+            if ($msgs) {
+                $cnf->unlock();
+                return ['result' => 'failed', 'validations' => $msgs];
+            }
+            $mdl->serializeToConfig(false, true);
+            $cnf->save(['description' => $description]);
+            $cnf->unlock();
+            return $res;
+        } catch (\Throwable $e) {
+            $cnf->unlock();
+            return ['result' => 'failed', 'error' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * forget a device: off the map, with its name and icon, until it connects again.
+     * Never one a rule still uses (blocked, quarantined, in a profile).
+     * Returns the label it had, so Undo can put it back.
+     */
+    private function forget($mac)
+    {
+        $mac = self::mac($mac);
+        if ($mac === null) {
+            return ['result' => 'failed', 'error' => 'invalid MAC address'];
+        }
+        $kept = self::keptBy($mac);
+        if ($kept !== '') {
+            return ['result' => 'failed', 'reason' => $kept];
+        }
+        return $this->changeMap(function ($mdl) use ($mac) {
+            $label = null;
+            $hit = self::labelOf($mdl, $mac);
+            if ($hit !== null) {
+                $label = [];
+                foreach (self::LABEL_FIELDS as $f) {
+                    $label[$f] = (string)$hit[1]->$f;
+                }
+                $mdl->devices->device->del($hit[0]);
+            }
+            $list = $this->forgottenList($mdl);
+            $list[$mac] = time();
+            $mdl->forgotten = self::forgottenText($list);
+            return ['result' => 'saved', 'mac' => $mac, 'label' => $label];
+        }, 'UniSense Network Map: forgot device ' . $mac);
+    }
+
+    /**
+     * a forgotten device is back: by Undo (with the label it had) or because it connected again
+     */
+    private function unforget($mac, $label = null)
+    {
+        $mac = self::mac($mac);
+        if ($mac === null) {
+            return ['result' => 'failed', 'error' => 'invalid MAC address'];
+        }
+        return $this->changeMap(function ($mdl) use ($mac, $label) {
+            $list = $this->forgottenList($mdl);
+            $changed = isset($list[$mac]);
+            unset($list[$mac]);
+            $mdl->forgotten = self::forgottenText($list);
+            if (is_array($label) && self::labelOf($mdl, $mac) === null) {
+                $set = ['mac' => $mac];
+                foreach (self::LABEL_FIELDS as $f) {
+                    if (isset($label[$f]) && is_scalar($label[$f])) {
+                        $set[$f] = (string)$label[$f];
+                    }
+                }
+                $mdl->devices->device->Add()->setNodes($set);
+                $changed = true;
+            }
+            return $changed ? ['result' => 'saved', 'mac' => $mac] : null;
+        }, 'UniSense Network Map: device back ' . $mac);
+    }
+
+    private function input($key)
+    {
+        $v = $this->request->getPost($key);
+        if ($v === null) {
+            $v = json_decode((string)$this->request->getRawBody(), true)[$key] ?? null;
+        }
+        return $v;
+    }
+
+    /** GET: the forgotten devices [{mac, t}] */
+    public function forgottenAction()
+    {
+        $out = [];
+        foreach ($this->forgottenList() as $mac => $when) {
+            $out[] = ['mac' => $mac, 't' => $when];
+        }
+        return ['forgotten' => $out];
+    }
+
+    /** POST {mac} */
+    public function forgetAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['result' => 'failed', 'error' => 'POST required'];
+        }
+        return $this->forget($this->input('mac'));
+    }
+
+    /** POST {mac, label?}: Undo, or a forgotten device that connected again */
+    public function unforgetAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['result' => 'failed', 'error' => 'POST required'];
+        }
+        return $this->unforget($this->input('mac'), $this->input('label'));
     }
 }

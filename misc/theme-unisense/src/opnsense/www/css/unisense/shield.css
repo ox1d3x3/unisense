@@ -138,6 +138,13 @@
 .ush-feed-body small { color: var(--utm-text-3); font-size: 12px; line-height: 1.45; }
 .ush-feed-meta { font-variant-numeric: tabular-nums; }
 .ush-feeds.is-off .ush-feed { opacity: .55; }
+.ush-feed.is-missing { opacity: .7; }
+.ush-addon-link { margin-top: 2px; }
+.ush-addon-link a { color: var(--utm-accent); }
+.ush-ok { color: var(--utm-ok-text, #2e9e5b) !important; }
+.ush-auto { display: flex; gap: 12px; align-items: flex-start; margin: 4px 0 10px; padding-top: 10px; border-top: 1px solid var(--utm-line-2); }
+.ush-auto .ush-switch { margin-top: 2px; }
+.ush-auto.is-off { opacity: .55; }
 .ush-err { color: var(--utm-crit-text) !important; }
 .ush-tag {
   display: inline-flex;

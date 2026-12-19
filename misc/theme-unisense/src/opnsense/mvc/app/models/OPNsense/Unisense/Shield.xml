@@ -30,6 +30,11 @@
             <Mask>/^[A-Za-z0-9]{0,128}$/</Mask>
             <ValidationMessage>An AbuseIPDB API key has only letters and digits.</ValidationMessage>
         </abuseipdbkey>
+        <!-- with a key: look alert addresses up by themselves (the manual check always uses the keys) -->
+        <autolookup type="BooleanField">
+            <Default>1</Default>
+            <Required>Y</Required>
+        </autolookup>
         <!-- the firewall rules UniSense manages: "kind:uuid,..." -->
         <rules type="TextField">
             <Mask>/^([a-z-]+:[0-9a-f-]{36}(,[a-z-]+:[0-9a-f-]{36}){0,9})?$/</Mask>

@@ -40,7 +40,7 @@ use OPNsense\Unisense\Shield;
  */
 class ShieldController extends ApiControllerBase
 {
-    const FIELDS = ['enabled', 'countries', 'feeds', 'allowlist', 'vtkey', 'abuseipdbkey'];
+    const FIELDS = ['enabled', 'countries', 'feeds', 'allowlist', 'vtkey', 'abuseipdbkey', 'autolookup'];
 
     private function runJson($action, $timeout = 60)
     {
@@ -66,6 +66,8 @@ class ShieldController extends ApiControllerBase
             // keys are never sent back to the browser
             'vtkey' => (string)$mdl->vtkey !== '',
             'abuseipdbkey' => (string)$mdl->abuseipdbkey !== '',
+            // look alert addresses up by themselves when a key is set (the manual check always does)
+            'autolookup' => (string)$mdl->autolookup !== '0',
         ];
     }
 
@@ -92,7 +94,7 @@ class ShieldController extends ApiControllerBase
                         continue;     // true/false from settings(): unchanged
                     }
                     $set[$f] = trim($v);
-                } elseif ($f === 'enabled') {
+                } elseif ($f === 'enabled' || $f === 'autolookup') {
                     $set[$f] = !empty($v) && $v !== '0' ? '1' : '0';
                 } else {
                     $v = is_array($v) ? $v : explode(',', (string)$v);
@@ -139,6 +141,39 @@ class ShieldController extends ApiControllerBase
     }
 
     /**
+     * Q-Feeds and CrowdSec, as their own settings have them (read through their own models,
+     * so their defaults apply). Shield only shows them; a switch is saved by the page through
+     * the plugin's own API (set, then its Apply), exactly as on the plugin's page.
+     */
+    public function addonsAction()
+    {
+        $out = [
+            'qfeeds' => ['installed' => false],
+            'crowdsec' => ['installed' => false],
+        ];
+        try {
+            if (class_exists('OPNsense\\QFeeds\\Connector')) {
+                $q = new \OPNsense\QFeeds\Connector();
+                // the key itself never leaves the firewall
+                $out['qfeeds'] = ['installed' => true, 'key' => (string)$q->general->apikey !== '',
+                    'dns' => (string)$q->general->enable_unbound_bl === '1'];
+            }
+        } catch (\Throwable $e) {
+            $out['qfeeds'] = ['installed' => true, 'error' => $e->getMessage()];
+        }
+        try {
+            if (class_exists('OPNsense\\CrowdSec\\General')) {
+                $cs = new \OPNsense\CrowdSec\General();
+                $out['crowdsec'] = ['installed' => true, 'bouncer' => (string)$cs->firewall_bouncer_enabled === '1',
+                    'agent' => (string)$cs->agent_enabled === '1'];
+            }
+        } catch (\Throwable $e) {
+            $out['crowdsec'] = ['installed' => true, 'error' => $e->getMessage()];
+        }
+        return $out;
+    }
+
+    /**
      * settings + status (lists, table sizes, counters, unseen alerts)
      */
     public function getAction()
@@ -147,7 +182,7 @@ class ShieldController extends ApiControllerBase
     }
 
     /**
-     * POST {enabled, countries[], feeds[], allowlist[], vtkey, abuseipdbkey} (any subset)
+     * POST {enabled, countries[], feeds[], allowlist[], vtkey, abuseipdbkey, autolookup} (any subset)
      */
     public function setAction()
     {

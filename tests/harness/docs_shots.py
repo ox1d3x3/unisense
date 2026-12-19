@@ -87,6 +87,32 @@ def main():
                                                                     'width': box['width'] + 16, 'height': min(box['height'], 620) + 16})
 
         shot(b, 'querylog-scratch', 'shield#privacy', 'dark', size=(1440, 2000), wait=3500, action=query_log)
+        def addons_cards(pg):
+            pg.click('[data-ush-tab="settings"]')
+            pg.wait_for_timeout(400)
+            pg.evaluate("document.querySelectorAll('.ush-sec').forEach(function (c) { c.classList.remove('is-open'); });"
+                        "['addons-card', 'keys-card'].forEach(function (n) { document.querySelector('[data-ush=\"' + n + '\"]').classList.add('is-open'); });"
+                        "document.querySelectorAll('.ush-sec').forEach(function (c) { c.style.position = 'static'; });")
+            pg.wait_for_selector('[data-ush="addons"] li', timeout=10000)
+            a = pg.locator('[data-ush="addons-card"]')
+            a.scroll_into_view_if_needed()
+            pg.mouse.move(5, 5)
+            pg.wait_for_timeout(500)
+            b1, b2 = a.bounding_box(), pg.locator('[data-ush="keys-card"]').bounding_box()
+            top = min(b1['y'], b2['y'])
+            bottom = max(b1['y'] + b1['height'], b2['y'] + b2['height'])
+            pg.screenshot(path=str(OUT / 'shield-addons-dark.png'), clip={'x': b1['x'] - 8, 'y': top - 8, 'width': b1['width'] + 16,
+                                                                          'height': bottom - top + 16})
+
+        shot(b, 'addons-scratch', 'shield', 'dark', size=(1440, 1600), wait=3500, action=addons_cards)
+
+        def forget_panel(pg):
+            pg.locator('[data-mac="9a:00:00:00:00:30"]').dispatch_event('click')
+            pg.wait_for_selector('.usn-panel.is-open', timeout=5000)
+            pg.click('[data-usn-act="forget"]')
+            pg.wait_for_timeout(600)
+            pg.mouse.move(5, 5)
+        shot(b, 'networkmap-forget', 'networkmap', 'dark', wait=4000, action=forget_panel)
         shot(b, 'requests-dark', 'shield#requests', 'dark', size=(1440, 700), wait=2500)
         shot(b, 'profiles-dark', 'shield#profiles', 'dark', size=(1440, 760), wait=2500)
 

@@ -35,6 +35,13 @@ or email.
 Plugin Changelog
 ================
 
+1.37.0
+
+* Shield: Q-Feeds and CrowdSec switches (through their own APIs), and a
+  switch for the automatic alert lookups
+* Network Map: Forget this device, for offline one-time visitors (it
+  comes back if it connects again)
+
 1.36.0
 
 * Privacy: a live query log, and why each lookup was blocked or allowed

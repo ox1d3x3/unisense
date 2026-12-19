@@ -861,6 +861,10 @@
 .usn-act-copy { color: var(--usn-text-2) !important; }
 .usn-act-go { flex: none; color: var(--usn-text-3); font-size: 12px; }
 .usn-toast.is-info .fa { color: var(--usn-accent); }
+.usn-toast.is-forgot .fa { color: var(--usn-text-3); }
+.usn-forget p { margin: 0 0 10px; }
+.usn-forget .usn-p-actions { margin-top: 0; }
+.usn-forget .usn-dialog-msg:empty { display: none; }
 
 
 /* ------------------------------------------------------------------------------------

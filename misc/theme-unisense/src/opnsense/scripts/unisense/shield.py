@@ -234,6 +234,8 @@ def settings(root=None):
         'allow': split_list(text(node, 'allowlist')),
         'vtkey': text(node, 'vtkey'),
         'abusekey': text(node, 'abuseipdbkey'),
+        # look alert addresses up by themselves (cron): on unless switched off (no element = a box from before 1.37)
+        'autolookup': text(node, 'autolookup') != '0',
         'rules': rules,
     }
 
@@ -1372,7 +1374,7 @@ def cmd_status():
                    for k, t in TABLES.items()},
         'limit': st.get('limit', 0), 'rules': sorted(set(cfg['rules'].values())),
         'updated': st.get('updated', 0), 'stats': stats(st), 'alerts': unseen,
-        'alerts_total': len(shown), 'requests_pending': pending_count(), 'keys': {'vt': bool(cfg['vtkey']), 'abuseipdb': bool(cfg['abusekey'])},
+        'alerts_total': len(shown), 'requests_pending': pending_count(), 'keys': {'vt': bool(cfg['vtkey']), 'abuseipdb': bool(cfg['abusekey']), 'auto': cfg['autolookup']},
         'db': bool(tm.Lookup().geo4.n), 'errors': st.get('errors', []), 'home': home_country(),
         'allows': allow_list(st, cfg), 'external': ext,
         'protection': protection(st, cfg, checkup_checks(root, cfg)), 'timeline': timeline(st),
@@ -1493,7 +1495,7 @@ def cmd_update(force=False):
 
 def lookup_todo(st, cfg):
     """alert addresses without scores yet (newest first), a few per run; a failed one waits a while"""
-    if not (cfg['vtkey'] or cfg['abusekey']):
+    if not (cfg['vtkey'] or cfg['abusekey']) or not cfg.get('autolookup', True):
         return []
     cache = lookup_cache()
     tried = st.setdefault('looktry', {})
