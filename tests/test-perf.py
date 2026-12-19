@@ -106,6 +106,27 @@ def main():
             'out = sh.ranges_to_entries(sh.lines_to_ranges(feed))\n'
             'print(len(out))' % str(lst))
         budget('%dk addresses' % (n // 1000), secs, mb, max_s, max_mb, out)
+        if n == 300000:
+            off_secs = secs
+            # the same build while dev logs record (the tool's own hook, the sampler and the hooks on)
+            dl = work / 'devlog-db'
+            (dl / 'devlog').mkdir(parents=True, exist_ok=True)
+            (dl / 'devlog' / 'on.json').write_text(json.dumps({'until': time.time() + 3600, 'started': time.time(), 'hours': 1}))
+            secs, mb, out = measure(
+                'import devlog\n'
+                'devlog.watch("shield", ["update"])\n'
+                'import shield as sh\n'
+                'feed = sh.parse_feed(open(%r).read())\n'
+                'out = sh.ranges_to_entries(sh.lines_to_ranges(feed))\n'
+                'print(len(out))' % str(lst), {'UNISENSE_DB': str(dl)})
+            budget('300k addresses while dev logs record', secs, mb, max_s, max_mb, out)
+            if secs is not None and off_secs:
+                t('…recording costs little: %.2f s against %.2f s (budget +25 %% + 0.3 s)' % (secs, off_secs),
+                  secs <= off_secs * 1.25 + 0.3)
+                ends = [json.loads(x) for x in open(dl / 'devlog' / 'devlog.jsonl') if '"kind":"end"' in x]
+                own = sum(f['own_ms'] for f in ends[-1].get('functions') or []) if ends else 0
+                t('…and says where the time went (the sampled functions add up to the run)',
+                  ends and own >= ends[-1]['ms'] * 0.6, (ends[-1]['ms'] if ends else None, own))
 
     import importlib.util
     print('Traffic Map: a minute\'s sample on a busy network')
@@ -223,6 +244,27 @@ def main():
                 'UNISENSE_LISTS': str(work / 'lists.json'), 'UNISENSE_DNSBL': str(work / 'none')}
         secs, mb, out = measure('sys.argv = ["lists.py", "--force"]\nimport lists\nlists.main()', lenv)
         budget('750k list lines', secs, mb, 15, 500, out)
+    print('Dev logs: exporting a full log (20 MB, anonymised)')
+    dl = work / 'devlog-full'
+    (dl / 'devlog').mkdir(parents=True)
+    rnd = random.Random(1)
+    for name, size in (('devlog.jsonl.1', 8), ('devlog.jsonl', 8), ('client.jsonl', 4)):
+        with open(dl / 'devlog' / name, 'w') as f:
+            n = i = 0
+            while n < size * 1048576:
+                line = json.dumps({'t': time.time() - 86400 + i, 'src': rnd.choice(['shield', 'profiles', 'trafficmap']),
+                                   'cmd': 'update', 'pid': 100 + i, 'kind': rnd.choice(['exec', 'say', 'net', 'end']),
+                                   'run': 'pfctl -t unisense_threats -T replace -f /tmp/x', 'rc': 0, 'ms': 12.5,
+                                   'text': 'device 192.168.1.%d talked to 45.33.%d.%d (aa:bb:cc:dd:ee:%02x) Kids tablet' % (
+                                       i % 250, i % 200, i % 250, i % 250)}) + '\n'
+                f.write(line)
+                n += len(line)
+                i += 1
+    secs, mb, out = measure('import devlog, json\nprint(json.dumps(devlog.export(True)))',
+                            {'UNISENSE_DB': str(dl), 'UNISENSE_CONFIG': '/nonexistent'})
+    budget('20 MB of dev logs into one archive', secs, mb, 15, 500, out)
+    t('…every event is in it', '"ok": true' in (out or '') and json.loads(out.strip().splitlines()[-1]).get('events', 0) > 50000, out)
+
     print('\n%d passed, %d failed' % (PASS, FAIL))
     return 1 if FAIL else 0
 

@@ -1803,6 +1803,86 @@ def main():
         pg.evaluate("fetch('/__aghdays', {method: 'POST', body: '0'})")
         ctx.close()
 
+        # ------------------------------------------------------------ dev logs
+        print('dev logs')
+        ctx = b.new_context(viewport={'width': 1440, 'height': 900}, accept_downloads=True)
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/dashboard.html'); pg.wait_for_timeout(500)
+        pg.evaluate("fetch('/__devlog', {method: 'POST', body: 'reset'})"); pg.wait_for_timeout(800)
+        pg.goto(f'{base}/devlogs.html')
+        pg.wait_for_selector('#udl [data-udl="state"]:not(:empty)', timeout=10000)
+        check(pg.inner_text('#udl [data-udl="state"]') == 'Not recording' and pg.locator('#udl [data-udl-act="export"]').is_disabled()
+              and pg.locator('.us-devlog-pill:visible').count() == 0 and 'No problems recorded.' in pg.inner_text('#udl'),
+              'Dev Logs page: not recording, nothing to export, no pill in the top bar')
+        check(pg.locator('#mainmenu a[href="/ui/unisense/devlogs"]').count() >= 1, 'System menu: UniSense Dev Logs')
+        pg.click('#udl [data-udl-hours="6"]')
+        check(pg.get_attribute('#udl [data-udl-hours="6"]', 'aria-checked') == 'true', 'the time is picked (6 hours)')
+        pg.click('#udl [data-udl-act="start"]')
+        pg.wait_for_selector('#udl .ush-state.is-rec', timeout=10000)
+        state = pg.inner_text('#udl [data-udl="state"]')
+        pill = pg.locator('.us-devlog-pill')
+        check(state.startswith('Recording') and ('6 h left' in state or '5 h 59 min left' in state) and pill.count() == 1 and pill.is_visible()
+              and 'Dev logs recording' in pill.inner_text() and pg.locator('#udl [data-udl="head-stop"]').is_visible(),
+              f'Start: recording for 6 hours, the top bar shows it at once ({state!r})')
+        # what the browser reports: a script error and a failed API call
+        pg.evaluate("""() => { setTimeout(() => { throw new Error('testing dev logs: a script error'); }, 0);
+            $.ajax({ url: '/api/unisense/networkmap/nothing_here', dataType: 'json' }); }""")
+        pg.wait_for_timeout(1200)
+        pg.evaluate("window.UniSense.devlog.flush()"); pg.wait_for_timeout(1500)
+        seen = pg.evaluate("fetch('/__devlog', {method: 'POST', body: ''}).then(r => r.json())")['seen']
+        check(any(e.get('type') == 'error' and 'testing dev logs' in e.get('msg', '') and e.get('page') == '/pages/devlogs.html' for e in seen)
+              and any(e.get('type') == 'api' and e.get('url') == '/api/unisense/networkmap/nothing_here' and e.get('status', 0) >= 400 for e in seen)
+              and not any('/api/unisense/devlog/' in (e.get('url') or '') for e in seen),
+              'while recording, the page reports its script errors and failed API calls (not its own dev log calls)', seen)
+        # another page: the pill is there too
+        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.us-devlog-pill', timeout=8000)
+        check(pg.locator('.us-devlog-pill').is_visible() and pg.get_attribute('.us-devlog-pill', 'href') == '/ui/unisense/devlogs',
+              'the recording pill follows to other pages and links to Dev Logs')
+        pg.click('.us-appearance-btn'); pg.wait_for_timeout(400)
+        check(pg.locator('.us-appearance-menu a[href="/ui/unisense/devlogs"]:visible').count() == 1, 'the UniSense menu links to Dev logs')
+        pg.keyboard.press('Escape')
+        pg.goto(f'{base}/devlogs.html')
+        pg.wait_for_selector('#udl .udl-problems li', timeout=10000)
+        probs = pg.inner_text('#udl [data-ush="problems"]')
+        check(pg.get_attribute('#udl [data-udl-hours="6"]', 'aria-checked') == 'true', 'back on the page: the running time (6 hours) is the one picked')
+        check('testing dev logs' in probs and '/api/unisense/networkmap/nothing_here' in probs, 'Latest problems: the browser\'s errors are listed', probs)
+        pg.screenshot(path=str(out / 'interact-devlogs.png'), full_page=True)
+        with pg.expect_download(timeout=60000) as dl:
+            pg.click('#udl [data-udl-act="export"]')
+        d = dl.value
+        name = d.suggested_filename
+        import tarfile
+        fpath = out / name
+        d.save_as(str(fpath))
+        with tarfile.open(fpath) as tar:
+            members = sorted(m.name for m in tar.getmembers())
+            log = tar.extractfile('unisense-devlog/devlog.jsonl').read().decode()
+        fpath.unlink()
+        check(re.match(r'^unisense-devlog-\d{8}-\d{6}\.tar\.gz$', name) and members == ['unisense-devlog/README.txt',
+              'unisense-devlog/devlog.jsonl', 'unisense-devlog/snapshot.json', 'unisense-devlog/summary.txt']
+              and 'testing dev logs' in log, f'Download: one archive with the logs, summary and snapshot ({name})', members)
+        pg.wait_for_selector('#udl .udl-exports li', timeout=10000)
+        check(pg.locator('#udl .udl-exports li').count() == 1, 'the export is listed for downloading again')
+        pg.click('#udl [data-udl-act="stop"] >> nth=0')
+        pg.wait_for_selector('#udl .ush-state.is-off', timeout=10000)
+        check(pg.locator('.us-devlog-pill:visible').count() == 0, 'Stop: off, and the pill goes away')
+        pg.click('#udl [data-udl-act="clear"]')
+        check('Click again' in pg.inner_text('#udl [data-udl-act="clear"]'), 'Clear asks first')
+        pg.click('#udl [data-udl-act="clear"]')
+        pg.wait_for_function("!document.querySelector('#udl .udl-exports li') && document.querySelector('#udl [data-udl-act=export]').disabled", timeout=10000)
+        check(True, 'Clear: logs and exports gone')
+        bad = [e for e in errs if 'testing dev logs' not in e and 'nothing_here' not in e and 'status of 405' not in e]
+        check(not bad, 'no console errors: ' + '; '.join(bad))
+        ctx.close()
+        ctx = b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True)
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/devlogs.html'); pg.wait_for_selector('#udl [data-udl="state"]:not(:empty)', timeout=10000)
+        sw = pg.evaluate("document.documentElement.scrollWidth")
+        check(sw <= 390, f'Dev Logs on a phone: no sideways scrolling ({sw})')
+        pg.screenshot(path=str(out / 'interact-devlogs-phone.png'), full_page=True)
+        check(not errs, 'no console errors: ' + '; '.join(errs))
+        ctx.close()
+
         # ------------------------------------------------------ tablet widths
         for w in (800, 1024):
             print(f'tablet {w}px')

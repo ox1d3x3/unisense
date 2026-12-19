@@ -43,6 +43,15 @@ CHECK_EVERY = 6 * 3600          # releases can come several a day: look four tim
 VERSION_RE = re.compile(r'^\d{1,3}\.\d{1,3}\.\d{1,3}$')
 
 
+def noted(where, e):
+    """tell the dev logs (when they record) about an error handled here"""
+    try:
+        import devlog
+        devlog.caught(where, e)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def vtuple(v):
     v = str(v or '').strip().lstrip('v')
     return tuple(int(x) for x in v.split('.')) if VERSION_RE.match(v) else None
@@ -113,6 +122,7 @@ def check(st, now, get=fetch):
                    'published': rel.get('published_at') or '', 'error': None})
     except Exception as e:  # offline, rate limited, GitHub down: never fatal
         st['error'] = (str(getattr(e, 'reason', '') or e) or e.__class__.__name__)[:160]
+        noted('update check', e)
     return st
 
 
@@ -231,6 +241,7 @@ def cmd_apply(version, get=fetch, run=subprocess.call):
     except Exception as e:
         error = str(e)[:200]
         print('Update failed: %s' % error, flush=True)
+        noted('update to %s' % v, e)
     st = load()
     last.update({'version': v, 'ok': ok, 'error': error, 'done': int(time.time())})
     st['last'] = last
@@ -239,6 +250,11 @@ def cmd_apply(version, get=fetch, run=subprocess.call):
 
 
 if __name__ == '__main__':
+    try:  # dev logs: records this run when turned on (see devlog.py)
+        import devlog
+        devlog.watch('update')
+    except Exception:  # noqa: BLE001
+        pass
     cmd = sys.argv[1] if len(sys.argv) > 1 else 'status'
     arg = sys.argv[2] if len(sys.argv) > 2 else ''
     if cmd == 'status':

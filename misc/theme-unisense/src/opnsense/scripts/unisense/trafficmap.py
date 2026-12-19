@@ -857,6 +857,11 @@ def cmd_status():
 
 
 if __name__ == '__main__':
+    try:  # dev logs: records this run when turned on (see devlog.py)
+        import devlog
+        devlog.watch('trafficmap')
+    except Exception:  # noqa: BLE001
+        pass
     cmd = sys.argv[1] if len(sys.argv) > 1 else 'status'
     if cmd == 'update':
         sys.exit(cmd_update('--force' in sys.argv))

@@ -283,6 +283,69 @@ def device_usage():
 UPDATE = {'phase': 'idle', 't': 0}
 
 
+# dev logs: the real devlog.py on a scratch folder (the API's own file reads are mirrored here)
+DEVLOG_DB = None
+
+
+def devlog_dir():
+    global DEVLOG_DB
+    if DEVLOG_DB is None:
+        import tempfile
+        DEVLOG_DB = tempfile.mkdtemp(prefix='unisense-devlog-')
+    return DEVLOG_DB
+
+
+def devlog_run(*args):
+    import subprocess
+    import sys
+    env = dict(os.environ, UNISENSE_DB=devlog_dir(), UNISENSE_CONFIG='/nonexistent',
+               UNISENSE_VERSION_FILE=str(THEME / 'VERSION'))
+    r = subprocess.run([sys.executable, str(HERE.parents[1] / 'misc/theme-unisense/src/opnsense/scripts/unisense/devlog.py')] +
+                       list(args), capture_output=True, text=True, env=env, timeout=120)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return {'ok': False, 'error': (r.stderr or r.stdout)[-300:]}
+
+
+def devlog_flag():
+    try:
+        with open(os.path.join(devlog_dir(), 'devlog', 'on.json')) as f:
+            d = json.load(f)
+        return d if d.get('until', 0) > time.time() else None
+    except (OSError, ValueError):
+        return None
+
+
+def devlog_api(name, body):
+    """what DevlogController does: everything through devlog.py (configd on a firewall)"""
+    import base64
+    from urllib.parse import parse_qs
+    form = {k: v[0] for k, v in parse_qs((body or b'').decode()).items()}
+    if name in ('state', 'status'):
+        return devlog_run(name)
+    if name == 'start':
+        if form.get('hours') not in ('1', '6', '24'):
+            return {'ok': False, 'error': 'hours must be 1, 6 or 24'}
+        return devlog_run('start', form['hours'])
+    if name in ('stop', 'clear'):
+        return devlog_run(name)
+    if name == 'export':
+        return devlog_run('export', '0' if form.get('anon') == '0' else '1')
+    if name == 'client':
+        events = json.loads(form.get('events') or '[]')
+        for e in events:
+            if isinstance(e.get('t'), (int, float)):
+                e['t'] = e['t'] / 1000.0
+        DEVLOG_SEEN.extend(events)
+        payload = base64.urlsafe_b64encode(json.dumps(events).encode()).decode().rstrip('=')
+        return devlog_run('client', payload)
+    return {'ok': False, 'error': 'unknown'}
+
+
+DEVLOG_SEEN = []
+
+
 def update_api(name, body):
     ver = (Path(__file__).resolve().parents[2] / 'misc/theme-unisense/src/opnsense/www/themes/unisense/VERSION').read_text().strip()
     a, b, c = (int(x) for x in ver.split('.'))
@@ -406,6 +469,22 @@ class Handler(SimpleHTTPRequestHandler):
             return self.labels_api(path[len('/api/unisense/networkmap/'):])
         if path == '/api/unisense/internet/status':
             return self._json(internet_status())
+        if path.startswith('/api/unisense/devlog/download/'):
+            import base64
+            name = path.rsplit('/', 1)[-1]
+            got = devlog_run('fetch', name) if re.match(r'^unisense-devlog-\d{8}-\d{6}\.tar\.gz$', name) else {}
+            if not got.get('ok'):
+                return self._json({'ok': False, 'error': 'no such export'}, 404)
+            data = base64.b64decode(got['data'])
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/gzip')
+            self.send_header('Content-Disposition', 'attachment; filename=' + name)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return None
+        if path.startswith('/api/unisense/devlog/'):
+            return self._json(devlog_api(path.rsplit('/', 1)[-1], getattr(self, 'body', b'')))
         if path.startswith('/api/unisense/update/'):
             return self._json(update_api(path.rsplit('/', 1)[-1], getattr(self, 'body', b'')))
         if path == '/api/diagnostics/traffic/interface':
@@ -1192,6 +1271,35 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == '/api/core/dashboard/save_widgets':   # the dashboard's own Save (tests read what was sent)
             Handler.DASH_SAVED = json.loads(self.body or b'{}')
             return self._json({'result': 'saved'})
+        if self.path == '/__devlogdemo':     # docs: a recording in progress with a few problems
+            import base64
+            devlog_run('stop')
+            devlog_run('clear')
+            devlog_run('start', '24')
+            d = os.path.join(devlog_dir(), 'devlog')
+            now = time.time()
+            rows = [
+                {'t': now - 5400, 'src': 'shield', 'cmd': 'update', 'pid': 4121, 'kind': 'net-error',
+                 'url': 'https://lists.example.org/botnet.txt', 'method': 'GET', 'ms': 8003.1,
+                 'error': 'TimeoutError: The read operation timed out'},
+                {'t': now - 2700, 'src': 'profiles', 'cmd': 'tick', 'pid': 5230, 'kind': 'say',
+                 'text': 'unisense profiles: ntfy: HTTP Error 429: Too Many Requests'},
+            ]
+            with open(os.path.join(d, 'devlog.jsonl'), 'a') as f:
+                f.write(''.join(json.dumps(r) + '\n' for r in rows))
+            with open(os.path.join(d, 'errors.jsonl'), 'a') as f:
+                f.write(json.dumps(rows[0]) + '\n')
+                f.write(json.dumps(dict(rows[1], kind='error', msg=rows[1]['text'])) + '\n')
+            ev = [{'type': 'api', 'url': '/api/unisense/privacy/summary', 'method': 'GET', 'status': 502, 'ms': 30012,
+                   't': now - 600, 'page': '/ui/unisense/shield'}]
+            devlog_run('client', base64.urlsafe_b64encode(json.dumps(ev).encode()).decode().rstrip('='))
+            return self._json({'ok': True})
+        if self.path == '/__devlog':         # tests: what the pages sent, and a clean start
+            if self.body == b'reset':
+                devlog_run('stop')
+                devlog_run('clear')
+                del DEVLOG_SEEN[:]
+            return self._json({'seen': DEVLOG_SEEN})
         if self.path == '/__dashsaved':
             return self._json(getattr(Handler, 'DASH_SAVED', None) or {})
         if self.path == '/__dashreset':      # tests: back to the stock mock dashboard

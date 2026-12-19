@@ -136,6 +136,9 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - **Internet status** in the top bar: a pill that says **Status: Online** (green) while a gateway is up, **Status: Unstable** (amber) when it loses packets or is slow, **Status: Offline** (red) when none is; on phones just the dot and the word. Hover for each gateway's status, click for *System › Gateways*. Checked every 20 seconds (paused in background tabs); hidden for users who may not see gateways
 - **Keep all sections open**: an option in the same menu that shows every menu section at once (clicking a header still folds just that one)
 
+**Dev logs** (System → UniSense Dev Logs)
+- Record what every UniSense tool and page does for 1, 6 or 24 hours, then download one file to send for troubleshooting, with secrets masked and device addresses and names hidden by default
+
 **Network Map** (Lobby → Network Map)
 - An **Internet strip** at the top: the health grade, live download and upload with a small moving graph, data in the last 24 hours, peak, uptime (hover for the last reboot), connections, packets blocked and outages, each a link
 - A live topology you can drag and zoom: Internet (a drawn gateway with live status lights) → the firewall (drawn as a fanless box with a socket for each of its ports) → its devices, left to right, every device with its own wire; devices of several networks come in groups under small headings, or in one list with the network on each card (*Group by network*); phones get a vertical tree
@@ -445,6 +448,30 @@ Access is a separate privilege, **Lobby: Shield**. Uninstalling UniSense removes
 Privacy now lives in Shield; the separate **Lobby: Privacy** privilege still covers just Privacy. Switching Privacy off disables the policy and removes the rules; uninstalling UniSense removes the policy, the rule and the port forwards.
 
 ---
+
+## Dev logs
+
+**System → UniSense Dev Logs.** If something in UniSense misbehaves, turn on **Record** for 1, 6 or 24 hours, use the firewall as usual or repeat what goes wrong, then **Download dev logs** and send the file to whoever helps you (or attach it to an issue). Recording switches itself off when the time is up, and a red **Dev logs recording** pill in the top bar shows while it runs.
+
+![Dev logs](docs/screenshots/devlogs-dark.png)
+
+**What is recorded**
+- Every run of a UniSense tool that configd or cron starts (Shield, Privacy, device profiles and notifications, updates, Traffic Map, Internet health, ports, the block page): when it ran, how long, CPU and peak memory, how it ended, any crash with its traceback, and the warnings it printed.
+- The commands each tool ran (pfctl, configctl …) and its web requests (list downloads, update checks, AbuseIPDB / VirusTotal, ntfy, email), with exit codes and timings.
+- Where the time goes inside each tool, function by function (sampled every 5 ms, so recording costs about 1 %).
+- From the web pages: script errors, and API calls that failed, answered with an error or took over 2 seconds.
+- In the export: versions, hardware, disk space, UniSense settings (secrets removed), file sizes, the UniSense firewall tables, and recent UniSense lines from configd's log.
+
+The every-minute jobs and the pages' frequent polls only keep a one-line timing when they went fine and fast, and keep everything when they were slow, printed a warning or failed. The PHP setup scripts and the self-repair hook are not recorded.
+
+**Privacy**
+- Passwords, API keys, tokens, notification topics and email addresses are masked before anything is written.
+- **Hide device addresses and names** (on by default) replaces IP and MAC addresses, device names and the firewall's name with tokens such as `lan-ip-3` that stay the same throughout one export, so a device can still be followed.
+- Nothing is sent anywhere: the logs stay on the firewall (`/var/db/unisense/devlog`, at most 20 MB, oldest dropped first) until you download them. **Clear logs** deletes them and the exports.
+
+**Cost:** off, a tool checks for one file. On, events are written once at the end of each run, nothing touches traffic, and a CI budget checks that recording slows the heaviest list build by under 25 %.
+
+The archive holds `summary.txt` (problems first, then the slowest runs, commands, web requests and functions), `devlog.jsonl` (every event), `snapshot.json` and a README. `devlog.py summary FILE` on the firewall prints the same summary for any export.
 
 ## Using the theme
 

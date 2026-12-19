@@ -417,6 +417,39 @@ main.page-content.col-lg-12 {
   .us-net:hover { background: var(--us-side-hover); }
 }
 
+// --------------------------------------------- dev logs recording pill (theme.js)
+.us-devlog-pill {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  margin: 0 4px;
+  padding: 0 12px 0 11px !important;
+  border: 1px solid var(--us-crit-soft);
+  border-radius: 15px;
+  background: var(--us-crit-soft);
+  color: var(--us-text-2) !important;
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none !important;
+  b { font-weight: 600; color: color-mix(in srgb, var(--us-crit) 80%, var(--us-text)); }
+  &:hover, &:focus-visible { border-color: color-mix(in srgb, var(--us-crit) 45%, transparent); outline: none; }
+  &:focus-visible { box-shadow: 0 0 0 2px var(--us-accent); }
+}
+.us-devlog-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--us-crit);
+  animation: us-devlog-rec 1.6s ease-in-out infinite;
+}
+@keyframes us-devlog-rec { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .us-devlog-dot { animation: none; } }
+@media (max-width: 991px) { .us-devlog-left { display: none; } }
+.us-devlog-item[hidden] { display: none !important; }
+@media (max-width: 767px) { .us-devlog-item { display: none !important; } }
+
 // --------------------------------------------- appearance menu (theme.js)
 .us-appearance {
   position: relative;

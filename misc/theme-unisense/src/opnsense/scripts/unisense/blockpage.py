@@ -593,4 +593,9 @@ def main(argv):
 
 
 if __name__ == '__main__':
+    try:  # dev logs: records this run when turned on (see devlog.py)
+        import devlog
+        devlog.watch('blockpage')
+    except Exception:  # noqa: BLE001
+        pass
     sys.exit(main(sys.argv))

@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+"""UniSense dev logs tests: the switch (on, off, time up), what a tool run
+records (start/end, commands, web requests, warnings, crashes, ok:false
+answers, function timings), quiet polls, masking of secrets, the size cap,
+the export (anonymised or not), the summary, clear, and the cost when off.
+
+    python3 tests/test-devlog.py
+"""
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / 'misc/theme-unisense/src/opnsense/scripts/unisense'
+TMP = tempfile.mkdtemp()
+DB = os.path.join(TMP, 'db')
+os.environ['UNISENSE_DB'] = DB
+os.environ['UNISENSE_VERSION_FILE'] = os.path.join(TMP, 'VERSION')
+os.environ['UNISENSE_CONFIG'] = os.path.join(TMP, 'config.xml')
+with open(os.environ['UNISENSE_VERSION_FILE'], 'w') as f:
+    f.write('9.9.9\n')
+with open(os.environ['UNISENSE_CONFIG'], 'w') as f:
+    f.write('<opnsense><theme>unisense</theme><system><hostname>x1firewall</hostname></system>'
+            '<OPNsense><unisense><shield><vtkey>SECRETKEY123</vtkey><countries>CN</countries></shield>'
+            '<profiles><ntfy_topic>my-private-topic</ntfy_topic><email>me@example.com</email></profiles>'
+            '<networkmap><device><mac>aa:bb:cc:dd:ee:ff</mac><name>Kids tablet</name></device></networkmap>'
+            '</unisense></OPNsense></opnsense>')
+
+# the tools live next to devlog.py: the function timings only count functions from that folder
+TOOLS = os.path.join(TMP, 'scripts')
+shutil.copytree(SCRIPTS, TOOLS)
+spec = importlib.util.spec_from_file_location('devlog', os.path.join(TOOLS, 'devlog.py'))
+dl = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dl)
+
+PASS = FAIL = 0
+
+
+def t(name, cond, detail=''):
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print('  ok  ', name)
+    else:
+        FAIL += 1
+        print('  FAIL', name, detail)
+
+
+TOOL = r'''
+import json, subprocess, sys, time, urllib.request
+def busy():
+    s = 0
+    end = time.time() + 0.3
+    while time.time() < end:
+        s += 1
+    return s
+if __name__ == '__main__':
+    try:
+        import devlog
+        devlog.watch('demo')
+    except Exception:
+        pass
+    mode = sys.argv[1] if len(sys.argv) > 1 else 'run'
+    if 'slow' in sys.argv:
+        time.sleep(1.7)
+    if mode in ('run', 'crash'):
+        busy()
+        subprocess.run(['true'])
+        subprocess.call(['false'])
+        try:
+            subprocess.run(['/no/such/command-xyz'])
+        except OSError:
+            pass
+        try:
+            urllib.request.urlopen('http://127.0.0.1:9/list.txt?token=abcdef123456', timeout=2)
+        except Exception:
+            pass
+        try:
+            urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:9/my-secret-topic', data=b'x'), timeout=2)
+        except Exception:
+            pass
+        sys.stderr.write('demo: could not log in with password=hunter22 as me@example.com\n')
+        with devlog.span('load lists', lists=3):
+            time.sleep(0.05)
+        try:
+            raise KeyError('feeds')
+        except KeyError as e:
+            devlog.caught('reading settings', e)
+    if 'warn' in sys.argv:
+        sys.stderr.write('demo: list download failed, keeping the old copy\n')
+    if 'badexec' in sys.argv:
+        subprocess.call(['false'])
+    if mode == 'crash':
+        raise ValueError('boom at the end')
+    if 'fail' in sys.argv:
+        print(json.dumps({'ok': False, 'error': 'list download failed'}))
+        sys.exit(3)
+    print(json.dumps({'ok': True}))
+'''
+with open(os.path.join(TOOLS, 'demo.py'), 'w') as f:
+    f.write(TOOL)
+
+
+def run(*args, tool='demo.py'):
+    return subprocess.run([sys.executable, os.path.join(TOOLS, tool)] + list(args), capture_output=True, text=True,
+                          env=dict(os.environ), timeout=60)
+
+
+def records():
+    return dl._read_jsonl(dl.OLD) + dl._read_jsonl(dl.LOG)
+
+
+def ctl(*args):
+    r = subprocess.run([sys.executable, os.path.join(TOOLS, 'devlog.py')] + list(args), capture_output=True, text=True,
+                       env=dict(os.environ), timeout=120)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return {'raw': r.stdout, 'err': r.stderr}
+
+
+# ---- off
+print('off')
+r = run('run')
+t('off: the tool works as before', r.returncode == 0 and r.stdout.strip() == '{"ok": true}' and 'hunter22' in r.stderr, r.stderr)
+t('off: nothing is written, not even the folder', not os.path.exists(dl.DIR))
+st = ctl('status')
+t('status off: not recording, nothing recorded, cap 20 MB', st.get('ok') and st['on'] is False and st['size'] == 0 and
+  st['cap'] == 20 * 1024 * 1024 and st['version'] == '9.9.9', st)
+t0 = time.perf_counter()
+for _ in range(20000):
+    dl._on = None
+    dl.enabled()
+cost = (time.perf_counter() - t0) / 20000
+t('off: checking the switch costs a few microseconds (one failed open)', cost < 0.0002, '%.1f µs' % (cost * 1e6))
+
+# ---- the switch
+print('switch')
+t('start: only 1, 6 or 24 hours', ctl('start', '2').get('ok') is False and ctl('start', 'x').get('ok') is False and
+  not os.path.exists(dl.FLAG))
+st = ctl('start', '6')
+t('start 6: on, about 6 hours left', st.get('on') is True and 6 * 3600 - 5 <= st['left'] <= 6 * 3600 and st['hours'] == 6, st)
+first = st['started']
+time.sleep(1.1)
+st = ctl('start', '1')
+t('restart with another time: the timer moves, the start stays', st['hours'] == 1 and st['left'] <= 3600 and
+  st['started'] == first, st)
+t('starting notes the versions', any(r.get('kind') == 'start' and r.get('src') == 'devlog' and r.get('unisense') == '9.9.9'
+                                     for r in records()))
+
+# ---- a tool run
+print('a tool run')
+r = run('run', 'fail')
+t('on: the tool still answers the same and exits the same', r.returncode == 3 and '"ok": false' in r.stdout and
+  'hunter22' in r.stderr, (r.returncode, r.stderr[-300:]))
+recs = [x for x in records() if x.get('src') == 'demo']
+kinds = [x.get('kind') for x in recs]
+t('start and end recorded once each', kinds.count('start') == 1 and kinds.count('end') == 1, kinds)
+end = [x for x in recs if x['kind'] == 'end'][0]
+t('end: duration, CPU, memory and the exit code', end['ms'] > 0 and 'cpu_ms' in end and end.get('max_rss_kb', 0) > 0 and
+  end['code'] == 3, end)
+fns = [f['fn'] for f in end.get('functions') or []]
+t('end: time per function of the tool, sampled (its own functions only)', any(f.startswith('demo.py:busy:') for f in fns) and
+  [x for x in end['functions'] if x['fn'].startswith('demo.py:busy:')][0]['own_ms'] >= 150 and
+  not any('subprocess' in f for f in fns), (end.get('ms'), fns[:5], end.get('functions')))
+ex = [x for x in recs if x['kind'] == 'exec']
+t('commands: each with its exit code and time', any(x['run'] == 'true' and x['rc'] == 0 for x in ex) and
+  any(x['run'] == 'false' and x['rc'] == 1 for x in ex), ex)
+t('commands: one that cannot start is noted once, with why', [x for x in ex if 'no/such' in x['run']] and
+  len([x for x in ex if 'no/such' in x['run']]) == 1 and 'FileNotFoundError' in [x for x in ex if 'no/such' in x['run']][0].get('error', ''), ex)
+net = [x for x in recs if x['kind'] in ('net', 'net-error')]
+t('web requests: failures recorded with the error and time', len(net) == 2 and all(x['kind'] == 'net-error' and 'ms' in x for x in net), net)
+t('web requests: tokens in addresses masked', any(x['url'] == 'http://127.0.0.1:9/list.txt?token=***' for x in net), net)
+t('web requests: what is posted to (a notification topic) keeps only the host', any(x['method'] == 'POST' and
+  x['url'] == 'http://127.0.0.1:9/…' for x in net), net)
+say = [x for x in recs if x['kind'] == 'say']
+t('warnings the tool printed are kept, secrets and e-mail masked', len(say) == 1 and 'password=***' in say[0]['text'] and
+  '***@example.com' in say[0]['text'] and 'hunter22' not in json.dumps(recs), say)
+t('spans: named blocks with their time', any(x['kind'] == 'span' and x['name'] == 'load lists' and x['ms'] >= 40 for x in recs))
+t('errors the tool handled itself: where, what and the trace', any(x['kind'] == 'error' and x.get('where') == 'reading settings'
+                                                                    and 'KeyError' in x['msg'] and x.get('trace') for x in recs))
+t('an answer with ok:false is a problem', any(x['kind'] == 'error' and 'list download failed' in x.get('msg', '') for x in recs))
+st = ctl('status')
+t('status: latest problems listed, newest first', st['errors'] and any('list download failed' in e['msg'] for e in st['errors'])
+  and st['recorded'] and st['size'] > 0, st.get('errors'))
+
+r = run('crash')
+crash = [x for x in records() if x.get('kind') == 'crash']
+t('a crash: its traceback kept, exit marked, not repeated line by line',
+  r.returncode != 0 and crash and 'ValueError: boom at the end' in crash[-1]['trace'] and
+  [x for x in records() if x.get('kind') == 'end'][-1]['code'] == 'crash' and
+  not any(x.get('kind') == 'say' and 'Traceback' in x.get('text', '') for x in records()), crash)
+
+# ---- quiet polls
+print('quiet polls')
+n = len(records())
+run('status')
+t('a quick, fine poll (status) leaves nothing', len(records()) == n)
+run('status', 'slow')
+t('a slow poll is kept', len(records()) > n and [x for x in records() if x.get('kind') == 'end'][-1].get('cmd') == 'status')
+n = len(records())
+run('status', 'fail')
+t('a poll that failed is kept', len(records()) > n)
+
+n = len(records())
+run('status', 'warn')
+t('a quick poll that printed a warning is kept (with the warning)', any(x.get('kind') == 'say' and 'keeping the old copy' in x.get('text', '')
+                                                                        for x in records()[n:]))
+
+# ---- every-minute jobs
+n = len(records())
+run('tick')
+new = records()[n:]
+t('a routine job (tick) that went fine keeps one line: its timing', [x['kind'] for x in new] == ['end'] and
+  'functions' not in new[0] and new[0]['ms'] > 0, new)
+n = len(records())
+run('tick', 'fail')
+new = records()[n:]
+t('a routine job that failed keeps everything', 'start' in [x['kind'] for x in new] and 'error' in [x['kind'] for x in new], new)
+
+n = len(records())
+run('tick', 'badexec')
+new = records()[n:]
+t('a routine job whose command failed keeps everything (the command and its exit code)',
+  any(x['kind'] == 'exec' and x['run'] == 'false' and x['rc'] == 1 for x in new) and 'start' in [x['kind'] for x in new], new)
+
+# ---- the real tools carry the hook
+print('the UniSense tools')
+for tool in ('shield.py', 'profiles.py', 'privacy.py', 'trafficmap.py', 'internet.py', 'update.py', 'ports.py', 'lists.py',
+             'blockpage.py', 'dnsbl_quick.py', 'dnsclients.py'):
+    src = open(os.path.join(TOOLS, tool)).read()
+    t('%s records itself when dev logs are on' % tool, "devlog.watch('%s')" % tool[:-3] in src)
+n = len(records())
+r = run('sample', tool='internet.py')
+t('a real tool run (internet sample) is recorded under its name', any(x.get('src') == 'internet' and x.get('kind') == 'end'
+                                                                       for x in records()[n:]), r.stderr[-300:])
+
+# ---- masking
+print('masking')
+m = dl.scrub_text
+t('mask: password=, token in a URL, user:password@', m('password=hunter22') == 'password=***' and
+  m('https://x.io/a?key=ABCDEF123') == 'https://x.io/a?key=***' and m('https://bob:pw@x.io/') == 'https://***@x.io/')
+t('mask: Authorization headers', m('Authorization: Bearer abcdef123456') == 'Authorization: ***', m('Authorization: Bearer abcdef123456'))
+t('mask: "apikey": "…" in JSON', 'XYZ987654' not in m('{"apikey": "XYZ987654"}'))
+t('mask: ntfy topics and e-mail addresses', m('https://ntfy.sh/my-topic-42') == 'https://ntfy.sh/***' and
+  m('mail me@x.example.com') == 'mail ***@x.example.com')
+t('mask: settings named like a secret lose their value (API keys, passwords, topics)',
+  dl.scrub({'vtkey': 'abc', 'abuse_key': 'z', 'smtp_password': 'p', 'agh_pass': 'q', 'ntfy_topic': 'q', 'countries': 'CN', 'monkeys': 2}) ==
+  {'vtkey': '***', 'abuse_key': '***', 'smtp_password': '***', 'agh_pass': '***', 'ntfy_topic': '***', 'countries': 'CN', 'monkeys': 2})
+t('mask: long text is cut', len(m('x' * 10000)) <= dl.TEXT_MAX + 1)
+
+# ---- browser events (written by the API) are part of the export
+with open(dl.CLIENT, 'a') as f:
+    f.write(json.dumps({'t': time.time(), 'src': 'browser', 'kind': 'client', 'type': 'api', 'url': '/api/unisense/shield/status',
+                        'status': 500, 'ms': 2300, 'page': '/ui/unisense/shield', 'msg': 'from 192.168.1.42'}) + '\n')
+    f.write(json.dumps({'t': time.time(), 'src': 'browser', 'kind': 'client', 'type': 'error', 'msg': 'x is undefined',
+                        'where': 'shield.js:12:3', 'page': '/ui/unisense/shield'}) + '\n')
+st = ctl('status')
+t('status: the browser\'s errors are among the latest problems', any(e['src'] == 'browser' and 'x is undefined' in e['msg'] for e in st['errors'])
+  and any(e['src'] == 'browser' and 'GET /api/unisense/shield/status → 500' in e['msg'] for e in st['errors']), st['errors'])
+# device addresses in tool events
+dl._on = None
+dl._ctx.update(src='shield', cmd='update', quiet=False)
+dl.event('say', text='device 192.168.1.42 (aa:bb:cc:dd:ee:ff, fe80::1:2:3:4) talked to 45.33.32.156; again 192.168.1.42')
+dl.event('say', name='Kids tablet', text='x1firewall: Kids tablet blocked')
+dl.flush(final=True)
+
+# ---- names that are also ordinary words
+a = dl.Anon('x1firewall')
+recs = [{'kind': 'say', 'src': 'shield', 'cmd': 'update', 'name': 'Shield'}, {'name': 'Mac'}, {'name': 'LAN'},
+        {'kind': 'say', 'src': 'shield', 'cmd': 'update', 'text': 'Shield blocked Mac at 192.168.1.5 (LAN). shield.py; /api/unisense/shield/status'},
+        {'kind': 'client', 'src': 'browser', 'type': 'api', 'url': '/api/unisense/shield/status', 'page': '/ui/unisense/shield'},
+        {'kind': 'end', 'src': 'shield', 'cmd': 'update', 'functions': [{'fn': 'shield.py:merge:323', 'own_ms': 5}]}]
+a.learn(recs)
+out = [a(r) for r in recs]
+t('a device called "Shield", "Mac" or "LAN": its name is hidden, the log stays readable',
+  out[3]['text'] == 'name-1 blocked name-2 at lan-ip-1 (name-3). shield.py; /api/unisense/shield/status' and
+  out[3]['src'] == 'shield' and out[4]['url'] == '/api/unisense/shield/status' and out[4]['page'] == '/ui/unisense/shield' and
+  out[5]['functions'][0]['fn'] == 'shield.py:merge:323', out)
+
+# ---- export
+print('export')
+ex1 = ctl('export', '1')
+t('export: made, named by date and time', ex1.get('ok') and ex1['name'].startswith('unisense-devlog-') and
+  ex1['name'].endswith('.tar.gz') and ex1['events'] > 10, ex1)
+path = os.path.join(dl.EXPORTS, ex1['name'])
+with tarfile.open(path) as tar:
+    names = sorted(m.name for m in tar.getmembers())
+    files = {m.name.split('/')[-1]: tar.extractfile(m).read().decode() for m in tar.getmembers()}
+t('export: README, summary, snapshot and the log', names == ['unisense-devlog/README.txt', 'unisense-devlog/devlog.jsonl',
+                                                              'unisense-devlog/snapshot.json', 'unisense-devlog/summary.txt'], names)
+blob = '\n'.join(files.values())
+t('anonymised: no device addresses, MACs or names left', all(s not in blob for s in ('192.168.1.42', 'aa:bb:cc:dd:ee:ff',
+                                                                                     'fe80::1:2:3:4', '45.33.32.156', 'Kids tablet', 'x1firewall')), [s for s in ('192.168.1.42', 'aa:bb:cc:dd:ee:ff', 'fe80::1:2:3:4', '45.33.32.156', 'Kids tablet', 'x1firewall') if s in blob])
+line = [json.loads(x) for x in files['devlog.jsonl'].splitlines() if 'talked to' in x][0]['text']
+t('anonymised: the same device gets the same token, LAN and Internet told apart', line.count('lan-ip-1') == 2 and
+  'mac-1' in line and 'pub-ip-' in line and 'lan-ip-' in line, line)
+t('anonymised: the firewall\'s own name is "firewall"', 'firewall: name-' in files['devlog.jsonl'], files['devlog.jsonl'][-400:])
+snap = json.loads(files['snapshot.json'])
+t('snapshot: versions, settings without secrets, files', snap['unisense'] == '9.9.9' and 'python' in snap and
+  snap['settings']['shield']['countries'] == 'CN' and snap['settings']['profiles']['ntfy_topic'] == '***' and
+  snap['settings']['shield']['vtkey'] == '***' and
+  'SECRETKEY123' not in blob and 'my-private-topic' not in blob and 'me@example.com' not in blob and
+  isinstance(snap['unisense_files'], list) and 'hostname' not in snap, snap.get('settings'))
+t('export: the browser\'s events are in it', '"type":"api"' in files['devlog.jsonl'] and 'x is undefined' in files['devlog.jsonl'])
+t('summary: problems first, then timings', files['summary.txt'].index('== Problems') < files['summary.txt'].index('== Tool runs') and
+  'list download failed' in files['summary.txt'] and 'ValueError: boom at the end' in files['summary.txt'] and
+  'Where the time goes' in files['summary.txt'] and 'Browser' in files['summary.txt'], files['summary.txt'][:800])
+time.sleep(1.1)
+ex0 = ctl('export', '0')
+with tarfile.open(os.path.join(dl.EXPORTS, ex0['name'])) as tar:
+    plain = '\n'.join(tar.extractfile(m).read().decode() for m in tar.getmembers())
+t('not anonymised: addresses kept, secrets still masked', '192.168.1.42' in plain and 'SECRETKEY123' not in plain and
+  'hunter22' not in plain and 'my-private-topic' not in plain)
+for _ in range(3):
+    time.sleep(1.05)
+    ctl('export', '1')
+st = ctl('status')
+t('exports: the last 3 are kept', len(st['exports']) == 3 and ex1['name'] not in [e['name'] for e in st['exports']], st['exports'])
+t('summary from an exported file (for whoever reads it)', 'UniSense dev log summary' in
+  subprocess.run([sys.executable, os.path.join(TOOLS, 'devlog.py'), 'summary', os.path.join(dl.EXPORTS, st['exports'][0]['name'])],
+                 capture_output=True, text=True).stdout)
+
+# ---- size cap
+print('size cap')
+old_rot = dl.ROTATE_AT
+dl.ROTATE_AT = 20000
+dl._on = None
+for i in range(400):
+    dl.event('say', text='line %d %s' % (i, 'y' * 100))
+dl.flush(final=True)
+dl.ROTATE_AT = old_rot
+t('past the limit the log moves aside once; oldest dropped next time', os.path.exists(dl.OLD) and dl._size(dl.OLD) > 20000)
+t('cap: two logs of 8 MB plus 4 MB from the browser', dl.CAP == 20 * 1024 * 1024 and dl.ROTATE_AT * 2 + dl.CLIENT_MAX == dl.CAP)
+
+# ---- time up, stop, clear
+print('time up, stop, clear')
+with open(dl.FLAG, 'w') as f:
+    json.dump({'until': time.time() - 1, 'started': time.time() - 3601, 'hours': 1}, f)
+n = len(records())
+st = ctl('status')
+t('time up: off by itself, noted once', st['on'] is False and not os.path.exists(dl.FLAG) and
+  [x.get('reason') for x in records()[n:]] == ['time up'], records()[n:])
+dl._on = None
+n = len(records())
+run('run')
+t('after the time is up the tools stop recording', len(records()) == n)
+ctl('start', '1')
+st = ctl('stop')
+t('stop: off now', st['on'] is False and records()[-1].get('reason') == 'stopped by hand')
+st = ctl('clear')
+t('clear: logs and exports gone', st['size'] == 0 and st['exports'] == [] and not os.path.exists(dl.LOG) and
+  not os.path.exists(dl.EXPORTS) and not os.path.exists(dl.ERRORS))
+t('configd answers are JSON with ok', all(isinstance(ctl(c), dict) for c in ('status', 'stop', 'clear')))
+
+# ---- cost when on: one run's extra time stays small
+print('cost')
+ctl('start', '1')
+t0 = time.perf_counter()
+run('status')
+on_ms = (time.perf_counter() - t0) * 1000
+ctl('stop')
+t0 = time.perf_counter()
+run('status')
+off_ms = (time.perf_counter() - t0) * 1000
+t('recording adds little to a quick run', on_ms - off_ms < 150, '%.0f ms on, %.0f ms off' % (on_ms, off_ms))
+
+shutil.rmtree(TMP, ignore_errors=True)
+print(f'\n{PASS} passed, {FAIL} failed')
+sys.exit(1 if FAIL else 0)

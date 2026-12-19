@@ -67,6 +67,8 @@ def main():
                        title='Lobby: Shield', vars={}),
         'privacy': dict(view='OPNsense/Unisense/privacy', url='/ui/unisense/privacy',
                         title='Lobby: Privacy', vars={}),
+        'devlogs': dict(view='OPNsense/Unisense/devlogs', url='/ui/unisense/devlogs',
+                        title='System: UniSense Dev Logs', vars={}),
         'monit': dict(view='OPNsense/Monit/index', url='/ui/monit', title='Services: Monit: Settings',
                       vars={'formGeneralSettings': get_form(ctrl / 'Monit/forms/general.xml'),
                             'formDialogEditAlert': get_form(ctrl / 'Monit/forms/alerts.xml'),

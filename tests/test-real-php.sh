@@ -202,16 +202,22 @@ echo "Shield (real Alias / Filter models)"
 # some firewall model fields list their choices through configd: a stand-in
 # that answers every query with an empty JSON object
 [ -e /var/run/configd.socket ] && { echo "/var/run/configd.socket exists — refusing"; exit 2; }
-python3 - "$S/configd.log" <<'PY' &
-import os, socket, sys
+mkdir -p "$S/dldb"
+python3 - "$S/configd.log" "$S/dldb" "$(pwd)/misc/theme-unisense/src/opnsense/scripts/unisense/devlog.py" <<'PY' &
+import os, shlex, socket, subprocess, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.bind('/var/run/configd.socket')
 s.listen(8)
 while True:
     c, _ = s.accept()
-    cmd = c.recv(4096).decode()
+    cmd = c.recv(4096).decode()      # like configd: one message of at most 4 KB
     open(sys.argv[1], 'a').write(cmd + '\n')
-    if cmd.startswith('unisense privacy lists'):
+    if cmd.startswith('unisense devlog '):
+        # the real recorder, on a scratch folder
+        r = subprocess.run([sys.executable, sys.argv[3]] + shlex.split(cmd)[2:], capture_output=True, timeout=120,
+                           env=dict(os.environ, UNISENSE_DB=sys.argv[2], UNISENSE_CONFIG='/conf/config.xml'))
+        c.sendall(r.stdout + b'\0\0\0')
+    elif cmd.startswith('unisense privacy lists'):
         c.sendall(b'{"ok": true, "lists": [{"code": "hgz003", "url": "https://x/pro.txt"}, '
                   b'{"code": "custom1", "url": "https://lists.example/mine.txt"}]}' + b'\0\0\0')
     else:
@@ -814,6 +820,79 @@ out="$(grep -iE "(warning|notice|deprecated|fatal).*unisense" "$S/priv.err" || t
 t "List health: names as Unbound shows them; your own list by its address" 'grep -qE "^lists .*PRO.* \| https://lists.example/mine.txt$" "$S/papi.out" && grep -q "unisense privacy lists" "$S/configd.log"' show
 t "Unbound Safe Search state offered; no PHP warnings from Privacy" 'grep -q "^core-safe true$" "$S/papi.out" && ! grep -qiE "(warning|notice|deprecated|fatal).*unisense" "$S/priv.err"' show
 t "a blocked service: saved, catalogue offered, just its names cleared from the cache" 'grep -q "^saved tiktok true$" "$S/papi.out" && grep -q "\"services\":15" "$S/papi.out" && grep -qE "unisense privacy apply .?dnsbl,stats,flush:tiktok.com,flush:tiktokv.com" "$S/configd.log"' show
+
+echo "Dev logs API (real controller, through configd)"
+cat > "$S/dl.php" <<'PHP'
+<?php
+require_once('script/load_phalcon.php');
+$c = new \OPNsense\Unisense\Api\DevlogController();
+$req = function ($method, $post = []) use ($c) {
+    $_SERVER['REQUEST_METHOD'] = $method;
+    $_POST = $post;
+    $c->request = new \OPNsense\Mvc\Request();
+    $c->response = new \OPNsense\Mvc\Response();
+};
+$req('GET');
+echo 'state-off ', json_encode($c->stateAction()), "\n";
+echo 'start-get ', json_encode($c->startAction()), "\n";
+$req('POST', ['hours' => '3']);
+echo 'start-bad ', json_encode($c->startAction()), "\n";
+$req('POST', ['hours' => '1']);
+$r = $c->startAction();
+echo 'start ', json_encode(['on' => $r['on'] ?? null, 'hours' => $r['hours'] ?? null]), "\n";
+$req('GET');
+echo 'state-on ', json_encode($c->stateAction()), "\n";
+// 60 events, some long and in several scripts: they must cross configd in 4 KB pieces
+$ev = [];
+for ($i = 0; $i < 60; $i++) {
+    $ev[] = ['type' => 'error', 'msg' => "testing dev logs $i: x is undefined in the Shield card", 'trace' => str_repeat("at f (shield.js:1:2)\n", 8),
+             'where' => 'a.js:1:2', 't' => 1797600000000, 'page' => '/ui/unisense/shield?q=1'];
+}
+// one huge event (long text in several scripts): shortened to fit one configd message, not dropped
+$ev[] = ['type' => 'error', 'msg' => 'testing dev logs huge ' . str_repeat('ü€"', 600), 'trace' => str_repeat("at f (\"x\")\n", 400)];
+$ev[] = ['type' => 'api', 'url' => '/api/unisense/shield/status?token=abc', 'status' => 500, 'ms' => 2500, 'method' => 'GET'];
+$ev[] = ['type' => 'nonsense', 'msg' => 'dropped'];
+$req('POST', ['events' => json_encode($ev)]);
+echo 'client ', json_encode($c->clientAction()), "\n";
+$req('GET');
+$st = $c->statusAction();
+$msgs = implode(' | ', array_column($st['errors'] ?? [], 'msg'));
+echo 'problems ', count(array_filter($st['errors'] ?? [], function ($e) { return $e['src'] === 'browser'; })), ' ',
+    strpos($msgs, 'testing dev logs') !== false ? 'has-errors' : 'no-errors', ' ',
+    strpos($msgs, 'GET /api/unisense/shield/status → 500') !== false ? 'has-api' : 'no-api', ' ',
+    strpos($msgs, 'token=abc') !== false ? 'leaks-query' : 'no-query', "\n";
+$req('POST', ['anon' => '1']);
+$ex = $c->exportAction();
+echo 'export ', json_encode(['ok' => $ex['ok'] ?? null, 'name' => $ex['name'] ?? null]), "\n";
+$req('GET');
+$c->downloadAction($ex['name'] ?? 'x');
+$body = $c->response->getContent();
+echo 'download ', strlen($body), ' ', substr($body, 0, 2) === "\x1f\x8b" ? 'gzip' : 'not-gzip', "\n";
+file_put_contents('/tmp/unisense-dl-test.tar.gz', $body);
+$req('GET');
+echo 'download-bad ', json_encode($c->downloadAction('../../../etc/passwd')), "\n";
+$req('GET');
+echo 'download-missing ', json_encode($c->downloadAction('unisense-devlog-20261219-081530.tar.gz')), "\n";
+$req('POST');
+$r = $c->stopAction();
+echo 'stop ', json_encode(['on' => $r['on'] ?? null]), "\n";
+$req('POST', ['events' => json_encode([['type' => 'error', 'msg' => 'after stop']])]);
+echo 'client-off ', json_encode($c->clientAction()), "\n";
+PHP
+: > "$S/configd.log"
+out="$("$PHP" "$S/dl.php" 2>&1)" || true
+printf "%s\n" "$out" > "$S/dl.out"
+t "state: off before anything is started" 'grep -q "^state-off {\"ok\":true,\"on\":false" "$S/dl.out"' show
+t "start: POST only, and only 1, 6 or 24 hours" 'grep -q "^start-get .*POST only" "$S/dl.out" && grep -q "^start-bad .*1, 6 or 24" "$S/dl.out" && grep -q "^start {\"on\":true,\"hours\":1}" "$S/dl.out"' show
+t "state: on, with the time left (asked through configd)" 'grep -qE "^state-on .*\"on\":true.*\"left\":(359[0-9]|3600)" "$S/dl.out" && grep -q "^unisense devlog state" "$S/configd.log"' show
+t "browser events: 62 of 63 kept (one unknown kind), sent in pieces that each fit configd's 4 KB" 'grep -q "^client {\"ok\":true,\"on\":true,\"kept\":62}" "$S/dl.out" && [ "$(grep -c "^unisense devlog client" "$S/configd.log")" -ge 4 ] && [ "$(grep "^unisense devlog client" "$S/configd.log" | awk "length > 4000" | wc -l)" -eq 0 ]' show
+t "browser events: query strings gone, the browser's errors among the latest problems" 'grep -qE "^problems [1-8] has-errors has-api no-query" "$S/dl.out" && ! grep -rq "token=abc\|q=1" "$S/dldb"' show
+t "export made and downloaded through configd as one archive" 'grep -qE "^export {\"ok\":true,\"name\":\"unisense-devlog-[0-9]{8}-[0-9]{6}\.tar\.gz\"}" "$S/dl.out" && grep -qE "^download [0-9]{3,} gzip" "$S/dl.out" && tar tzf /tmp/unisense-dl-test.tar.gz | grep -q "unisense-devlog/summary.txt" && tar xzOf /tmp/unisense-dl-test.tar.gz unisense-devlog/devlog.jsonl | grep -q "testing dev logs 59" && tar xzOf /tmp/unisense-dl-test.tar.gz unisense-devlog/devlog.jsonl | grep -q "testing dev logs huge"' show
+t "download: a path or a missing export is refused" 'grep -q "^download-bad .*no such export" "$S/dl.out" && grep -q "^download-missing .*no such export" "$S/dl.out" && ! grep -q "etc/passwd" "$S/configd.log"' show
+t "stop: off, and the browser's events are no longer kept" 'grep -q "^stop {\"on\":false}" "$S/dl.out" && grep -q "^client-off {\"ok\":true,\"on\":false,\"kept\":0}" "$S/dl.out"' show
+t "the controller never opens the recorder's folder itself (the GUI may run as non-root)" '! grep -qE "file_get_contents|file_put_contents|fopen|is_file|filesize|/var/db" misc/theme-unisense/src/opnsense/mvc/app/controllers/OPNsense/Unisense/Api/DevlogController.php' show
+t "no PHP warnings from the dev logs controller" '! grep -qiE "warning|notice|deprecated|fatal" "$S/dl.out"' show
+rm -f /tmp/unisense-dl-test.tar.gz
 
 echo "uninstall (real php)"
 out="$(UNISENSE_PREFIX=/ UNISENSE_PHP="$PHP" sh install.sh --uninstall --yes 2>&1)" || true

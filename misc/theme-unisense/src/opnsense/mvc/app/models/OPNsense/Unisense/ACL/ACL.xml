@@ -44,4 +44,11 @@
             <pattern>api/unisense/privacy/*</pattern>
         </patterns>
     </page-unisense-privacy>
+    <page-unisense-devlogs>
+        <name>System: UniSense Dev Logs</name>
+        <patterns>
+            <pattern>ui/unisense/devlogs*</pattern>
+            <pattern>api/unisense/devlog/*</pattern>
+        </patterns>
+    </page-unisense-devlogs>
 </acl>

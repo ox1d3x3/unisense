@@ -10,4 +10,9 @@
             <item url="/ui/unisense/shield/*" visibility="hidden"/>
         </Shield>
     </Lobby>
+    <System>
+        <UnisenseDevLogs VisibleName="UniSense Dev Logs" order="900" url="/ui/unisense/devlogs">
+            <item url="/ui/unisense/devlogs/*" visibility="hidden"/>
+        </UnisenseDevLogs>
+    </System>
 </menu>

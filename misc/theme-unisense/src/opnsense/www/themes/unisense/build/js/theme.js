@@ -20,7 +20,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.32.0';   /* stamped from VERSION by scripts/build.mjs */
+    var VERSION = '1.33.0';   /* stamped from VERSION by scripts/build.mjs */
     var REPO_URL = 'https://github.com/ox1d3x3/unisense';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
@@ -1532,6 +1532,8 @@
                     '" role="menuitemcheckbox" data-us-update-auto aria-checked="' + (state.auto !== false) +
                     '"><span>Check for updates automatically</span><i class="us-sw" aria-hidden="true"></i></button>';
             }
+            html += '<div class="us-update-row us-update-check"><small>Something not working?</small>' +
+                '<a class="us-update-link" href="/ui/unisense/devlogs">Dev logs</a></div>';
             box.innerHTML = html;
         }
 
@@ -1643,6 +1645,324 @@
                 }
             }, 350);
         }, true);
+    }
+
+    /* ------------------------------------------------ dev logs (the browser's part) */
+    /*
+     * While dev logs are on (System: UniSense Dev Logs), every page also notes
+     * what the browser saw: script errors, failed promises, console errors, API
+     * calls that failed, answered ok:false or took over 2 s, and how long the
+     * page took to load. They go to /api/unisense/devlog/client in batches. A
+     * pill in the top bar shows that recording is on and how long is left.
+     * Off, a page asks /api/unisense/devlog/state (a file read, no configd) at
+     * most every two minutes per tab.
+     */
+    var DevLog = (function () {
+        var KEY = 'unisense-devlog';
+        var STATE = '/api/unisense/devlog/state';
+        var CLIENT = '/api/unisense/devlog/client';
+        var on = false;
+        var until = 0;
+        var queue = [];
+        var timer = null;
+        var hooked = false;
+        var item = null;
+        var tick = null;
+        var token = '';
+
+        function now() {
+            return Date.now();
+        }
+
+        function cached() {
+            try {
+                var c = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+                if (c && now() - c.t < (c.on ? 60000 : 120000)) {
+                    return c;
+                }
+            } catch (e) { /* private mode */ }
+            return null;
+        }
+
+        function store(d) {
+            try {
+                sessionStorage.setItem(KEY, JSON.stringify({ t: now(), on: !!d.on, until: d.until || 0 }));
+            } catch (e) { /* private mode */ }
+        }
+
+        function left() {
+            return Math.max(0, until - now());
+        }
+
+        function apply(d) {
+            on = !!d.on && (d.until || 0) * 1000 > now();
+            until = (d.until || 0) * 1000;
+            if (on) {
+                hook();
+                if (!hooked.page) {
+                    hooked.page = true;
+                    pageLoad();
+                }
+            }
+            paint();
+        }
+
+        function refresh(force) {
+            var c = !force && cached();
+            if (c) {
+                apply(c);
+                return;
+            }
+            if (!window.jQuery) {
+                return;
+            }
+            window.jQuery.ajax({ url: STATE, type: 'GET', dataType: 'json', timeout: 10000, global: false })
+                .done(function (d) {
+                    if (d && d.ok) {
+                        store(d);
+                        apply(d);
+                    }
+                }).fail(function () {
+                    store({ on: false });     /* no access to dev logs: ask again later */
+                });
+        }
+
+        function text(v, max) {
+            var s = v === undefined || v === null ? '' : String(v);
+            return s.length > max ? s.slice(0, max) + '…' : s;
+        }
+
+        function push(e) {
+            if (!on || left() <= 0) {
+                return;
+            }
+            e.t = now();
+            e.page = location.pathname;
+            if (queue.length >= 300) {
+                queue.shift();
+            }
+            queue.push(e);
+            if (!timer) {
+                timer = setTimeout(send, 15000);
+            }
+        }
+
+        function send(leaving) {
+            clearTimeout(timer);
+            timer = null;
+            if (!queue.length) {
+                return;
+            }
+            var batch = queue.splice(0, 200);
+            if (leaving) {
+                /* the page is going away: a keepalive request outlives it */
+                try {
+                    var h = { 'Content-Type': 'application/x-www-form-urlencoded' };
+                    if (token) {
+                        h['X-CSRFToken'] = token;
+                    }
+                    window.fetch(CLIENT, { method: 'POST', keepalive: true, credentials: 'same-origin', headers: h,
+                        body: 'events=' + encodeURIComponent(JSON.stringify(batch)) });
+                } catch (e) { /* lost: the page is closing anyway */ }
+                return;
+            }
+            if (!window.jQuery) {
+                return;
+            }
+            window.jQuery.ajax({ url: CLIENT, type: 'POST', data: { events: JSON.stringify(batch) }, dataType: 'json',
+                timeout: 20000, global: false })
+                .done(function (d) {
+                    if (d && d.on === false) {
+                        on = false;
+                        store({ on: false });
+                        paint();
+                    }
+                });
+            if (queue.length) {
+                timer = setTimeout(send, 2000);
+            }
+        }
+
+        function path(url) {
+            try {
+                return new URL(url, location.href).pathname;
+            } catch (e) {
+                return text(url, 200).split('?')[0];
+            }
+        }
+
+        /* an API call worth keeping: failed, refused, answered ok:false, or slow */
+        function noteApi(url, method, status, ms, body) {
+            var p = path(url);
+            if (p.indexOf('/api/') !== 0 || p.indexOf('/api/unisense/devlog/') === 0) {
+                return;
+            }
+            var bad = !(status >= 200 && status < 400);
+            var refused = body && typeof body === 'object' && body.ok === false;
+            if (!bad && !refused && ms < 2000) {
+                return;
+            }
+            push({ type: 'api', url: p, method: method, status: status, ms: Math.round(ms),
+                msg: refused ? text(body.error || body.message || 'ok:false', 300) : '' });
+        }
+
+        function hook() {
+            if (hooked) {
+                return;
+            }
+            hooked = {};
+            window.addEventListener('error', function (e) {
+                if (e.target && e.target !== window && (e.target.src || e.target.href)) {
+                    push({ type: 'error', msg: 'could not load ' + text(e.target.src || e.target.href, 200).split('?')[0] });
+                    return;
+                }
+                push({ type: 'error', msg: text(e.message, 600), where: text((e.filename || '').split('?')[0], 200) + ':' +
+                    (e.lineno || 0) + ':' + (e.colno || 0), trace: text(e.error && e.error.stack, 1500) });
+            }, true);
+            window.addEventListener('unhandledrejection', function (e) {
+                var r = e.reason;
+                push({ type: 'rejection', msg: text(r && r.message ? r.message : r, 600), trace: text(r && r.stack, 1500) });
+            });
+            if (window.console && console.error) {
+                var real = console.error;
+                console.error = function () {
+                    try {
+                        var parts = [];
+                        var stack = '';
+                        for (var i = 0; i < arguments.length && i < 4; i++) {
+                            var a = arguments[i];
+                            parts.push(a && a.message ? a.message : typeof a === 'object' ? JSON.stringify(a) : String(a));
+                            stack = stack || (a && a.stack) || '';
+                        }
+                        push({ type: 'console', msg: text(parts.join(' '), 600), trace: text(stack, 1500) });
+                    } catch (e) { /* never in the way */ }
+                    return real.apply(console, arguments);
+                };
+            }
+            /* core sets the CSRF header on every jQuery request: keep it for the keepalive send */
+            var setHeader = XMLHttpRequest.prototype.setRequestHeader;
+            XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
+                if (String(name).toLowerCase() === 'x-csrftoken') {
+                    token = value;
+                }
+                return setHeader.apply(this, arguments);
+            };
+            if (window.jQuery) {
+                window.jQuery(document).ajaxSend(function (ev, xhr) {
+                    xhr.usDevlogT0 = now();
+                }).ajaxComplete(function (ev, xhr, s) {
+                    noteApi(s.url, s.type || 'GET', xhr.status, now() - (xhr.usDevlogT0 || now()), xhr.responseJSON);
+                });
+            }
+            if (window.fetch) {
+                var realFetch = window.fetch;
+                window.fetch = function (input, init) {
+                    var t0 = now();
+                    var url = typeof input === 'string' ? input : (input && input.url) || '';
+                    var method = (init && init.method) || (input && input.method) || 'GET';
+                    return realFetch.apply(this, arguments).then(function (r) {
+                        if (url.indexOf(CLIENT) === -1) {
+                            noteApi(url, method, r.status, now() - t0, null);
+                        }
+                        return r;
+                    }, function (err) {
+                        if (url.indexOf(CLIENT) === -1) {
+                            noteApi(url, method, 0, now() - t0, null);
+                        }
+                        throw err;
+                    });
+                };
+            }
+            window.addEventListener('pagehide', function () {
+                send(true);
+            });
+            document.addEventListener('visibilitychange', function () {
+                if (document.hidden) {
+                    send(true);
+                } else {
+                    refresh(false);
+                }
+            });
+        }
+
+        function pageLoad() {
+            var report = function () {
+                try {
+                    var nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+                    if (nav && nav.duration) {
+                        push({ type: 'page', ms: Math.round(nav.duration) });
+                    }
+                } catch (e) { /* old browser */ }
+            };
+            if (document.readyState === 'complete') {
+                setTimeout(report, 0);
+            } else {
+                window.addEventListener('load', function () {
+                    setTimeout(report, 0);
+                });
+            }
+        }
+
+        function leftText() {
+            var m = Math.ceil(left() / 60000);
+            if (m >= 60) {
+                var h = Math.floor(m / 60);
+                return h + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '') + ' left';
+            }
+            return m + ' min left';
+        }
+
+        function paint() {
+            var navRight = document.querySelector('.page-head .navbar-right');
+            if (!navRight) {
+                return;
+            }
+            if (!item && on) {
+                item = el('li', { 'class': 'us-devlog-item' });
+                item.innerHTML = '<a class="us-devlog-pill" href="/ui/unisense/devlogs"><span class="us-devlog-dot" aria-hidden="true"></span>' +
+                    '<span class="us-devlog-text"><b>Dev logs recording</b> <span class="us-devlog-left"></span></span></a>';
+                navRight.insertBefore(item, navRight.firstChild);
+            }
+            if (!item) {
+                return;
+            }
+            item.hidden = !on;
+            clearTimeout(tick);
+            if (on) {
+                var words = leftText();
+                item.querySelector('.us-devlog-left').textContent = '· ' + words;
+                item.firstChild.setAttribute('title', 'UniSense dev logs are recording (' + words + '). Open Dev Logs to stop or export.');
+                tick = setTimeout(function () {
+                    if (left() <= 0) {
+                        refresh(true);
+                    } else {
+                        paint();
+                    }
+                }, 30000);
+            }
+        }
+
+        return {
+            refresh: refresh,
+            set: function (d) {
+                store(d);
+                apply(d);
+            },
+            on: function () {
+                return on;
+            },
+            note: push,
+            flush: function () {
+                send(false);
+            }
+        };
+    })();
+
+    function mountDevLog() {
+        if (!document.querySelector('.page-head') || document.body.classList.contains('page-login')) {
+            return;
+        }
+        DevLog.refresh(false);
     }
 
     function mountUpdater() {
@@ -2144,6 +2464,9 @@
             mountUpdater();
         } catch (e) { /* never in the way */ }
         try {
+            mountDevLog();
+        } catch (e) { /* never in the way */ }
+        try {
             mountRailAim();
         } catch (e) { /* core's behaviour stays */ }
     }
@@ -2182,6 +2505,7 @@
         },
         shieldBadge: shieldBadge,
         version: VERSION,
-        update: Updater
+        update: Updater,
+        devlog: DevLog
     };
 })();

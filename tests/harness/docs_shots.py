@@ -90,6 +90,16 @@ def main():
         shot(b, 'login-dark', 'login', 'dark', size=(1200, 800))
         shot(b, 'login-light', 'login', 'light', size=(1200, 800))
         shot(b, 'mobile-dashboard', 'dashboard', 'dark', size=(390, 844), wait=3500, mobile=True)
+        def devlog_demo(pg):
+            pg.evaluate("fetch('/__devlogdemo', {method: 'POST'})")
+            pg.wait_for_timeout(1500)
+            pg.reload()
+            pg.wait_for_selector('#udl .udl-problems li', timeout=15000)
+            pg.wait_for_selector('.us-devlog-pill', timeout=15000)
+            pg.mouse.move(1435, 895)
+            pg.wait_for_timeout(600)
+
+        shot(b, 'devlogs-dark', 'devlogs', 'dark', action=devlog_demo)
         shot(b, 'mobile-menu', 'cron', 'light', size=(390, 844), action=drawer, mobile=True)
         shot(b, 'mobile-networkmap', 'networkmap', 'dark', size=(390, 844), wait=4000, mobile=True)
         b.close()

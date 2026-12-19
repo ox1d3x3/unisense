@@ -35,6 +35,11 @@ or email.
 Plugin Changelog
 ================
 
+1.33.0
+
+* Dev logs (System: UniSense Dev Logs): record every UniSense tool and
+  page for 1, 6 or 24 hours and export one file for troubleshooting
+
 1.32.0
 
 * Dashboard card: Shield and Network Map sections, Compact layout,
