@@ -60,6 +60,8 @@ jobs:
         run: python3 tests/test-internet.py
       - name: UniSense updates (version check, checksum, installer job)
         run: python3 tests/test-update.py
+      - name: Host names (dnsmasq, Kea and ISC leases and reservations)
+        run: python3 tests/test-hostnames.py
       - name: Dev logs (recording, masking, export, cost when off)
         run: '"${{ steps.py311.outputs.python-path }}" tests/test-devlog.py'
       - name: World map data is current

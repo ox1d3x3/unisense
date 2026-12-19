@@ -48,6 +48,7 @@ from email.utils import formatdate, make_msgid
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import trafficmap as tm  # noqa: E402
 import shield as sh  # noqa: E402
+import hostnames  # noqa: E402  (what devices call themselves, from DHCP)
 
 PROFILES_DIR = os.environ.get('UNISENSE_PROFILES_DIR', os.path.join(tm.DB_DIR, 'profiles'))
 STATE_FILE = os.path.join(PROFILES_DIR, 'state.json')
@@ -155,6 +156,7 @@ def settings(root=None):
                    'devices': t(node, 'ev_devices', '1') != '0', 'weekly': t(node, 'ev_weekly', '1') != '0'},
         'weekly_day': WEEKDAYS.index(t(node, 'weekly_day', 'mon')) if t(node, 'weekly_day', 'mon') in WEEKDAYS else 0,
         'names': names,
+        'hostnames': host_names(root),
         'strict_dns': sh.text(pv, 'provider') == 'unbound',
         'hostname': '.'.join(x for x in (t(root, 'system/hostname'), t(root, 'system/domain')) if x) or 'OPNsense',
     }
@@ -373,18 +375,31 @@ def sync_privacy(services=None):
 
 
 # ---------------------------------------------------------------- notifications
+def host_names(root):
+    try:
+        return hostnames.names(root)
+    except Exception as e:  # noqa: BLE001  — a name is a nicety: never stop the minute's work for it
+        log('host names: %s' % e)
+        return {}
+
+
+def name_of(cfg, mac):
+    """the Network Map name you gave it, else the name it has in DHCP (a reservation, or what it sent)"""
+    return cfg['names'].get(mac) or cfg.get('hostnames', {}).get(mac) or ''
+
+
 def ip_labels(st, cfg):
-    """{ip: 'Kid tablet (10.10.0.50)'} for the named devices seen lately (others stay their address)"""
+    """{ip: 'Kid tablet (10.10.0.50)'} for the devices seen lately that have a name (others stay their address)"""
     res = {}
     for mac, d in st.get('devices', {}).items():
-        name = cfg['names'].get(mac)
+        name = name_of(cfg, mac)
         for ip in d.get('ips', {}) if name else ():
             res[ip] = '%s (%s)' % (name, ip)
     return res
 
 
 def device_label(cfg, mac, ips=()):
-    name = cfg['names'].get(mac)
+    name = name_of(cfg, mac)
     ip = next((i for i in ips if ':' not in i), next(iter(ips), ''))
     return '%s (%s)' % (name, ip or mac) if name else '%s%s' % (mac, ' at ' + ip if ip else '')
 
@@ -659,7 +674,8 @@ def cmd_status():
         profiles.append({'uuid': p['uuid'], 'state': state, 'until': until, 'ips': addresses(st, p['devices']),
                          'services_now': services_now(p, ts),
                          'services_applied': (st.get('strict', {}).get(p['uuid']) or {}).get('svc', [])})
-    devices = {mac: {'ips': sorted(d.get('ips', {})), 'last': d.get('last', 0), 'name': cfg['names'].get(mac, '')}
+    devices = {mac: {'ips': sorted(d.get('ips', {})), 'last': d.get('last', 0), 'name': cfg['names'].get(mac, ''),
+                     'host': cfg.get('hostnames', {}).get(mac, '')}
                for mac, d in st.get('devices', {}).items()}
     return out({'ok': True, 'now': int(ts), 'profiles': profiles, 'devices': devices,
                 'new': st.get('new', []), 'quarantine': cfg['quarantine'], 'blocked': cfg['blocked'], 'learned': bool(st.get('learned')),
