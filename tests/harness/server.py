@@ -331,7 +331,11 @@ def devlog_api(name, body):
     if name in ('stop', 'clear'):
         return devlog_run(name)
     if name == 'export':
-        return devlog_run('export', '0' if form.get('anon') == '0' else '1')
+        return devlog_run('export_start', '0' if form.get('anon') == '0' else '1')
+    if name == 'size':
+        if form.get('mb') not in ('20', '100', '500', '2000', '0'):
+            return {'ok': False, 'error': 'size must be 20, 100, 500, 2000 or 0 (no limit)'}
+        return devlog_run('size', form['mb'])
     if name == 'client':
         events = json.loads(form.get('events') or '[]')
         for e in events:
@@ -472,10 +476,18 @@ class Handler(SimpleHTTPRequestHandler):
         if path.startswith('/api/unisense/devlog/download/'):
             import base64
             name = path.rsplit('/', 1)[-1]
-            got = devlog_run('fetch', name) if re.match(r'^unisense-devlog-\d{8}-\d{6}\.tar\.gz$', name) else {}
-            if not got.get('ok'):
+            data, off, ok = b'', 0, bool(re.match(r'^unisense-devlog-\d{8}-\d{6}\.tar\.gz$', name))
+            while ok:
+                got = devlog_run('fetch', name, str(off))
+                if not got.get('ok'):
+                    ok = False
+                    break
+                data += base64.b64decode(got['data'])
+                off = got['next']
+                if off >= got['size']:
+                    break
+            if not ok:
                 return self._json({'ok': False, 'error': 'no such export'}, 404)
-            data = base64.b64decode(got['data'])
             self.send_response(200)
             self.send_header('Content-Type', 'application/gzip')
             self.send_header('Content-Disposition', 'attachment; filename=' + name)

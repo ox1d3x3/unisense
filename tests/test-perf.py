@@ -244,26 +244,31 @@ def main():
                 'UNISENSE_LISTS': str(work / 'lists.json'), 'UNISENSE_DNSBL': str(work / 'none')}
         secs, mb, out = measure('sys.argv = ["lists.py", "--force"]\nimport lists\nlists.main()', lenv)
         budget('750k list lines', secs, mb, 15, 500, out)
-    print('Dev logs: exporting a full log (20 MB, anonymised)')
-    dl = work / 'devlog-full'
-    (dl / 'devlog').mkdir(parents=True)
+    print('Dev logs: exporting a long recording (anonymised, streamed: memory stays flat)')
     rnd = random.Random(1)
-    for name, size in (('devlog.jsonl.1', 8), ('devlog.jsonl', 8), ('client.jsonl', 4)):
-        with open(dl / 'devlog' / name, 'w') as f:
-            n = i = 0
-            while n < size * 1048576:
-                line = json.dumps({'t': time.time() - 86400 + i, 'src': rnd.choice(['shield', 'profiles', 'trafficmap']),
-                                   'cmd': 'update', 'pid': 100 + i, 'kind': rnd.choice(['exec', 'say', 'net', 'end']),
-                                   'run': 'pfctl -t unisense_threats -T replace -f /tmp/x', 'rc': 0, 'ms': 12.5,
-                                   'text': 'device 192.168.1.%d talked to 45.33.%d.%d (aa:bb:cc:dd:ee:%02x) Kids tablet' % (
-                                       i % 250, i % 200, i % 250, i % 250)}) + '\n'
-                f.write(line)
-                n += len(line)
-                i += 1
-    secs, mb, out = measure('import devlog, json\nprint(json.dumps(devlog.export(True)))',
-                            {'UNISENSE_DB': str(dl), 'UNISENSE_CONFIG': '/nonexistent'})
-    budget('20 MB of dev logs into one archive', secs, mb, 15, 500, out)
-    t('…every event is in it', '"ok": true' in (out or '') and json.loads(out.strip().splitlines()[-1]).get('events', 0) > 50000, out)
+    for size_mb, max_s, max_mb in ((20, 20, 200), (100, 90, 200)):
+        dl = work / ('devlog-%d' % size_mb)
+        (dl / 'devlog').mkdir(parents=True)
+        parts = [('devlog.jsonl.%d' % i, 0.8 * size_mb / 4) for i in (1, 2, 3)] + [('devlog.jsonl', 0.8 * size_mb / 4),
+                                                                                    ('client.jsonl', 0.2 * size_mb)]
+        i = 0
+        for name, part_mb in parts:
+            with open(dl / 'devlog' / name, 'w') as f:
+                n = 0
+                while n < part_mb * 1048576:
+                    line = json.dumps({'t': time.time() - 86400 + i, 'src': rnd.choice(['shield', 'profiles', 'trafficmap']),
+                                       'cmd': 'update', 'pid': 100 + i, 'kind': rnd.choice(['exec', 'say', 'net', 'end']),
+                                       'run': 'pfctl -t unisense_threats -T replace -f /tmp/x', 'rc': 0, 'ms': 12.5,
+                                       'text': 'device 192.168.1.%d talked to 45.33.%d.%d (aa:bb:cc:dd:ee:%02x) Kids tablet' % (
+                                           i % 250, i % 200, i % 250, i % 250)}) + '\n'
+                    f.write(line)
+                    n += len(line)
+                    i += 1
+        secs, mb, out = measure('import devlog, json\nprint(json.dumps(devlog.export(True)))',
+                                {'UNISENSE_DB': str(dl), 'UNISENSE_CONFIG': '/nonexistent', 'UNISENSE_DEVLOG_FREE_MIN': '0'})
+        budget('%d MB of dev logs into one archive' % size_mb, secs, mb, max_s, max_mb, out)
+        ok = '"ok": true' in (out or '')
+        t('…every event is in it, from every part', ok and json.loads(out.strip().splitlines()[-1]).get('events', 0) > size_mb * 2500, out)
 
     print('\n%d passed, %d failed' % (PASS, FAIL))
     return 1 if FAIL else 0

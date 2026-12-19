@@ -120,7 +120,10 @@ def run(*args, tool='demo.py'):
 
 
 def records():
-    return dl._read_jsonl(dl.OLD) + dl._read_jsonl(dl.LOG)
+    out = []
+    for p in dl.log_files():
+        out += dl._read_jsonl(p)
+    return out
 
 
 def ctl(*args):
@@ -138,8 +141,9 @@ r = run('run')
 t('off: the tool works as before', r.returncode == 0 and r.stdout.strip() == '{"ok": true}' and 'hunter22' in r.stderr, r.stderr)
 t('off: nothing is written, not even the folder', not os.path.exists(dl.DIR))
 st = ctl('status')
-t('status off: not recording, nothing recorded, cap 20 MB', st.get('ok') and st['on'] is False and st['size'] == 0 and
-  st['cap'] == 20 * 1024 * 1024 and st['version'] == '9.9.9', st)
+t('status off: not recording, nothing recorded, 100 MB by default, free space known', st.get('ok') and st['on'] is False and
+  st['size'] == 0 and st['cap'] == 100 * 1024 * 1024 and st['size_mb'] == 100 and st['free'] > 0 and
+  st['keep_free'] >= 1024 * 1024 * 1024 and st['version'] == '9.9.9', st)
 t0 = time.perf_counter()
 for _ in range(20000):
     dl._on = None
@@ -327,7 +331,9 @@ blob = '\n'.join(files.values())
 t('anonymised: no device addresses, MACs or names left', all(s not in blob for s in ('192.168.1.42', 'aa:bb:cc:dd:ee:ff',
                                                                                      'fe80::1:2:3:4', '45.33.32.156', 'Kids tablet', 'x1firewall')), [s for s in ('192.168.1.42', 'aa:bb:cc:dd:ee:ff', 'fe80::1:2:3:4', '45.33.32.156', 'Kids tablet', 'x1firewall') if s in blob])
 line = [json.loads(x) for x in files['devlog.jsonl'].splitlines() if 'talked to' in x][0]['text']
-t('anonymised: the same device gets the same token, LAN and Internet told apart', line.count('lan-ip-1') == 2 and
+import re as _re
+tok = _re.search(r'device (lan-ip-\d+)', line)
+t('anonymised: the same device gets the same token, LAN and Internet told apart', tok and line.count(tok.group(1) + ' ') + line.count(tok.group(1) + '\n') + int(line.endswith(tok.group(1))) == 2 and
   'mac-1' in line and 'pub-ip-' in line and 'lan-ip-' in line, line)
 t('anonymised: the firewall\'s own name is "firewall"', 'firewall: name-' in files['devlog.jsonl'], files['devlog.jsonl'][-400:])
 snap = json.loads(files['snapshot.json'])
@@ -363,31 +369,74 @@ t('summary from an exported file (for whoever reads it)', 'UniSense dev log summ
   subprocess.run([sys.executable, os.path.join(TOOLS, 'devlog.py'), 'summary', os.path.join(dl.EXPORTS, st['exports'][0]['name'])],
                  capture_output=True, text=True).stdout)
 
-# ---- size cap
-print('size cap')
-old_rot = dl.ROTATE_AT
-dl.ROTATE_AT = 20000
-dl._on = None
-for i in range(400):
-    dl.event('say', text='line %d %s' % (i, 'y' * 100))
-dl.flush(final=True)
-dl.ROTATE_AT = old_rot
-t('past the limit the log moves aside once; oldest dropped next time', os.path.exists(dl.OLD) and dl._size(dl.OLD) > 20000)
-# the browser's log at its limit: the oldest half goes, the new events are kept
+# ---- the page's export: in the background, then fetched in pieces
+print('background export')
+r = ctl('export_start', '1')
+t('export for the page starts in the background at once', r.get('ok') and r.get('started') and r['job'].get('running'), r)
+again = ctl('export_start', '1')
+t('…a second press while it runs starts nothing new', again.get('ok') and again.get('busy') and not again.get('started'), again)
+for _ in range(120):
+    job = ctl('status')['job']
+    if not job.get('running'):
+        break
+    time.sleep(0.25)
+t('…and finishes: ok, its name, 100 %', job.get('ok') and job.get('pct') == 100 and dl.EXPORT_NAME.match(job.get('name') or ''), job)
 import base64
-ctl('start', '1')
-with open(dl.CLIENT, 'w') as f:
-    i = 0
-    while f.tell() < dl.CLIENT_MAX + 1000:
-        f.write(json.dumps({'t': i, 'src': 'browser', 'kind': 'client', 'type': 'page', 'ms': i, 'page': '/old/%d' % i}) + '\n')
-        i += 1
-r = ctl('client', base64.urlsafe_b64encode(json.dumps([{'type': 'error', 'msg': 'the newest one'}]).encode()).decode().rstrip('='))
-body = open(dl.CLIENT).read()
-t('browser log full: the oldest are dropped, the newest kept', r.get('kept') == 1 and 'the newest one' in body and
-  '"/old/0"' not in body and dl._size(dl.CLIENT) < dl.CLIENT_MAX, (r, dl._size(dl.CLIENT)))
-ctl('stop')
-os.unlink(dl.CLIENT)
-t('cap: two logs of 8 MB plus 4 MB from the browser', dl.CAP == 20 * 1024 * 1024 and dl.ROTATE_AT * 2 + dl.CLIENT_MAX == dl.CAP)
+dl.FETCH_CHUNK = 1000
+parts, off = [], 0
+while True:
+    f = dl.fetch(job['name'], off)
+    parts.append(base64.b64decode(f['data']))
+    off = f['next']
+    if off >= f['size']:
+        break
+whole = open(os.path.join(dl.EXPORTS, job['name']), 'rb').read()
+t('fetched in pieces, the bytes are the same', len(parts) > 1 and b''.join(parts) == whole, (len(parts), len(whole)))
+t('fetch: a wrong name or offset is refused', not dl.fetch('../x', 0)['ok'] and not dl.fetch(job['name'], 'x')['ok'])
+dl.FETCH_CHUNK = 4 * dl.MB
+dl._job(running=True, pid=os.getpid(), started=int(time.time()), pct=10, anon=True)
+c = dl.clear()
+t('clear waits while an export is being prepared', c['ok'] is False and 'being prepared' in c['error'] and os.path.exists(dl.LOG))
+dl._job(running=False, ok=True, pct=100)
+
+# ---- space
+print('space')
+t('size: only 20, 100, 500, 2000 MB or no limit', ctl('size', '7').get('ok') is False and ctl('size', 'x').get('ok') is False)
+st = ctl('size', '0')
+t('size: no limit is a choice (the free-space guard still applies)', st['size_mb'] == 0 and st['cap'] == 0, st)
+st = ctl('size', '20')
+t('size: 20 MB', st['size_mb'] == 20 and st['cap'] == 20 * 1024 * 1024, st)
+t('parts: a fifth for the browser (4 to 64 MB), the log in parts of up to 64 MB',
+  dl.client_max(dl.cap_bytes(20)) == 4 * dl.MB and dl.seg_bytes(dl.cap_bytes(20)) == 8 * dl.MB and
+  dl.client_max(0) == 64 * dl.MB and dl.seg_bytes(0) == 64 * dl.MB and dl.seg_bytes(dl.cap_bytes(2000)) == 64 * dl.MB)
+# small parts to see the rotation: 20 MB chosen, parts of 20 kB, the server's share 40 kB
+real_seg, real_cmax = dl.seg_bytes, dl.client_max
+dl.seg_bytes = lambda cap: 20000
+dl.client_max = lambda cap: cap - 40000
+dl._on = None
+for i in range(1500):
+    dl.event('say', text='line %d %s' % (i, 'y' * 100))
+    if i % 50 == 0:
+        dl.flush(final=True)
+dl.flush(final=True)
+segs = dl.segments()
+total = sum(dl._size(p) for p in dl.log_files())
+alltext = ''.join(open(p).read() for p in dl.log_files())
+t('the log moves into numbered parts; the oldest parts go first once over the size chosen',
+  len(segs) >= 1 and total <= 40000 + 20000 + 15000 and 'line 1499 ' in alltext and 'line 0 ' not in alltext, (segs, total))
+t('an export reads every part in order', [x['text'].split()[1] for x in records() if x.get('kind') == 'say' and
+                                           x.get('text', '').startswith('line ')][-1] == '1499')
+# the disk nearly full: the oldest parts go; with nothing left to drop, recording stops and says why
+old_free = dl.FREE_MIN
+dl.FREE_MIN = 10 ** 18
+dl.event('say', text='after the disk filled')
+dl.flush(final=True)
+dl.FREE_MIN = old_free
+t('disk nearly full: old parts dropped, recording stops with the reason', dl.segments() == [] and not os.path.exists(dl.FLAG) and
+  records()[-1].get('reason') == 'disk nearly full', records()[-2:])
+dl.seg_bytes, dl.client_max = real_seg, real_cmax
+dl._on = None
+ctl('size', '100')
 
 # ---- time up, stop, clear
 print('time up, stop, clear')

@@ -35,6 +35,11 @@ or email.
 Plugin Changelog
 ================
 
+1.34.0
+
+* Dev logs: choose the space (20 MB to 2 GB, or no limit) with a free-disk
+  guard; exports built in the background and streamed, any size
+
 1.33.1
 
 * Dev logs: more settings masked (ntfy address path, mail sign-in and

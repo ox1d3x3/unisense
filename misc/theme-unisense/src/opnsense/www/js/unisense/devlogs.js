@@ -45,7 +45,10 @@
         if (b < 1048576) {
             return (b / 1024).toFixed(b < 10240 ? 1 : 0) + ' KB';
         }
-        return (b / 1048576).toFixed(1) + ' MB';
+        if (b < 1073741824) {
+            return (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + ' MB';
+        }
+        return (b / 1073741824).toFixed(b < 10737418240 ? 1 : 0) + ' GB';
     }
 
     function clock(sec) {
@@ -90,6 +93,8 @@
         msg: '',
         bad: false,
         armed: null,
+        waiting: false,
+        jobTimer: null,
         failed: false,
         picked: false,
         at: 0
@@ -151,6 +156,14 @@
         }).join('') + '</span>';
     }
 
+    function sizes(st) {
+        return '<span class="ush-seg" role="radiogroup" aria-label="Space for logs">' + (st.sizes || [20, 100, 500, 2000, 0]).map(function (mb) {
+            var on = st.size_mb === mb;
+            return '<button type="button" role="radio" data-udl-size="' + mb + '" aria-checked="' + on + '"' + (on ? ' class="is-active"' : '') +
+                (S.busy ? ' disabled' : '') + '>' + (mb === 0 ? 'No limit' : mb >= 1000 ? (mb / 1000) + ' GB' : mb + ' MB') + '</button>';
+        }).join('') + '</span>';
+    }
+
     function render() {
         var st = S.st;
         var banner = q('banner');
@@ -189,21 +202,27 @@
                 '<button type="button" class="btn btn-primary btn-sm" data-udl-act="start"' + (busy ? ' disabled' : '') + '>' +
                 '<i class="fa fa-circle fa-fw"></i> ' + esc(t('start', 'Start recording')) + '</button></div>';
         }
-        var used = Math.min(100, (st.size || 0) / (st.cap || 1) * 100);
-        html += '<div class="udl-meter"><div class="udl-meter-head"><span>Space used</span><span>' + size(st.size) + ' of ' +
-            size(st.cap) + ' (oldest dropped first)</span></div><div class="udl-meter-bar"><i style="width:' + used.toFixed(1) + '%"></i></div></div>' +
+        html += '<div class="udl-row" style="margin-top:16px"><span class="udl-label">Space for logs</span>' + sizes(st) + '</div>';
+        var room = st.cap || Math.max(1, (st.size || 0) + Math.max(0, (st.free || 0) - (st.keep_free || 0)));
+        var used = Math.min(100, (st.size || 0) / room * 100);
+        html += '<div class="udl-meter"><div class="udl-meter-head"><span>Space used</span><span>' + size(st.size) +
+            (st.cap ? ' of ' + size(st.cap) + ' (oldest dropped first)' : ', no limit') + '</span></div>' +
+            '<div class="udl-meter-bar"><i style="width:' + used.toFixed(1) + '%"></i></div>' +
+            '<div class="udl-meter-head" style="margin-top:6px"><span>' + (st.free !== null && st.free !== undefined ?
+                size(st.free) + ' free on the disk' : '') + '</span><span>always leaves ' + size(st.keep_free) + ' free</span></div></div>' +
             '<div class="udl-msg' + (S.bad ? ' is-bad' : '') + '" data-udl="msg">' + esc(S.msg) + '</div>';
         put(q('record'), html);
 
+        var job = st.job || {};
         var ex = '<label class="udl-switch-row"><span class="ush-switch ush-switch-sm"><input type="checkbox" data-udl="anon"' +
             (S.anon ? ' checked' : '') + '><span></span></span><span>' + esc(t('anon', 'Hide device addresses and names')) +
             '<small>IP and MAC addresses and device names become tokens like lan-ip-3, and your own allowed and blocked sites become counts. ' +
             'Turn it off only for someone you trust.</small></span></label>' +
             '<div class="udl-row" style="margin-top:14px">' +
-            '<button type="button" class="btn btn-primary btn-sm" data-udl-act="export"' + (busy || !st.recorded ? ' disabled' : '') + '>' +
-            '<i class="fa ' + (busy === 'export' ? 'fa-spinner fa-pulse' : 'fa-download') + ' fa-fw"></i> ' +
-            esc(busy === 'export' ? 'Preparing…' : t('download', 'Download dev logs')) + '</button>' +
-            '<button type="button" class="btn btn-default btn-sm" data-udl-act="clear"' + (busy || (!st.recorded && !(st.exports || []).length) ? ' disabled' : '') + '>' +
+            '<button type="button" class="btn btn-primary btn-sm" data-udl-act="export"' + (busy || job.running || !st.recorded ? ' disabled' : '') + '>' +
+            '<i class="fa ' + (busy === 'export' || job.running ? 'fa-spinner fa-pulse' : 'fa-download') + ' fa-fw"></i> ' +
+            esc(job.running ? 'Preparing… ' + (job.pct || 0) + ' %' : busy === 'export' ? 'Preparing…' : t('download', 'Download dev logs')) + '</button>' +
+            '<button type="button" class="btn btn-default btn-sm" data-udl-act="clear"' + (busy || job.running || (!st.recorded && !(st.exports || []).length) ? ' disabled' : '') + '>' +
             '<i class="fa fa-trash-can fa-fw"></i> ' + esc(S.armed ? 'Click again to delete' : t('clear', 'Clear logs')) + '</button></div>';
         if (!st.recorded && !on) {
             ex += '<p class="udl-note">Nothing recorded yet. Start recording first.</p>';
@@ -247,12 +266,34 @@
                 if (was !== d.on) {
                     tellTheme(d);
                 }
+                follow(d.job || {});
             }
             render();
         }).catch(function () {
             S.failed = true;
             render();
         });
+    }
+
+    /* the export is built in the background: ask again every 1.5 s, then download it */
+    function follow(job) {
+        clearTimeout(S.jobTimer);
+        if (job.running) {
+            S.jobTimer = setTimeout(load, 1500);
+            return;
+        }
+        if (S.waiting && job.done) {
+            S.waiting = false;
+            if (job.ok && job.name) {
+                download(job.name);
+                S.msg = 'Your download has started (' + size(job.size) + ').';
+                S.bad = false;
+            } else {
+                S.msg = job.error || 'The export did not finish.';
+                S.bad = true;
+            }
+            render();
+        }
     }
 
     function act(name, data, okMsg) {
@@ -304,6 +345,16 @@
             }
             return;
         }
+        var z = e.target.closest('[data-udl-size]');
+        if (z) {
+            if (z.disabled || !S.st || +z.getAttribute('data-udl-size') === S.st.size_mb) {
+                return;
+            }
+            var mb = +z.getAttribute('data-udl-size');
+            act('size', { mb: String(mb) }, mb === 0 ? 'No limit: the logs keep growing while recording, but always leave ' +
+                size(S.st.keep_free) + ' free on the disk.' : 'The logs keep up to ' + (mb >= 1000 ? mb / 1000 + ' GB' : mb + ' MB') + '.');
+            return;
+        }
         var b = e.target.closest('[data-udl-act]');
         if (!b || b.disabled) {
             return;
@@ -332,8 +383,8 @@
             act('clear', {}, 'Logs deleted.');
         } else if (what === 'export') {
             act('export', { anon: S.anon ? '1' : '0' }).then(function (d) {
-                if (d && d.ok && d.name) {
-                    download(d.name);
+                if (d && d.ok) {
+                    S.waiting = true;
                     S.msg = '';
                     load();
                 }

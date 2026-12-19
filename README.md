@@ -467,7 +467,9 @@ The every-minute jobs and the pages' frequent polls only keep a one-line timing 
 **Privacy**
 - Passwords, API keys, tokens, notification topics, the path of your ntfy address, the mail sign-in and sender/recipient, and email addresses are masked before anything is written.
 - **Hide device addresses and names** (on by default) replaces IP and MAC addresses, device names and the firewall's name with tokens such as `lan-ip-3` that stay the same throughout one export, so a device can still be followed. The sites in your own Privacy allow and block lists become counts, and sites cleared from the DNS cache become tokens.
-- Nothing is sent anywhere: the logs stay on the firewall (`/var/db/unisense/devlog`, at most 20 MB, oldest dropped first) until you download them. **Clear logs** deletes them and the exports.
+- Nothing is sent anywhere: the logs stay on the firewall (`/var/db/unisense/devlog`) until you download them. **Clear logs** deletes them and the exports.
+
+**Space:** choose **20 MB, 100 MB (default), 500 MB, 2 GB or No limit** under *Space for logs*. The log is kept in parts, and the oldest part goes first once it's full. Whatever you choose, recording always leaves at least 1 GB, or 5 % of the disk if that's more, free. If the disk gets that full anyway, the oldest parts go, and recording stops itself and notes why. A long recording exports fine: the archive is built in the background (the button shows its progress), reading the log as it goes, so memory stays flat even for gigabytes.
 
 **Cost:** off, a tool loads one small module and checks for one file (a few milliseconds). On, events are written once at the end of each run, nothing touches traffic, and a CI budget checks that recording slows the heaviest list build by under 25 %. The page talks to the recorder only through configd, so it also works when the GUI runs as a non-root user.
 

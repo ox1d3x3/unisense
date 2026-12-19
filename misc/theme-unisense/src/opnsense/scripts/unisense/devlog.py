@@ -23,16 +23,20 @@
     events for long-running ones). Read-only polls (status, flows …) are only
     kept when they were slow or failed, so an open page does not fill the log.
     Passwords, API keys, tokens, notification topics and e-mail addresses are
-    masked before anything is written. The files stay under 20 MB in all.
+    masked before anything is written. The logs use at most the space chosen
+    (20 MB to 2 GB, or no limit), oldest part dropped first, and always leave
+    at least 1 GB and 5 % of the disk free: past that, recording stops itself.
 
     devlog.py status          JSON: on/off, time left, size, latest problems, exports
     devlog.py state           JSON: on/off and until when (what every page asks)
     devlog.py start 1|6|24    record for that many hours
     devlog.py stop            stop recording now
     devlog.py clear           delete the recorded logs and exports
+    devlog.py size MB         the space the logs may use: 20, 100, 500, 2000, 0 (no limit)
     devlog.py export 1|0      build a .tar.gz (1: device addresses and names replaced
-                              by stable tokens) and print its name
-    devlog.py fetch NAME      JSON with an export's bytes (base64), for the API's download
+                              by stable tokens) and print its name; streams, any size
+    devlog.py export_start A  the same in the background, for the page (see status job)
+    devlog.py fetch NAME [OFF] JSON with up to 4 MB of an export from OFF (base64), for the API
     devlog.py client B64      store the web pages' events (base64url JSON list, from the API)
     devlog.py summary [FILE]  plain-text digest of a log or an exported archive
 
@@ -53,8 +57,9 @@ import time
 DB_DIR = os.environ.get('UNISENSE_DB', '/var/db/unisense')
 DIR = os.path.join(DB_DIR, 'devlog')
 FLAG = os.path.join(DIR, 'on.json')
-LOG = os.path.join(DIR, 'devlog.jsonl')
-OLD = LOG + '.1'
+LOG = os.path.join(DIR, 'devlog.jsonl')          # the newest part; older parts are devlog.jsonl.1, .2 …
+SETTINGS = os.path.join(DIR, 'settings.json')      # how much space the logs may use (kept across recordings)
+JOB = os.path.join(DIR, 'exports', '.job.json')    # the export being built in the background
 CLIENT = os.path.join(DIR, 'client.jsonl')
 ERRORS = os.path.join(DIR, 'errors.jsonl')
 EXPORTS = os.path.join(DIR, 'exports')
@@ -64,9 +69,14 @@ CONFIG = os.environ.get('UNISENSE_CONFIG', '/conf/config.xml')
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 
 HOURS = (1, 6, 24)
-ROTATE_AT = 8 * 1024 * 1024      # devlog.jsonl moves to .1 past this: 2 × 8 MB …
-CLIENT_MAX = 4 * 1024 * 1024     # … + the browser's 4 MB (enforced by the API) = 20 MB
-CAP = 2 * ROTATE_AT + CLIENT_MAX
+MB = 1024 * 1024
+SIZES = (20, 100, 500, 2000, 0)  # MB the logs may use; 0 = no limit (the free-space guard still applies)
+DEFAULT_SIZE = 100
+SEG_MAX = 64 * MB                # the log is kept in parts of at most this; the oldest part goes first
+# whatever the size chosen, recording leaves this much of the disk free (the larger of the two)
+FREE_MIN = int(os.environ.get('UNISENSE_DEVLOG_FREE_MIN', 1024 * MB))
+FREE_PCT = 5
+FETCH_CHUNK = int(os.environ.get('UNISENSE_DEVLOG_CHUNK', 4 * MB))   # a download crosses configd in pieces
 KEEP_EXPORTS = 3
 ERRORS_KEEP = 200
 FLUSH_EVENTS = 50
@@ -224,6 +234,88 @@ def _append(path, lines):
         os.close(fd)
 
 
+def size_mb():
+    """the space chosen for the logs, in MB (0: no limit)"""
+    try:
+        with open(SETTINGS) as f:
+            v = int(json.load(f).get('mb'))
+        return v if v in SIZES else DEFAULT_SIZE
+    except (OSError, ValueError, TypeError, AttributeError):
+        return DEFAULT_SIZE
+
+
+def cap_bytes(mb=None):
+    mb = size_mb() if mb is None else mb
+    return mb * MB
+
+
+def seg_bytes(cap):
+    return SEG_MAX if not cap else max(MB, min(SEG_MAX, int(cap * 0.4)))
+
+
+def client_max(cap):
+    """the browser's share: a fifth (at least 4 MB, at most 64 MB)"""
+    return 64 * MB if not cap else max(4 * MB, min(64 * MB, int(cap * 0.2)))
+
+
+def segments():
+    """the older parts of the log, oldest first: [(number, path)]"""
+    out = []
+    try:
+        names = os.listdir(DIR)
+    except OSError:
+        return out
+    base = os.path.basename(LOG) + '.'
+    for n in names:
+        if n.startswith(base) and n[len(base):].isdigit():
+            out.append((int(n[len(base):]), os.path.join(DIR, n)))
+    out.sort()
+    return out
+
+
+def log_files():
+    return [p for _, p in segments()] + [LOG]
+
+
+def disk():
+    """(free bytes, bytes that must stay free)"""
+    import shutil
+    where = DIR
+    while not os.path.isdir(where) and os.path.dirname(where) != where:
+        where = os.path.dirname(where)
+    try:
+        u = shutil.disk_usage(where)
+    except OSError:
+        return None, FREE_MIN
+    return u.free, max(FREE_MIN, u.total * FREE_PCT // 100)
+
+
+def prune(cap=None):
+    """drop the oldest parts past the size chosen, or while the disk is nearly full;
+    -> False when even that leaves the disk too full (recording then stops)"""
+    cap = cap_bytes() if cap is None else cap
+    segs = segments()
+    if cap:
+        share = cap - client_max(cap)
+        total = sum(_size(p) for _, p in segs) + _size(LOG)
+        while segs and total > share:
+            _, p = segs.pop(0)
+            total -= _size(p)
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+    free, need = disk()
+    while free is not None and free < need and segs:
+        _, p = segs.pop(0)
+        try:
+            os.unlink(p)
+        except OSError:
+            pass
+        free, need = disk()
+    return free is None or free >= need
+
+
 def _write(records, errors):
     if not records:
         return
@@ -231,11 +323,24 @@ def _write(records, errors):
     data = ''.join(json.dumps(r, separators=(',', ':'), default=str, ensure_ascii=False) + '\n' for r in records)
     with open(LOCK, 'a') as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
+        cap = cap_bytes()
         try:
-            if os.path.getsize(LOG) > ROTATE_AT:
-                os.replace(LOG, OLD)
+            if os.path.getsize(LOG) > seg_bytes(cap):
+                segs = segments()
+                os.replace(LOG, '%s.%d' % (LOG, (segs[-1][0] + 1) if segs else 1))
         except OSError:
             pass
+        if not prune(cap):
+            # the disk is nearly full and nothing old is left to drop: stop recording, say why
+            try:
+                os.unlink(FLAG)
+            except OSError:
+                pass
+            global _on
+            _on = False
+            data = json.dumps({'t': round(time.time(), 3), 'src': 'devlog', 'cmd': 'stop', 'pid': os.getpid(),
+                               'kind': 'stop', 'reason': 'disk nearly full'}) + '\n'
+            errors = []
         _append(LOG, data)
         if errors:
             _append(ERRORS, ''.join(json.dumps(r, separators=(',', ':'), default=str, ensure_ascii=False) + '\n'
@@ -669,7 +774,9 @@ def status(now=None):
     errs = _read_jsonl(ERRORS)[-8:] + client_problems()
     errs.sort(key=lambda r: -(r.get('t') or 0))
     errs = errs[:8]
-    size = _size(LOG) + _size(OLD) + _size(CLIENT)
+    size = sum(_size(p) for p in log_files()) + _size(CLIENT)
+    free, need = disk()
+    mb = size_mb()
     return {
         'ok': True,
         'on': on,
@@ -678,7 +785,12 @@ def status(now=None):
         'hours': f.get('hours') if on else None,
         'left': max(0, int(float(f.get('until', 0)) - now)) if on else 0,
         'size': size,
-        'cap': CAP,
+        'cap': cap_bytes(mb),
+        'size_mb': mb,
+        'sizes': list(SIZES),
+        'free': free,
+        'keep_free': need,
+        'job': job_state(),
         'recorded': size > 0,
         'errors': [{'t': r.get('t'), 'src': r.get('src'), 'cmd': r.get('cmd'), 'kind': r.get('kind'),
                     'msg': r.get('msg') or r.get('error') or r.get('text') or ''} for r in errs],
@@ -713,13 +825,14 @@ def client(payload, now=None):
         return {'ok': False, 'error': 'not a list of events'}
     if not isinstance(events, list):
         return {'ok': False, 'error': 'not a list of events'}
-    if _size(CLIENT) > CLIENT_MAX:
+    cmax = client_max(cap_bytes())
+    if _size(CLIENT) > cmax:
         # full: keep the newer half, so the oldest go first (as the page says)
         try:
             with open(LOCK, 'a') as lk:
                 fcntl.flock(lk, fcntl.LOCK_EX)
                 with open(CLIENT, 'rb') as f:
-                    f.seek(-(CLIENT_MAX // 2), 2)
+                    f.seek(-(cmax // 2), 2)
                     tail = f.read()
                 tail = tail[tail.find(b'\n') + 1:]
                 with open(CLIENT + '.tmp', 'wb') as f:
@@ -757,16 +870,42 @@ def client(payload, now=None):
 EXPORT_NAME = re.compile(r'^unisense-devlog-\d{8}-\d{6}\.tar\.gz$')
 
 
-def fetch(name):
-    """an export, for the API to hand to the browser (as base64: configd answers in text)"""
+def fetch(name, offset=0):
+    """a piece of an export, for the API to hand to the browser (base64: configd answers in text;
+    in pieces: an export can be large, and neither side should hold all of it)"""
     import base64
     name = str(name or '')
     path = os.path.join(EXPORTS, name)
+    try:
+        offset = max(0, int(offset or 0))
+    except (TypeError, ValueError):
+        return {'ok': False, 'error': 'bad offset'}
     if not EXPORT_NAME.match(name) or not os.path.isfile(path):
         return {'ok': False, 'error': 'no such export'}
     with open(path, 'rb') as f:
-        data = f.read()
-    return {'ok': True, 'name': name, 'size': len(data), 'data': base64.b64encode(data).decode()}
+        f.seek(0, 2)
+        size = f.tell()
+        f.seek(offset)
+        data = f.read(FETCH_CHUNK)
+    return {'ok': True, 'name': name, 'size': size, 'offset': offset, 'next': offset + len(data),
+            'data': base64.b64encode(data).decode()}
+
+
+def set_size(mb, now=None):
+    try:
+        mb = int(mb)
+    except (TypeError, ValueError):
+        mb = -1
+    if mb not in SIZES:
+        return {'ok': False, 'error': 'size must be one of 20, 100, 500, 2000 MB or 0 (no limit)'}
+    os.makedirs(DIR, mode=0o700, exist_ok=True)
+    with open(SETTINGS + '.tmp', 'w') as f:
+        json.dump({'mb': mb}, f)
+    os.replace(SETTINGS + '.tmp', SETTINGS)
+    with open(LOCK, 'a') as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        prune(cap_bytes(mb))
+    return status(now)
 
 
 def start(hours, now=None):
@@ -802,7 +941,9 @@ def stop(now=None):
 
 def clear(now=None):
     import shutil
-    for p in (LOG, OLD, CLIENT, ERRORS):
+    if job_state().get('running'):
+        return dict(status(now), ok=False, error='an export is being prepared: wait for it to finish')
+    for p in log_files() + [CLIENT, ERRORS]:
         try:
             os.unlink(p)
         except OSError:
@@ -1044,131 +1185,158 @@ def _pct(values, p):
     return v[min(len(v) - 1, int(round(p / 100.0 * (len(v) - 1))))]
 
 
-def summarize(records):
-    lines = []
-    w = lines.append
-    if not records:
-        return 'UniSense dev log summary\n\nNothing was recorded.\n'
-    records = sorted(records, key=lambda r: r.get('t') or 0)
-    t0, t1 = records[0].get('t') or 0, records[-1].get('t') or 0
-    runs = [r for r in records if r.get('kind') == 'end']
-    w('UniSense dev log summary')
-    w('Recorded %s → %s (%.1f h), %d events, %d tool runs' % (_when(t0), _when(t1), (t1 - t0) / 3600.0, len(records),
-                                                                 len(runs)))
-    for r in records:
-        if r.get('src') == 'devlog' and r.get('kind') == 'start' and r.get('unisense'):
-            w('Versions: UniSense %s, OPNsense %s, Python %s, %s' % (r.get('unisense'), r.get('opnsense') or '?',
-                                                                    r.get('python') or '?', r.get('system') or '?'))
-            break
-    # problems, grouped by what went wrong
-    groups = {}
-    for r in records:
+class Summary:
+    """the digest, built one event at a time (a long recording never has to fit in memory)"""
+
+    def __init__(self):
+        self.n = 0
+        self.t0 = self.t1 = None
+        self.versions = None
+        self.groups = {}
+        self.per = {}
+        self.slow = []
+        self.runs = 0
+        self.ex = {}
+        self.net = {}
+        self.api = {}
+        self.fx = {}
+
+    def add(self, r):
+        import heapq
+        self.n += 1
+        t = r.get('t') or 0
+        self.t0 = t if self.t0 is None or t < self.t0 else self.t0
+        self.t1 = t if self.t1 is None or t > self.t1 else self.t1
         k = r.get('kind')
+        if self.versions is None and r.get('src') == 'devlog' and k == 'start' and r.get('unisense'):
+            self.versions = 'Versions: UniSense %s, OPNsense %s, Python %s, %s' % (
+                r.get('unisense'), r.get('opnsense') or '?', r.get('python') or '?', r.get('system') or '?')
         bad = k in ERROR_KINDS or (k == 'end' and r.get('code') not in (0, None, False, 'crash')) or \
             (k == 'client' and r.get('type') in ('error', 'rejection', 'console'))
-        if not bad:
-            continue
-        msg = r.get('msg') or r.get('error') or r.get('text') or ('exit code %s' % r.get('code'))
-        key = (r.get('src'), r.get('cmd') if k != 'client' else r.get('page'), k, str(msg)[:160])
-        g = groups.setdefault(key, {'n': 0, 'first': r.get('t'), 'last': r.get('t'), 'trace': ''})
-        g['n'] += 1
-        g['last'] = r.get('t')
-        if r.get('trace') and not g['trace']:
-            g['trace'] = r['trace']
-    w('')
-    w('== Problems (%d)' % sum(g['n'] for g in groups.values()))
-    if not groups:
-        w('  none')
-    for (src, cmd, kind, msg), g in sorted(groups.items(), key=lambda kv: -kv[1]['n'])[:40]:
-        w('  %3d× %s %s [%s] %s' % (g['n'], src, cmd or '', kind, msg))
-        w('       first %s, last %s' % (_when(g['first']), _when(g['last'])))
-        if g['trace']:
-            for tl in g['trace'].strip().splitlines()[-6:]:
-                w('       | ' + tl)
-    # runs per command
-    per = {}
-    for r in runs:
-        per.setdefault((r.get('src'), r.get('cmd')), []).append(r)
-    w('')
-    w('== Tool runs (count, average, 95th percentile, slowest, peak memory)')
-    for (src, cmd), rs in sorted(per.items(), key=lambda kv: -max(x.get('ms') or 0 for x in kv[1])):
-        ms = [x.get('ms') or 0 for x in rs]
-        rss = max((x.get('max_rss_kb') or 0) for x in rs)
-        bad = sum(1 for x in rs if x.get('code') not in (0, None, False))
-        w('  %-12s %-10s %5d runs  avg %7.0f ms  p95 %7.0f ms  max %7.0f ms  %6.1f MB%s' % (
-            src, cmd or '-', len(rs), sum(ms) / len(ms), _pct(ms, 95), max(ms), rss / 1024.0,
-            ('  (%d failed)' % bad) if bad else ''))
-    slow = sorted(runs, key=lambda r: -(r.get('ms') or 0))[:12]
-    w('')
-    w('== Slowest runs')
-    for r in slow:
-        w('  %s  %-12s %-10s %8.0f ms  cpu %6.0f ms' % (_when(r.get('t')), r.get('src'), r.get('cmd') or '-',
-                                                       r.get('ms') or 0, r.get('cpu_ms') or 0))
-    # commands run
-    ex = {}
-    for r in records:
-        if r.get('kind') == 'exec':
+        if bad:
+            msg = r.get('msg') or r.get('error') or r.get('text') or ('exit code %s' % r.get('code'))
+            key = (r.get('src'), r.get('cmd') if k != 'client' else r.get('page'), k, str(msg)[:160])
+            g = self.groups.get(key)
+            if g is None:
+                if len(self.groups) >= 5000:        # a flood of different messages: keep counting the known ones
+                    return
+                g = self.groups[key] = {'n': 0, 'first': t, 'last': t, 'trace': ''}
+            g['n'] += 1
+            g['first'] = min(g['first'], t)
+            g['last'] = max(g['last'], t)
+            if r.get('trace') and not g['trace']:
+                g['trace'] = r['trace']
+        if k == 'end':
+            self.runs += 1
+            ms = r.get('ms') or 0
+            p = self.per.setdefault((r.get('src'), r.get('cmd')), {'ms': [], 'rss': 0, 'bad': 0})
+            p['ms'].append(ms)
+            p['rss'] = max(p['rss'], r.get('max_rss_kb') or 0)
+            if r.get('code') not in (0, None, False):
+                p['bad'] += 1
+            item = (ms, t, r.get('src'), r.get('cmd'), r.get('cpu_ms') or 0)
+            if len(self.slow) < 12:
+                heapq.heappush(self.slow, item)
+            elif item > self.slow[0]:
+                heapq.heapreplace(self.slow, item)
+            for f in r.get('functions') or []:
+                x = self.fx.setdefault(f.get('fn'), {'total': 0.0, 'own': 0.0, 'runs': 0})
+                x['total'] += f.get('total_ms') or 0
+                x['own'] += f.get('own_ms') or 0
+                x['runs'] += 1
+        elif k == 'exec':
             words = str(r.get('run') or '').split()
             head = ' '.join([os.path.basename(words[0])] + words[1:2]) if words else '?'
             if r.get('error'):
                 head += ' (could not start)'
-            e = ex.setdefault(head, {'n': 0, 'ms': [], 'bad': 0})
+            e = self.ex.setdefault(head, {'n': 0, 'sum': 0.0, 'max': 0.0, 'bad': 0})
+            ms = r.get('ms') or 0
             e['n'] += 1
-            e['ms'].append(r.get('ms') or 0)
+            e['sum'] += ms
+            e['max'] = max(e['max'], ms)
             if r.get('rc') not in (0, None) or r.get('error'):
                 e['bad'] += 1
-    if ex:
-        w('')
-        w('== Commands run (count, average, slowest, non-zero exit)')
-        for head, e in sorted(ex.items(), key=lambda kv: -sum(kv[1]['ms']))[:25]:
-            w('  %-40s %5d  avg %6.0f ms  max %6.0f ms  %s' % (head[:40], e['n'], sum(e['ms']) / len(e['ms']),
-                                                             max(e['ms']), e['bad'] or ''))
-    # web requests
-    net = {}
-    for r in records:
-        if r.get('kind') in ('net', 'net-error'):
+        elif k in ('net', 'net-error'):
             m = re.match(r'^[a-z]+://([^/]+)', str(r.get('url') or ''), re.I)
             host = m.group(1) if m else str(r.get('url'))[:40]
-            n = net.setdefault(host, {'n': 0, 'bad': 0, 'ms': []})
+            n = self.net.setdefault(host, {'n': 0, 'bad': 0, 'sum': 0.0, 'max': 0.0})
+            ms = r.get('ms') or 0
             n['n'] += 1
-            n['ms'].append(r.get('ms') or 0)
-            if r.get('kind') == 'net-error':
+            n['sum'] += ms
+            n['max'] = max(n['max'], ms)
+            if k == 'net-error':
                 n['bad'] += 1
-    if net:
-        w('')
-        w('== Web requests (count, failed, average, slowest)')
-        for host, n in sorted(net.items(), key=lambda kv: -kv[1]['n'])[:25]:
-            w('  %-40s %5d  %3d failed  avg %6.0f ms  max %6.0f ms' % (host[:40], n['n'], n['bad'],
-                                                                      sum(n['ms']) / len(n['ms']), max(n['ms'])))
-    # the browser
-    api = {}
-    for r in records:
-        if r.get('kind') == 'client' and r.get('type') == 'api':
-            a = api.setdefault(str(r.get('url'))[:80], {'n': 0, 'bad': 0, 'ms': []})
+        elif k == 'client' and r.get('type') == 'api':
+            a = self.api.setdefault(str(r.get('url'))[:80], {'n': 0, 'bad': 0, 'sum': 0.0, 'max': 0.0})
+            ms = r.get('ms') or 0
             a['n'] += 1
-            a['ms'].append(r.get('ms') or 0)
-            if not (200 <= int(r.get('status') or 0) < 400):
+            a['sum'] += ms
+            a['max'] = max(a['max'], ms)
+            try:
+                if not (200 <= int(r.get('status') or 0) < 400):
+                    a['bad'] += 1
+            except (TypeError, ValueError):
                 a['bad'] += 1
-    if api:
+
+    def text(self):
+        if not self.n:
+            return 'UniSense dev log summary\n\nNothing was recorded.\n'
+        lines = []
+        w = lines.append
+        w('UniSense dev log summary')
+        w('Recorded %s → %s (%.1f h), %d events, %d tool runs' % (_when(self.t0), _when(self.t1), (self.t1 - self.t0) / 3600.0,
+                                                                     self.n, self.runs))
+        if self.versions:
+            w(self.versions)
         w('')
-        w('== Browser: API calls that failed or were slow (count, failed, average, slowest)')
-        for url, a in sorted(api.items(), key=lambda kv: (-kv[1]['bad'], -max(kv[1]['ms'])))[:25]:
-            w('  %-60s %5d  %3d failed  avg %6.0f ms  max %6.0f ms' % (url, a['n'], a['bad'], sum(a['ms']) / len(a['ms']),
-                                                                      max(a['ms'])))
-    # functions
-    fx = {}
-    for r in runs:
-        for f in r.get('functions') or []:
-            x = fx.setdefault(f.get('fn'), {'total': 0.0, 'own': 0.0, 'runs': 0})
-            x['total'] += f.get('total_ms') or 0
-            x['own'] += f.get('own_ms') or 0
-            x['runs'] += 1
-    if fx:
+        w('== Problems (%d)' % sum(g['n'] for g in self.groups.values()))
+        if not self.groups:
+            w('  none')
+        for (src, cmd, kind, msg), g in sorted(self.groups.items(), key=lambda kv: -kv[1]['n'])[:40]:
+            w('  %3d× %s %s [%s] %s' % (g['n'], src, cmd or '', kind, msg))
+            w('       first %s, last %s' % (_when(g['first']), _when(g['last'])))
+            if g['trace']:
+                for tl in g['trace'].strip().splitlines()[-6:]:
+                    w('       | ' + tl)
         w('')
-        w('== Where the time goes (functions, sampled, summed over runs: in the function itself, with what it called)')
-        for fn, x in sorted(fx.items(), key=lambda kv: -kv[1]['own'])[:30]:
-            w('  %-50s own %8.0f ms  total %8.0f ms  in %d runs' % (fn[:50], x['own'], x['total'], x['runs']))
-    return '\n'.join(lines) + '\n'
+        w('== Tool runs (count, average, 95th percentile, slowest, peak memory)')
+        for (src, cmd), p in sorted(self.per.items(), key=lambda kv: -max(kv[1]['ms'])):
+            ms = p['ms']
+            w('  %-12s %-10s %5d runs  avg %7.0f ms  p95 %7.0f ms  max %7.0f ms  %6.1f MB%s' % (
+                src, cmd or '-', len(ms), sum(ms) / len(ms), _pct(ms, 95), max(ms), p['rss'] / 1024.0,
+                ('  (%d failed)' % p['bad']) if p['bad'] else ''))
+        w('')
+        w('== Slowest runs')
+        for ms, t, src, cmd, cpu in sorted(self.slow, reverse=True):
+            w('  %s  %-12s %-10s %8.0f ms  cpu %6.0f ms' % (_when(t), src, cmd or '-', ms, cpu))
+        if self.ex:
+            w('')
+            w('== Commands run (count, average, slowest, non-zero exit)')
+            for head, e in sorted(self.ex.items(), key=lambda kv: -kv[1]['sum'])[:25]:
+                w('  %-40s %5d  avg %6.0f ms  max %6.0f ms  %s' % (head[:40], e['n'], e['sum'] / e['n'], e['max'], e['bad'] or ''))
+        if self.net:
+            w('')
+            w('== Web requests (count, failed, average, slowest)')
+            for host, n in sorted(self.net.items(), key=lambda kv: -kv[1]['n'])[:25]:
+                w('  %-40s %5d  %3d failed  avg %6.0f ms  max %6.0f ms' % (host[:40], n['n'], n['bad'], n['sum'] / n['n'], n['max']))
+        if self.api:
+            w('')
+            w('== Browser: API calls that failed or were slow (count, failed, average, slowest)')
+            for url, a in sorted(self.api.items(), key=lambda kv: (-kv[1]['bad'], -kv[1]['max']))[:25]:
+                w('  %-60s %5d  %3d failed  avg %6.0f ms  max %6.0f ms' % (url, a['n'], a['bad'], a['sum'] / a['n'], a['max']))
+        if self.fx:
+            w('')
+            w('== Where the time goes (functions, sampled, summed over runs: in the function itself, with what it called)')
+            for fn, x in sorted(self.fx.items(), key=lambda kv: -kv[1]['own'])[:30]:
+                w('  %-50s own %8.0f ms  total %8.0f ms  in %d runs' % (fn[:50], x['own'], x['total'], x['runs']))
+        return '\n'.join(lines) + '\n'
+
+
+def summarize(records):
+    sm = Summary()
+    for r in records:
+        sm.add(r)
+    return sm.text()
 
 
 # --------------------------------------------------------------- export
@@ -1190,74 +1358,196 @@ it ran), net/net-error (a web request), mail/mail-error, span, error, crash
 """
 
 
+class _Reader:
+    """events from the log files, oldest first, counting the bytes read (for the progress)"""
+
+    def __init__(self):
+        self.read = 0
+
+    def lines(self, path, client=False):
+        try:
+            f = open(path, 'rb')
+        except OSError:
+            return
+        with f:
+            for raw in f:
+                self.read += len(raw)
+                line = raw.strip()
+                if not line:
+                    continue
+                try:
+                    r = json.loads(line.decode('utf-8', 'replace'))
+                except ValueError:
+                    continue
+                if not isinstance(r, dict):
+                    continue
+                if client:
+                    r.setdefault('kind', 'client')
+                    r.setdefault('src', 'browser')
+                    r = scrub(r)
+                yield r
+
+    def server(self):
+        for p in log_files():
+            yield from self.lines(p)
+
+    def events(self):
+        import heapq
+        return heapq.merge(self.server(), self.lines(CLIENT, True), key=lambda r: r.get('t') or 0)
+
+
 def all_records():
-    recs = _read_jsonl(OLD) + _read_jsonl(LOG)
-    for r in _read_jsonl(CLIENT):
-        r.setdefault('kind', 'client')
-        r.setdefault('src', 'browser')
-        recs.append(scrub(r))
-    recs.sort(key=lambda r: r.get('t') or 0)
-    return recs
+    return list(_Reader().events())
 
 
-def export(anon=True, now=None):
+def job_state(now=None):
+    """the export being built in the background, if any"""
+    try:
+        with open(JOB) as f:
+            j = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(j, dict):
+        return {}
+    if j.get('running'):
+        try:
+            os.kill(int(j.get('pid')), 0)
+        except (OSError, ValueError, TypeError):
+            j.update(running=False, ok=False, error='the export stopped before it finished')
+    return j
+
+
+def _job(**fields):
+    try:
+        os.makedirs(EXPORTS, mode=0o700, exist_ok=True)
+        with open(JOB + '.tmp', 'w') as f:
+            json.dump(fields, f)
+        os.replace(JOB + '.tmp', JOB)
+    except OSError:
+        pass
+
+
+def export(anon=True, now=None, progress=None):
+    """build the archive, streaming: the events are read twice (once to learn the device names when
+    anonymising, once to write), never all held at once"""
     import io
     import tarfile
     now = time.time() if now is None else now
     expire(now)
-    recs = all_records()
+    total = sum(_size(p) for p in log_files()) + _size(CLIENT)
+    free, need = disk()
+    if free is not None and free - total * 1.3 < need:
+        return {'ok': False, 'error': 'not enough free disk space for the export (it needs about %d MB, and %d MB must stay free)'
+                % (total * 1.3 // MB + 1, need // MB)}
+    passes = 2 if anon else 1
+    tick = [0.0]
+
+    def report(rd, done_passes):
+        if progress and time.time() - tick[0] > 0.5:
+            tick[0] = time.time()
+            progress(min(99, int(100 * (done_passes * total + rd.read) / max(1, passes * total))))
+
     snap = snapshot()
+    a = None
     note = ''
     if anon:
         a = Anon(snap.get('hostname') or '')
         a.learn(snap)
-        a.learn(recs)
-        recs = [a(r) for r in recs]
+        rd = _Reader()
+        for r in rd.events():
+            a.learn(r)
+            report(rd, 0)
         snap = a(snap)
-        snap.pop('hostname', None)
         note = ('\nDevice addresses, MAC addresses and names were replaced by tokens that stay the\n'
-                'same within this export (lan-ip-3 is always the same device).')
-    else:
-        snap.pop('hostname', None)
+                'same within this export (lan-ip-3 is always the same device), and your own\n'
+                'allowed and blocked sites by how many there are.')
+    snap.pop('hostname', None)
     os.makedirs(EXPORTS, mode=0o700, exist_ok=True)
     name = 'unisense-devlog-%s.tar.gz' % time.strftime('%Y%m%d-%H%M%S', time.localtime(now))
     path = os.path.join(EXPORTS, name)
-    files = {
-        'README.txt': (README % note).encode(),
-        'summary.txt': summarize(recs).encode('utf-8', 'replace'),
-        'snapshot.json': json.dumps(snap, indent=1, default=str, ensure_ascii=False).encode('utf-8', 'replace'),
-        'devlog.jsonl': ''.join(json.dumps(r, separators=(',', ':'), default=str, ensure_ascii=False) + '\n'
-                                for r in recs).encode('utf-8', 'replace'),
-    }
-    tmp = path + '.tmp'
-    with tarfile.open(tmp, 'w:gz') as tar:
-        for n, data in files.items():
-            ti = tarfile.TarInfo('unisense-devlog/' + n)
-            ti.size = len(data)
-            ti.mtime = int(now)
-            ti.mode = 0o644
-            tar.addfile(ti, io.BytesIO(data))
-    os.replace(tmp, path)
+    body = path + '.jsonl.tmp'
+    sm = Summary()
+    rd = _Reader()
+    try:
+        with open(body, 'w', encoding='utf-8', errors='replace') as out:
+            for r in rd.events():
+                if a is not None:
+                    r = a(r)
+                sm.add(r)
+                out.write(json.dumps(r, separators=(',', ':'), default=str, ensure_ascii=False) + '\n')
+                report(rd, passes - 1)
+        small = {
+            'README.txt': (README % note).encode(),
+            'summary.txt': sm.text().encode('utf-8', 'replace'),
+            'snapshot.json': json.dumps(snap, indent=1, default=str, ensure_ascii=False).encode('utf-8', 'replace'),
+        }
+        tmp = path + '.tmp'
+        with tarfile.open(tmp, 'w:gz', compresslevel=6) as tar:
+            for n, data in small.items():
+                ti = tarfile.TarInfo('unisense-devlog/' + n)
+                ti.size = len(data)
+                ti.mtime = int(now)
+                ti.mode = 0o644
+                tar.addfile(ti, io.BytesIO(data))
+            ti = tar.gettarinfo(body, 'unisense-devlog/devlog.jsonl')
+            ti.mtime, ti.mode, ti.uid, ti.gid, ti.uname, ti.gname = int(now), 0o644, 0, 0, '', ''
+            with open(body, 'rb') as f:
+                tar.addfile(ti, f)
+        os.replace(tmp, path)
+    finally:
+        for p in (body, path + '.tmp'):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
     for old in exports()[KEEP_EXPORTS:]:
         try:
             os.unlink(os.path.join(EXPORTS, old['name']))
         except OSError:
             pass
-    _log_direct('export', file=name, anon=bool(anon), events=len(recs))
-    return {'ok': True, 'name': name, 'size': os.path.getsize(path), 'events': len(recs)}
+    _log_direct('export', file=name, anon=bool(anon), events=sm.n)
+    return {'ok': True, 'name': name, 'size': os.path.getsize(path), 'events': sm.n}
+
+
+def export_start(anon=True):
+    """for the page: build the export in the background (a long recording can take minutes),
+    the page follows it in status()['job']"""
+    if job_state().get('running'):
+        return {'ok': True, 'started': False, 'busy': True, 'job': job_state()}
+    os.makedirs(EXPORTS, mode=0o700, exist_ok=True)
+    p = subprocess.Popen([sys.executable, os.path.abspath(__file__), 'export_job', '1' if anon else '0'],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True, close_fds=True)
+    _job(running=True, pid=p.pid, started=int(time.time()), pct=0, anon=bool(anon))
+    return {'ok': True, 'started': True, 'job': job_state()}
+
+
+def export_job(anon=True):
+    started = int(time.time())
+    base = dict(running=True, pid=os.getpid(), started=started, anon=bool(anon))
+    _job(pct=0, **base)
+    try:
+        out = export(anon, progress=lambda pct: _job(pct=pct, **base))
+    except Exception as e:  # noqa: BLE001
+        out = {'ok': False, 'error': 'could not build the export: %s' % e}
+    _job(running=False, pid=os.getpid(), started=started, anon=bool(anon), pct=100, done=int(time.time()),
+         ok=bool(out.get('ok')), name=out.get('name'), size=out.get('size'), error=out.get('error'))
+    return out
 
 
 def read_any(path):
-    import tarfile
     """records from a .jsonl log or an exported .tar.gz"""
+    import tarfile
     if path.endswith(('.tar.gz', '.tgz')):
         with tarfile.open(path) as tar:
             for m in tar.getmembers():
                 if m.name.endswith('devlog.jsonl'):
-                    text = tar.extractfile(m).read().decode('utf-8', 'replace')
-                    return [json.loads(x) for x in text.splitlines() if x.strip()]
-        return []
-    return _read_jsonl(path)
+                    for line in tar.extractfile(m):
+                        line = line.strip()
+                        if line:
+                            yield json.loads(line.decode('utf-8', 'replace'))
+        return
+    yield from _read_jsonl(path)
 
 
 def main(argv):
@@ -1270,7 +1560,13 @@ def main(argv):
     elif cmd == 'client':
         out = client(arg)
     elif cmd == 'fetch':
-        out = fetch(arg)
+        out = fetch(arg, argv[3] if len(argv) > 3 else 0)
+    elif cmd == 'size':
+        out = set_size(arg)
+    elif cmd == 'export_start':
+        out = export_start(anon=(arg != '0'))
+    elif cmd == 'export_job':
+        return 0 if export_job(anon=(arg != '0')).get('ok') else 1
     elif cmd == 'start':
         out = start(arg)
     elif cmd == 'stop':
@@ -1283,10 +1579,11 @@ def main(argv):
         except Exception as e:  # noqa: BLE001
             out = {'ok': False, 'error': 'could not build the export: %s' % e}
     elif cmd == 'summary':
-        sys.stdout.write(summarize(read_any(arg) if arg else all_records()))
+        sys.stdout.write(summarize(read_any(arg) if arg else _Reader().events()))
         return 0
     else:
-        print('usage: devlog.py status | state | start 1|6|24 | stop | clear | export 1|0 | fetch NAME | client B64 | summary [FILE]',
+        print('usage: devlog.py status | state | start 1|6|24 | stop | clear | size MB | export 1|0 | export_start 1|0 |'
+              ' fetch NAME [OFFSET] | client B64 | summary [FILE]',
               file=sys.stderr)
         return 2
     print(json.dumps(out))

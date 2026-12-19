@@ -99,7 +99,21 @@ class DevlogController extends ApiControllerBase
             return ['ok' => false, 'error' => 'POST only'];
         }
         $anon = (string)$this->request->getPost('anon', null, '1') === '0' ? '0' : '1';
-        return $this->answer((new Backend())->configdpRun('unisense devlog export', [$anon], false, 180));
+        // built in the background (a long recording can take minutes); the page follows status()['job']
+        return $this->answer((new Backend())->configdpRun('unisense devlog export_start', [$anon], false, 30));
+    }
+
+    /** how much space the logs may use: 20, 100, 500 or 2000 MB, or 0 for no limit */
+    public function sizeAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['ok' => false, 'error' => 'POST only'];
+        }
+        $mb = (string)$this->request->getPost('mb', null, '');
+        if (!in_array($mb, ['20', '100', '500', '2000', '0'], true)) {
+            return ['ok' => false, 'error' => 'size must be 20, 100, 500, 2000 or 0 (no limit)'];
+        }
+        return $this->answer((new Backend())->configdpRun('unisense devlog size', [$mb], false, 30));
     }
 
     /** the archive export made: /api/unisense/devlog/download/<name> */
@@ -110,18 +124,29 @@ class DevlogController extends ApiControllerBase
             $this->response->setStatusCode(404, 'Not Found');
             return ['ok' => false, 'error' => 'no such export'];
         }
-        $out = $this->answer((new Backend())->configdpRun('unisense devlog fetch', [$name], false, 60));
-        $data = empty($out['ok']) ? false : base64_decode((string)($out['data'] ?? ''), true);
-        if ($data === false) {
-            $this->response->setStatusCode(404, 'Not Found');
-            return ['ok' => false, 'error' => $out['error'] ?? 'no such export'];
-        }
+        // in pieces of 4 MB through configd, into a temporary stream (memory up to 8 MB, then a temp file)
+        $stream = fopen('php://temp/maxmemory:8388608', 'w+b');
+        $offset = 0;
+        $size = null;
+        do {
+            $out = $this->answer((new Backend())->configdpRun('unisense devlog fetch', [$name, (string)$offset], false, 120));
+            $data = empty($out['ok']) ? false : base64_decode((string)($out['data'] ?? ''), true);
+            if ($data === false || (int)($out['offset'] ?? -1) !== $offset) {
+                fclose($stream);
+                $this->response->setStatusCode(404, 'Not Found');
+                return ['ok' => false, 'error' => $out['error'] ?? 'no such export'];
+            }
+            fwrite($stream, $data);
+            $size = (int)$out['size'];
+            $offset = (int)$out['next'];
+        } while ($offset < $size && strlen($data) > 0);
+        rewind($stream);
         $this->response->setContentType('application/gzip');
         $this->response->setRawHeader('Content-Disposition: attachment; filename=' . $name);
-        $this->response->setRawHeader('Content-length: ' . strlen($data));
+        $this->response->setRawHeader('Content-length: ' . $offset);
         $this->response->setRawHeader('Pragma: no-cache');
         $this->response->setRawHeader('Expires: 0');
-        $this->response->setContent($data, true);      // bytes as they are (like core's backup download)
+        $this->response->setContent($stream, true);      // bytes as they are (like core's backup download)
     }
 
     private function clip($value, $max)

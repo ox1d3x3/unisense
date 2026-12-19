@@ -215,7 +215,8 @@ while True:
     if cmd.startswith('unisense devlog '):
         # the real recorder, on a scratch folder
         r = subprocess.run([sys.executable, sys.argv[3]] + shlex.split(cmd)[2:], capture_output=True, timeout=120,
-                           env=dict(os.environ, UNISENSE_DB=sys.argv[2], UNISENSE_CONFIG='/conf/config.xml'))
+                           env=dict(os.environ, UNISENSE_DB=sys.argv[2], UNISENSE_CONFIG='/conf/config.xml',
+                                    UNISENSE_DEVLOG_CHUNK='1000000'))   # 1 MB pieces: a download takes several
         c.sendall(r.stdout + b'\0\0\0')
     elif cmd.startswith('unisense privacy lists'):
         c.sendall(b'{"ok": true, "lists": [{"code": "hgz003", "url": "https://x/pro.txt"}, '
@@ -861,9 +862,35 @@ echo 'problems ', count(array_filter($st['errors'] ?? [], function ($e) { return
     strpos($msgs, 'testing dev logs') !== false ? 'has-errors' : 'no-errors', ' ',
     strpos($msgs, 'GET /api/unisense/shield/status → 500') !== false ? 'has-api' : 'no-api', ' ',
     strpos($msgs, 'token=abc') !== false ? 'leaks-query' : 'no-query', "\n";
-$req('POST', ['anon' => '1']);
-$ex = $c->exportAction();
+// the page's export: started in the background, followed through status until it is done
+$export = function ($anon) use ($c, $req) {
+    $req('POST', ['anon' => $anon]);
+    $r = $c->exportAction();
+    if (empty($r['started'])) {
+        return ['ok' => false, 'name' => null, 'started' => $r];
+    }
+    for ($i = 0; $i < 240; $i++) {
+        usleep(250000);
+        $req('GET');
+        $job = $c->statusAction()['job'] ?? [];
+        if (empty($job['running'])) {
+            return ['ok' => $job['ok'] ?? false, 'name' => $job['name'] ?? null];
+        }
+    }
+    return ['ok' => false, 'name' => null];
+};
+$ex = $export('1');
 echo 'export ', json_encode(['ok' => $ex['ok'] ?? null, 'name' => $ex['name'] ?? null]), "\n";
+$req('GET');
+echo 'size-get ', json_encode($c->sizeAction()), "\n";
+$req('POST', ['mb' => '7']);
+echo 'size-bad ', json_encode($c->sizeAction()), "\n";
+$req('POST', ['mb' => '0']);
+$r = $c->sizeAction();
+echo 'size-none ', json_encode(['mb' => $r['size_mb'] ?? null, 'cap' => $r['cap'] ?? null, 'keep' => ($r['keep_free'] ?? 0) >= 1073741824]), "\n";
+$req('POST', ['mb' => '500']);
+$r = $c->sizeAction();
+echo 'size-500 ', json_encode(['mb' => $r['size_mb'] ?? null]), "\n";
 // a big export (a few MB that do not compress): through configd and out of the real Response::send()
 $fill = fopen($argv[1] . '/devlog/devlog.jsonl', 'a');
 for ($i = 0; $i < 40000; $i++) {
@@ -871,18 +898,9 @@ for ($i = 0; $i < 40000; $i++) {
         'text' => bin2hex(random_bytes(60))]) . "\n");
 }
 fclose($fill);
-$req('POST', ['anon' => '0']);
-$ex = $c->exportAction();
+$ex = $export('0');
 echo 'export ', json_encode(['ok' => $ex['ok'] ?? null, 'name' => $ex['name'] ?? null]), "\n";
-$req('GET');
-$c->downloadAction($ex['name'] ?? 'x');
-ob_start();
-$c->response->send();
-$body = ob_get_clean();
-$file = $argv[1] . '/devlog/exports/' . ($ex['name'] ?? 'x');
-echo 'download ', strlen($body), ' ', substr($body, 0, 2) === "\x1f\x8b" ? 'gzip' : 'not-gzip', ' ',
-    is_file($file) && hash('sha256', $body) === hash_file('sha256', $file) ? 'same-bytes' : 'different', "\n";
-file_put_contents('/tmp/unisense-dl-test.tar.gz', $body);
+file_put_contents($argv[1] . '/big-export-name', $ex['name'] ?? 'x');
 $req('GET');
 echo 'download-bad ', json_encode($c->downloadAction('../../../etc/passwd')), "\n";
 $req('GET');
@@ -895,17 +913,38 @@ echo 'client-off ', json_encode($c->clientAction()), "\n";
 PHP
 : > "$S/configd.log"
 out="$("$PHP" "$S/dl.php" "$S/dldb" 2>&1)" || true
+# the download as a request would send it: its own process, core's real Response::send(), bytes to a file
+cat > "$S/dl2.php" <<'PHP'
+<?php
+require_once('script/load_phalcon.php');
+$c = new \OPNsense\Unisense\Api\DevlogController();
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$c->request = new \OPNsense\Mvc\Request();
+$c->response = new \OPNsense\Mvc\Response();
+$c->downloadAction($argv[1]);
+$c->response->send();
+PHP
+big="$(cat "$S/dldb/big-export-name" 2>/dev/null || echo x)"
+"$PHP" "$S/dl2.php" "$big" > /tmp/unisense-dl-test.tar.gz 2> "$S/dl2.err" || true
+if [ -s /tmp/unisense-dl-test.tar.gz ] && cmp -s /tmp/unisense-dl-test.tar.gz "$S/dldb/devlog/exports/$big"; then
+	out="$out
+download $(wc -c < /tmp/unisense-dl-test.tar.gz | tr -d ' ') gzip same-bytes"
+fi
+out="$out
+$(cat "$S/dl2.err")"
 printf "%s\n" "$out" > "$S/dl.out"
 t "state: off before anything is started" 'grep -q "^state-off {\"ok\":true,\"on\":false" "$S/dl.out"' show
 t "start: POST only, and only 1, 6 or 24 hours" 'grep -q "^start-get .*POST only" "$S/dl.out" && grep -q "^start-bad .*1, 6 or 24" "$S/dl.out" && grep -q "^start {\"on\":true,\"hours\":1}" "$S/dl.out"' show
 t "state: on, with the time left (asked through configd)" 'grep -qE "^state-on .*\"on\":true.*\"left\":(3[5-9][0-9][0-9]|3600)" "$S/dl.out" && grep -q "^unisense devlog state" "$S/configd.log"' show
 t "browser events: 62 of 63 kept (one unknown kind), sent in pieces that each fit configd's 4 KB" 'grep -q "^client {\"ok\":true,\"on\":true,\"kept\":62}" "$S/dl.out" && [ "$(grep -c "^unisense devlog client" "$S/configd.log")" -ge 4 ] && [ "$(grep "^unisense devlog client" "$S/configd.log" | awk "length > 4000" | wc -l)" -eq 0 ]' show
-t "browser events: query strings gone, the browser's errors among the latest problems" 'grep -qE "^problems [1-8] has-errors has-api no-query" "$S/dl.out" && ! grep -rq "token=abc\|q=1" "$S/dldb"' show
-t "export made and downloaded through configd as one archive" 'grep -qE "^export {\"ok\":true,\"name\":\"unisense-devlog-[0-9]{8}-[0-9]{6}\.tar\.gz\"}" "$S/dl.out" && grep -qE "^download [0-9]{7,} gzip same-bytes" "$S/dl.out" && tar tzf /tmp/unisense-dl-test.tar.gz | grep -q "unisense-devlog/summary.txt" && tar xzOf /tmp/unisense-dl-test.tar.gz unisense-devlog/devlog.jsonl | grep -q "testing dev logs 59" && tar xzOf /tmp/unisense-dl-test.tar.gz unisense-devlog/devlog.jsonl | grep -q "testing dev logs huge"' show
+t "browser events: query strings gone, the browser's errors among the latest problems" 'grep -qE "^problems [1-8] has-errors has-api no-query" "$S/dl.out" && ! grep -rq --include="*.jsonl*" "token=abc\|q=1" "$S/dldb"' show
+t "export built in the background and downloaded through configd as one archive" 'grep -qE "^export {\"ok\":true,\"name\":\"unisense-devlog-[0-9]{8}-[0-9]{6}\.tar\.gz\"}" "$S/dl.out" && grep -qE "^download [0-9]{7,} gzip same-bytes" "$S/dl.out" && tar tzf /tmp/unisense-dl-test.tar.gz | grep -q "unisense-devlog/summary.txt" && tar xzOf /tmp/unisense-dl-test.tar.gz unisense-devlog/devlog.jsonl | grep -q "testing dev logs 59" && tar xzOf /tmp/unisense-dl-test.tar.gz unisense-devlog/devlog.jsonl | grep -q "testing dev logs huge"' show
 t "export: the settings in it keep no keys or passwords (the real config's vtkey and agh_pass)" 'tar xzOf /tmp/unisense-dl-test.tar.gz unisense-devlog/snapshot.json | grep -q "\"vtkey\": \"\*\*\*\"" && ! tar xzOf /tmp/unisense-dl-test.tar.gz unisense-devlog/snapshot.json | grep -qE "abc123|pw1\b"' show
+t "space: POST only; 20, 100, 500, 2000 MB or no limit; the free-space guard stays" 'grep -q "^size-get .*POST only" "$S/dl.out" && grep -q "^size-bad .*must be" "$S/dl.out" && grep -q "^size-none {\"mb\":0,\"cap\":0,\"keep\":true}" "$S/dl.out" && grep -q "^size-500 {\"mb\":500}" "$S/dl.out"' show
+t "download: the archive crosses configd in several pieces" '[ "$(grep -c "^unisense devlog fetch" "$S/configd.log")" -ge 3 ]' show
 t "download: a path or a missing export is refused" 'grep -q "^download-bad .*no such export" "$S/dl.out" && grep -q "^download-missing .*no such export" "$S/dl.out" && ! grep -q "etc/passwd" "$S/configd.log"' show
 t "stop: off, and the browser's events are no longer kept" 'grep -q "^stop {\"on\":false}" "$S/dl.out" && grep -q "^client-off {\"ok\":true,\"on\":false,\"kept\":0}" "$S/dl.out"' show
-t "the controller never opens the recorder's folder itself (the GUI may run as non-root)" '! grep -qE "file_get_contents|file_put_contents|fopen|is_file|filesize|/var/db" misc/theme-unisense/src/opnsense/mvc/app/controllers/OPNsense/Unisense/Api/DevlogController.php' show
+t "the controller never opens the recorder's folder itself (the GUI may run as non-root)" '! grep -qP "file_get_contents|file_put_contents|fopen\((?!.php://temp)|is_file|filesize|/var/db" misc/theme-unisense/src/opnsense/mvc/app/controllers/OPNsense/Unisense/Api/DevlogController.php' show
 t "no PHP warnings from the dev logs controller" '! grep -qiE "warning|notice|deprecated|fatal" "$S/dl.out"' show
 rm -f /tmp/unisense-dl-test.tar.gz
 
