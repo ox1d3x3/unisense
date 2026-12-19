@@ -20,7 +20,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.33.0';   /* stamped from VERSION by scripts/build.mjs */
+    var VERSION = '1.33.1';   /* stamped from VERSION by scripts/build.mjs */
     var REPO_URL = 'https://github.com/ox1d3x3/unisense';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
@@ -1654,7 +1654,7 @@
      * calls that failed, answered ok:false or took over 2 s, and how long the
      * page took to load. They go to /api/unisense/devlog/client in batches. A
      * pill in the top bar shows that recording is on and how long is left.
-     * Off, a page asks /api/unisense/devlog/state (a file read, no configd) at
+     * Off, a page asks /api/unisense/devlog/state (one quick configd call) at
      * most every two minutes per tab.
      */
     var DevLog = (function () {

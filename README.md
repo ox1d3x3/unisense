@@ -462,14 +462,14 @@ Privacy now lives in Shield; the separate **Lobby: Privacy** privilege still cov
 - From the web pages: script errors, and API calls that failed, answered with an error or took over 2 seconds.
 - In the export: versions, hardware, disk space, UniSense settings (secrets removed), file sizes, the UniSense firewall tables, and recent UniSense lines from configd's log.
 
-The every-minute jobs and the pages' frequent polls only keep a one-line timing when they went fine and fast, and keep everything when they were slow, printed a warning or failed. The PHP setup scripts and the self-repair hook are not recorded.
+The every-minute jobs and the pages' frequent polls only keep a one-line timing when they went fine and fast, and keep everything when they were slow, printed a warning, went online (an update check, a list download, a notification) or failed. The PHP setup scripts and the self-repair hook are not recorded.
 
 **Privacy**
-- Passwords, API keys, tokens, notification topics and email addresses are masked before anything is written.
-- **Hide device addresses and names** (on by default) replaces IP and MAC addresses, device names and the firewall's name with tokens such as `lan-ip-3` that stay the same throughout one export, so a device can still be followed.
+- Passwords, API keys, tokens, notification topics, the path of your ntfy address, the mail sign-in and sender/recipient, and email addresses are masked before anything is written.
+- **Hide device addresses and names** (on by default) replaces IP and MAC addresses, device names and the firewall's name with tokens such as `lan-ip-3` that stay the same throughout one export, so a device can still be followed. The sites in your own Privacy allow and block lists become counts, and sites cleared from the DNS cache become tokens.
 - Nothing is sent anywhere: the logs stay on the firewall (`/var/db/unisense/devlog`, at most 20 MB, oldest dropped first) until you download them. **Clear logs** deletes them and the exports.
 
-**Cost:** off, a tool checks for one file. On, events are written once at the end of each run, nothing touches traffic, and a CI budget checks that recording slows the heaviest list build by under 25 %.
+**Cost:** off, a tool loads one small module and checks for one file (a few milliseconds). On, events are written once at the end of each run, nothing touches traffic, and a CI budget checks that recording slows the heaviest list build by under 25 %. The page talks to the recorder only through configd, so it also works when the GUI runs as a non-root user.
 
 The archive holds `summary.txt` (problems first, then the slowest runs, commands, web requests and functions), `devlog.jsonl` (every event), `snapshot.json` and a README. `devlog.py summary FILE` on the firewall prints the same summary for any export.
 

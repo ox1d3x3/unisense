@@ -121,7 +121,7 @@ class DevlogController extends ApiControllerBase
         $this->response->setRawHeader('Content-length: ' . strlen($data));
         $this->response->setRawHeader('Pragma: no-cache');
         $this->response->setRawHeader('Expires: 0');
-        $this->response->setContent($data);
+        $this->response->setContent($data, true);      // bytes as they are (like core's backup download)
     }
 
     private function clip($value, $max)

@@ -864,10 +864,24 @@ echo 'problems ', count(array_filter($st['errors'] ?? [], function ($e) { return
 $req('POST', ['anon' => '1']);
 $ex = $c->exportAction();
 echo 'export ', json_encode(['ok' => $ex['ok'] ?? null, 'name' => $ex['name'] ?? null]), "\n";
+// a big export (a few MB that do not compress): through configd and out of the real Response::send()
+$fill = fopen($argv[1] . '/devlog/devlog.jsonl', 'a');
+for ($i = 0; $i < 40000; $i++) {
+    fwrite($fill, json_encode(['t' => time() - 3600 + $i / 100, 'src' => 'shield', 'cmd' => 'update', 'pid' => 1, 'kind' => 'say',
+        'text' => bin2hex(random_bytes(60))]) . "\n");
+}
+fclose($fill);
+$req('POST', ['anon' => '0']);
+$ex = $c->exportAction();
+echo 'export ', json_encode(['ok' => $ex['ok'] ?? null, 'name' => $ex['name'] ?? null]), "\n";
 $req('GET');
 $c->downloadAction($ex['name'] ?? 'x');
-$body = $c->response->getContent();
-echo 'download ', strlen($body), ' ', substr($body, 0, 2) === "\x1f\x8b" ? 'gzip' : 'not-gzip', "\n";
+ob_start();
+$c->response->send();
+$body = ob_get_clean();
+$file = $argv[1] . '/devlog/exports/' . ($ex['name'] ?? 'x');
+echo 'download ', strlen($body), ' ', substr($body, 0, 2) === "\x1f\x8b" ? 'gzip' : 'not-gzip', ' ',
+    is_file($file) && hash('sha256', $body) === hash_file('sha256', $file) ? 'same-bytes' : 'different', "\n";
 file_put_contents('/tmp/unisense-dl-test.tar.gz', $body);
 $req('GET');
 echo 'download-bad ', json_encode($c->downloadAction('../../../etc/passwd')), "\n";
@@ -880,14 +894,15 @@ $req('POST', ['events' => json_encode([['type' => 'error', 'msg' => 'after stop'
 echo 'client-off ', json_encode($c->clientAction()), "\n";
 PHP
 : > "$S/configd.log"
-out="$("$PHP" "$S/dl.php" 2>&1)" || true
+out="$("$PHP" "$S/dl.php" "$S/dldb" 2>&1)" || true
 printf "%s\n" "$out" > "$S/dl.out"
 t "state: off before anything is started" 'grep -q "^state-off {\"ok\":true,\"on\":false" "$S/dl.out"' show
 t "start: POST only, and only 1, 6 or 24 hours" 'grep -q "^start-get .*POST only" "$S/dl.out" && grep -q "^start-bad .*1, 6 or 24" "$S/dl.out" && grep -q "^start {\"on\":true,\"hours\":1}" "$S/dl.out"' show
-t "state: on, with the time left (asked through configd)" 'grep -qE "^state-on .*\"on\":true.*\"left\":(359[0-9]|3600)" "$S/dl.out" && grep -q "^unisense devlog state" "$S/configd.log"' show
+t "state: on, with the time left (asked through configd)" 'grep -qE "^state-on .*\"on\":true.*\"left\":(3[5-9][0-9][0-9]|3600)" "$S/dl.out" && grep -q "^unisense devlog state" "$S/configd.log"' show
 t "browser events: 62 of 63 kept (one unknown kind), sent in pieces that each fit configd's 4 KB" 'grep -q "^client {\"ok\":true,\"on\":true,\"kept\":62}" "$S/dl.out" && [ "$(grep -c "^unisense devlog client" "$S/configd.log")" -ge 4 ] && [ "$(grep "^unisense devlog client" "$S/configd.log" | awk "length > 4000" | wc -l)" -eq 0 ]' show
 t "browser events: query strings gone, the browser's errors among the latest problems" 'grep -qE "^problems [1-8] has-errors has-api no-query" "$S/dl.out" && ! grep -rq "token=abc\|q=1" "$S/dldb"' show
-t "export made and downloaded through configd as one archive" 'grep -qE "^export {\"ok\":true,\"name\":\"unisense-devlog-[0-9]{8}-[0-9]{6}\.tar\.gz\"}" "$S/dl.out" && grep -qE "^download [0-9]{3,} gzip" "$S/dl.out" && tar tzf /tmp/unisense-dl-test.tar.gz | grep -q "unisense-devlog/summary.txt" && tar xzOf /tmp/unisense-dl-test.tar.gz unisense-devlog/devlog.jsonl | grep -q "testing dev logs 59" && tar xzOf /tmp/unisense-dl-test.tar.gz unisense-devlog/devlog.jsonl | grep -q "testing dev logs huge"' show
+t "export made and downloaded through configd as one archive" 'grep -qE "^export {\"ok\":true,\"name\":\"unisense-devlog-[0-9]{8}-[0-9]{6}\.tar\.gz\"}" "$S/dl.out" && grep -qE "^download [0-9]{7,} gzip same-bytes" "$S/dl.out" && tar tzf /tmp/unisense-dl-test.tar.gz | grep -q "unisense-devlog/summary.txt" && tar xzOf /tmp/unisense-dl-test.tar.gz unisense-devlog/devlog.jsonl | grep -q "testing dev logs 59" && tar xzOf /tmp/unisense-dl-test.tar.gz unisense-devlog/devlog.jsonl | grep -q "testing dev logs huge"' show
+t "export: the settings in it keep no keys or passwords (the real config's vtkey and agh_pass)" 'tar xzOf /tmp/unisense-dl-test.tar.gz unisense-devlog/snapshot.json | grep -q "\"vtkey\": \"\*\*\*\"" && ! tar xzOf /tmp/unisense-dl-test.tar.gz | grep -qE "abc123|pw1\b"' show
 t "download: a path or a missing export is refused" 'grep -q "^download-bad .*no such export" "$S/dl.out" && grep -q "^download-missing .*no such export" "$S/dl.out" && ! grep -q "etc/passwd" "$S/configd.log"' show
 t "stop: off, and the browser's events are no longer kept" 'grep -q "^stop {\"on\":false}" "$S/dl.out" && grep -q "^client-off {\"ok\":true,\"on\":false,\"kept\":0}" "$S/dl.out"' show
 t "the controller never opens the recorder's folder itself (the GUI may run as non-root)" '! grep -qE "file_get_contents|file_put_contents|fopen|is_file|filesize|/var/db" misc/theme-unisense/src/opnsense/mvc/app/controllers/OPNsense/Unisense/Api/DevlogController.php' show

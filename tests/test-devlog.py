@@ -30,7 +30,12 @@ with open(os.environ['UNISENSE_VERSION_FILE'], 'w') as f:
 with open(os.environ['UNISENSE_CONFIG'], 'w') as f:
     f.write('<opnsense><theme>unisense</theme><system><hostname>x1firewall</hostname></system>'
             '<OPNsense><unisense><shield><vtkey>SECRETKEY123</vtkey><countries>CN</countries></shield>'
-            '<profiles><ntfy_topic>my-private-topic</ntfy_topic><email>me@example.com</email></profiles>'
+            '<profiles><ntfy_topic>my-private-topic</ntfy_topic><email>me@example.com</email>'
+            '<ntfy_url>https://push.example.net/family-alerts-77</ntfy_url><ntfy_token>tk_abcdef</ntfy_token>'
+            '<smtp_user>mahabub</smtp_user><smtp_pass>pw-smtp</smtp_pass><smtp_from>fw@example.net</smtp_from>'
+            '<smtp_to>me@example.net</smtp_to></profiles>'
+            '<privacy><agh_url>http://192.168.1.5:3000</agh_url><agh_user>admin-x</agh_user><agh_pass>pw-agh</agh_pass>'
+            '<block>testing-blocked-website.example\nads.example</block><allow>my-bank.example</allow><bp_ca>ca-ref-123</bp_ca></privacy>'
             '<networkmap><device><mac>aa:bb:cc:dd:ee:ff</mac><name>Kids tablet</name></device></networkmap>'
             '</unisense></OPNsense></opnsense>')
 
@@ -184,7 +189,7 @@ t('web requests: what is posted to (a notification topic) keeps only the host', 
 say = [x for x in recs if x['kind'] == 'say']
 t('warnings the tool printed are kept, secrets and e-mail masked', len(say) == 1 and 'password=***' in say[0]['text'] and
   '***@example.com' in say[0]['text'] and 'hunter22' not in json.dumps(recs), say)
-t('spans: named blocks with their time', any(x['kind'] == 'span' and x['name'] == 'load lists' and x['ms'] >= 40 for x in recs))
+t('spans: named blocks with their time', any(x['kind'] == 'span' and x['span'] == 'load lists' and x['ms'] >= 40 for x in recs))
 t('errors the tool handled itself: where, what and the trace', any(x['kind'] == 'error' and x.get('where') == 'reading settings'
                                                                     and 'KeyError' in x['msg'] and x.get('trace') for x in recs))
 t('an answer with ok:false is a problem', any(x['kind'] == 'error' and 'list download failed' in x.get('msg', '') for x in recs))
@@ -210,6 +215,27 @@ n = len(records())
 run('status', 'fail')
 t('a poll that failed is kept', len(records()) > n)
 
+n = len(records())
+CHILD = """
+import sys, threading, urllib.request, http.server
+sys.path.insert(0, %r)
+sys.argv = ['update.py', 'status']
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b'{"tag_name": "v9.9.9"}')
+    def log_message(self, *a):
+        pass
+srv = http.server.HTTPServer(('127.0.0.1', 0), H)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+import devlog
+devlog.watch('update')
+urllib.request.urlopen('http://127.0.0.1:%%d/releases/latest' %% srv.server_port, timeout=5).read()
+print('{"ok": true}')
+""" % TOOLS
+r = subprocess.run([sys.executable, '-c', CHILD], capture_output=True, text=True, env=dict(os.environ), timeout=30)
+got = [x for x in records()[n:] if x.get('src') == 'update']
+t('a quick update status that asked GitHub, and got an answer, is kept (with the request)',
+  any(x.get('kind') == 'net' and x.get('status') == 200 for x in got) and any(x.get('kind') == 'end' for x in got), (r.stderr[-300:], got))
 n = len(records())
 run('status', 'warn')
 t('a quick poll that printed a warning is kept (with the warning)', any(x.get('kind') == 'say' and 'keeping the old copy' in x.get('text', '')
@@ -310,6 +336,13 @@ t('snapshot: versions, settings without secrets, files', snap['unisense'] == '9.
   snap['settings']['shield']['vtkey'] == '***' and
   'SECRETKEY123' not in blob and 'my-private-topic' not in blob and 'me@example.com' not in blob and
   isinstance(snap['unisense_files'], list) and 'hostname' not in snap, snap.get('settings'))
+leaks = [x for x in ('family-alerts-77', 'tk_abcdef', 'pw-smtp', 'mahabub', 'fw@example.net', 'me@example.net', 'admin-x',
+                     'pw-agh', 'testing-blocked-website', 'my-bank.example', 'ca-ref-123') if x in blob]
+t('anonymised export: no notification address, SMTP or AdGuard sign-in, CA, or your own sites', not leaks and
+  snap['settings']['profiles']['ntfy_url'] == 'https://push.example.net/…' and snap['settings']['privacy']['block'] == '(2 entries)'
+  and snap['settings']['privacy']['allow'] == '(1 entry)', (leaks, snap['settings'].get('privacy'), snap['settings'].get('profiles')))
+t('anonymised: a site cleared from the DNS cache is a token too', dl.Anon('')({'run': 'privacy.py apply dnsbl,quick,flush:www.example.org'})['run']
+  == 'privacy.py apply dnsbl,quick,flush:site-1')
 t('export: the browser\'s events are in it', '"type":"api"' in files['devlog.jsonl'] and 'x is undefined' in files['devlog.jsonl'])
 t('summary: problems first, then timings', files['summary.txt'].index('== Problems') < files['summary.txt'].index('== Tool runs') and
   'list download failed' in files['summary.txt'] and 'ValueError: boom at the end' in files['summary.txt'] and
@@ -318,8 +351,9 @@ time.sleep(1.1)
 ex0 = ctl('export', '0')
 with tarfile.open(os.path.join(dl.EXPORTS, ex0['name'])) as tar:
     plain = '\n'.join(tar.extractfile(m).read().decode() for m in tar.getmembers())
-t('not anonymised: addresses kept, secrets still masked', '192.168.1.42' in plain and 'SECRETKEY123' not in plain and
-  'hunter22' not in plain and 'my-private-topic' not in plain)
+t('not anonymised: addresses and your sites kept, secrets still masked', '192.168.1.42' in plain and 'SECRETKEY123' not in plain and
+  'hunter22' not in plain and 'my-private-topic' not in plain and 'family-alerts-77' not in plain and 'pw-smtp' not in plain and
+  'pw-agh' not in plain and 'mahabub' not in plain and 'my-bank.example' in plain)
 for _ in range(3):
     time.sleep(1.05)
     ctl('export', '1')
@@ -339,6 +373,20 @@ for i in range(400):
 dl.flush(final=True)
 dl.ROTATE_AT = old_rot
 t('past the limit the log moves aside once; oldest dropped next time', os.path.exists(dl.OLD) and dl._size(dl.OLD) > 20000)
+# the browser's log at its limit: the oldest half goes, the new events are kept
+import base64
+ctl('start', '1')
+with open(dl.CLIENT, 'w') as f:
+    i = 0
+    while f.tell() < dl.CLIENT_MAX + 1000:
+        f.write(json.dumps({'t': i, 'src': 'browser', 'kind': 'client', 'type': 'page', 'ms': i, 'page': '/old/%d' % i}) + '\n')
+        i += 1
+r = ctl('client', base64.urlsafe_b64encode(json.dumps([{'type': 'error', 'msg': 'the newest one'}]).encode()).decode().rstrip('='))
+body = open(dl.CLIENT).read()
+t('browser log full: the oldest are dropped, the newest kept', r.get('kept') == 1 and 'the newest one' in body and
+  '"/old/0"' not in body and dl._size(dl.CLIENT) < dl.CLIENT_MAX, (r, dl._size(dl.CLIENT)))
+ctl('stop')
+os.unlink(dl.CLIENT)
 t('cap: two logs of 8 MB plus 4 MB from the browser', dl.CAP == 20 * 1024 * 1024 and dl.ROTATE_AT * 2 + dl.CLIENT_MAX == dl.CAP)
 
 # ---- time up, stop, clear

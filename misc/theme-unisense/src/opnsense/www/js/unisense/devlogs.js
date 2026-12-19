@@ -140,7 +140,7 @@
             '<li>From these pages: script errors, and API calls that failed or were slow.</li>' +
             '<li>At export: versions, hardware, disk space, UniSense settings, file sizes and firewall table sizes.</li>' +
             '</ul>' +
-            '<p class="udl-note"><i class="fa fa-lock fa-fw"></i> Passwords, API keys, tokens, notification topics and e-mail addresses are never written down. ' +
+            '<p class="udl-note"><i class="fa fa-lock fa-fw"></i> Passwords, API keys, tokens, notification addresses, the mail sign-in and e-mail addresses are never written down. ' +
             'Nothing is sent anywhere: the file stays on the firewall until you download it. Recording does not touch traffic, so games and calls are not affected.</p>';
     }
 
@@ -197,7 +197,8 @@
 
         var ex = '<label class="udl-switch-row"><span class="ush-switch ush-switch-sm"><input type="checkbox" data-udl="anon"' +
             (S.anon ? ' checked' : '') + '><span></span></span><span>' + esc(t('anon', 'Hide device addresses and names')) +
-            '<small>IP and MAC addresses and device names become tokens like lan-ip-3. Turn it off only for someone you trust.</small></span></label>' +
+            '<small>IP and MAC addresses and device names become tokens like lan-ip-3, and your own allowed and blocked sites become counts. ' +
+            'Turn it off only for someone you trust.</small></span></label>' +
             '<div class="udl-row" style="margin-top:14px">' +
             '<button type="button" class="btn btn-primary btn-sm" data-udl-act="export"' + (busy || !st.recorded ? ' disabled' : '') + '>' +
             '<i class="fa ' + (busy === 'export' ? 'fa-spinner fa-pulse' : 'fa-download') + ' fa-fw"></i> ' +

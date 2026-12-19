@@ -35,6 +35,11 @@ or email.
 Plugin Changelog
 ================
 
+1.33.1
+
+* Dev logs: more settings masked (ntfy address path, mail sign-in and
+  addresses), your own sites hidden in anonymised exports, lighter when off
+
 1.33.0
 
 * Dev logs (System: UniSense Dev Logs): record every UniSense tool and

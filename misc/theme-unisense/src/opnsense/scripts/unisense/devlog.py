@@ -40,18 +40,15 @@
 """
 import atexit
 import fcntl
-import io
-import ipaddress
 import json
 import os
-import platform
 import re
-import shutil
 import subprocess
 import sys
-import tarfile
 import time
-import traceback
+
+# io, ipaddress, platform, shutil, tarfile and traceback load only when needed: a tool run with
+# recording off pays for none of them
 
 DB_DIR = os.environ.get('UNISENSE_DB', '/var/db/unisense')
 DIR = os.path.join(DB_DIR, 'devlog')
@@ -110,10 +107,19 @@ def scrub_text(s, limit=TEXT_MAX):
     return s
 
 
+# settings that are personal without looking like a secret (the UniSense models' field names)
+SECRET_FIELDS = {'smtp_user', 'smtp_from', 'smtp_to', 'agh_user', 'bp_ca'}
+
+
 def scrub(v, key='', depth=0):
     """a copy of v with secrets masked; keys that name a secret lose their value"""
-    if key and SECRET_KEY.search(str(key)) and v not in (None, '', 0, False, [], {}):
+    k = str(key).lower()
+    if k and (SECRET_KEY.search(k) or k in SECRET_FIELDS) and v not in (None, '', 0, False, [], {}):
         return '***'
+    if k.endswith('_url') and isinstance(v, str) and v:
+        # a notification or AdGuard Home address: the server, not the path (an ntfy topic is a password)
+        m = re.match(r'^([a-z]+://[^/?#]+)(.*)$', v.strip(), re.I)
+        return scrub_text(m.group(1)) + ('/…' if m and m.group(2) not in ('', '/') else '') if m else '***'
     if depth > 8:
         return '…'
     if isinstance(v, dict):
@@ -168,8 +174,10 @@ def event(kind, **fields):
     if kind in ERROR_KINDS:
         _ctx['interesting'] = True
         _errs.append(rec)
-    elif kind == 'say' or (kind == 'exec' and (rec.get('error') or rec.get('rc') not in (0, None))):
-        _ctx['interesting'] = True      # a warning or a failed command: keep the whole run, even a quick poll
+    elif kind in ('say', 'net', 'mail') or (kind == 'exec' and (rec.get('error') or rec.get('rc') not in (0, None))):
+        # a warning, a failed command, or anything that went out to the Internet (an update check,
+        # a list download, a notification): keep the whole run, even a quick poll
+        _ctx['interesting'] = True
     if (_ctx['quiet'] or _ctx['routine']) and not _ctx['long']:
         if len(_buf) > 500:
             del _buf[1:100]
@@ -189,7 +197,7 @@ class span:
         return self
 
     def __exit__(self, et, ev, tb):
-        f = dict(self.fields, name=self.name, ms=round((time.time() - self.t0) * 1000, 1))
+        f = dict(self.fields, span=self.name, ms=round((time.time() - self.t0) * 1000, 1))
         if et is not None and not issubclass(et, (SystemExit, KeyboardInterrupt)):
             f['error'] = '%s: %s' % (et.__name__, ev)
             event('error', **f)
@@ -199,6 +207,7 @@ class span:
 
 
 def caught(where, exc=None):
+    import traceback
     """note an error a tool handled itself (and carries on after)"""
     e = exc if exc is not None else sys.exc_info()[1]
     if e is None:
@@ -278,9 +287,9 @@ class _Tee:
 
     def write(self, s):
         n = self.real.write(s)
-        self.size += len(s)
-        if self.keep and sum(len(x) for x in self.copy) < self.keep:
+        if self.keep and self.size < self.keep:
             self.copy.append(s)
+        self.size += len(s)
         if self.on_line:
             self.part += s
             while '\n' in self.part:
@@ -410,6 +419,7 @@ def _exit(code=0):
 
 
 def _excepthook(et, ev, tb):
+    import traceback
     _ctx['dying'] = True    # the traceback core prints next is already in the crash event
     if not issubclass(et, (SystemExit, KeyboardInterrupt)):
         event('crash', msg='%s: %s' % (et.__name__, ev), trace=''.join(traceback.format_exception(et, ev, tb, limit=12)))
@@ -529,8 +539,11 @@ def watch(src, argv=None):
     _ctx['cpu0'] = os.times()
     try:
         _hook_subprocess()
-        _hook_urllib()
-        _hook_smtp()
+        # only what the tool itself loaded: a tool that never goes online loads nothing more
+        if 'urllib.request' in sys.modules:
+            _hook_urllib()
+        if 'smtplib' in sys.modules:
+            _hook_smtp()
         _ctx['err'] = _Tee(sys.stderr, on_line=_say)
         sys.stderr = _ctx['err']
         _ctx['out'] = _Tee(sys.stdout, keep=4096)
@@ -701,7 +714,20 @@ def client(payload, now=None):
     if not isinstance(events, list):
         return {'ok': False, 'error': 'not a list of events'}
     if _size(CLIENT) > CLIENT_MAX:
-        return {'ok': True, 'on': True, 'kept': 0, 'full': True}
+        # full: keep the newer half, so the oldest go first (as the page says)
+        try:
+            with open(LOCK, 'a') as lk:
+                fcntl.flock(lk, fcntl.LOCK_EX)
+                with open(CLIENT, 'rb') as f:
+                    f.seek(-(CLIENT_MAX // 2), 2)
+                    tail = f.read()
+                tail = tail[tail.find(b'\n') + 1:]
+                with open(CLIENT + '.tmp', 'wb') as f:
+                    f.write(tail)
+                os.chmod(CLIENT + '.tmp', 0o600)
+                os.replace(CLIENT + '.tmp', CLIENT)
+        except OSError:
+            return {'ok': True, 'on': True, 'kept': 0, 'full': True}
     rows = []
     for e in events[:200]:
         if not isinstance(e, dict) or e.get('type') not in CLIENT_TYPES:
@@ -744,6 +770,7 @@ def fetch(name):
 
 
 def start(hours, now=None):
+    import platform
     now = time.time() if now is None else now
     try:
         hours = int(hours)
@@ -774,6 +801,7 @@ def stop(now=None):
 
 
 def clear(now=None):
+    import shutil
     for p in (LOG, OLD, CLIENT, ERRORS):
         try:
             os.unlink(p)
@@ -836,6 +864,8 @@ def _xml_dict(node):
 
 
 def snapshot():
+    import platform
+    import shutil
     snap = {'taken': int(time.time()), 'unisense': version(), 'opnsense': opnsense_version(),
             'python': platform.python_version(), 'system': platform.system() + ' ' + platform.release(),
             'machine': platform.machine()}
@@ -916,6 +946,8 @@ _V6 = re.compile(r'(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{0,4}:){3,7}[0-9A-Fa-f]{1,4}(?
 NAME_KEYS = {'name', 'label', 'host', 'hostname', 'device', 'descr', 'description', 'names'}
 FIXED_KEYS = {'src', 'cmd', 'kind', 'fn', 'type', 'method', 'page', 't', 'pid'}   # the record's own structure
 NO_NAME_KEYS = {'url', 'where', 'run', 'args', 'trace'}                       # addresses yes, names no
+DOMAIN_KEYS = {'allow', 'block', 'extras'}            # your own allowed and blocked sites: how many, not which
+_FLUSH = re.compile(r'(flush:)([^,\s\'"]+)')
 KEEP_IPS = {'0.0.0.0', '127.0.0.1', '255.255.255.255', '::1', '::'}
 
 
@@ -959,6 +991,7 @@ class Anon:
         return self.seen[key]
 
     def _ip(self, m):
+        import ipaddress
         s = m.group(0)
         if s in KEEP_IPS:
             return s
@@ -970,6 +1003,7 @@ class Anon:
         return self.token(kind, s)
 
     def text(self, s, names=True):
+        s = _FLUSH.sub(lambda m: m.group(1) + self.token('site', m.group(2)), s)
         s = _MAC.sub(lambda m: self.token('mac', m.group(0).replace('-', ':')), s)
         s = _V4.sub(self._ip, s)
         s = _V6.sub(self._ip, s)
@@ -986,6 +1020,9 @@ class Anon:
         if isinstance(v, str):
             if k in FIXED_KEYS:
                 return v
+            if k in DOMAIN_KEYS:
+                n = len([x for x in re.split(r'[\s,]+', v) if x.strip()])
+                return '(%d entr%s)' % (n, 'y' if n == 1 else 'ies')
             if k in NAME_KEYS and v.strip() and not _V4.fullmatch(v.strip()):
                 return self.token('name', v.strip())
             return self.text(v, names=k not in NO_NAME_KEYS)
@@ -1164,6 +1201,8 @@ def all_records():
 
 
 def export(anon=True, now=None):
+    import io
+    import tarfile
     now = time.time() if now is None else now
     expire(now)
     recs = all_records()
@@ -1209,6 +1248,7 @@ def export(anon=True, now=None):
 
 
 def read_any(path):
+    import tarfile
     """records from a .jsonl log or an exported .tar.gz"""
     if path.endswith(('.tar.gz', '.tgz')):
         with tarfile.open(path) as tar:
