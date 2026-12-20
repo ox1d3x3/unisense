@@ -216,6 +216,7 @@ LABELS = {   # two devices drawn under the access point they connect through
     'a0000000-0000-4000-8000-000000000002': {'mac': 'a4:83:e7:11:22:33', 'name': '', 'icon': '', 'parent': 'b4:fb:e4:12:34:56', 'link': '', 'port': '', 'color': ''},
 }
 FORGOTTEN = {}   # mac -> when (Network Map: devices the user forgot)
+LAYOUT = {}      # mac -> [dx, dy] (Network Map: devices moved by hand)
 PORTS = {   # a four-port box: WAN, the LAN with its VLANs, a homelab port, the access point's port
     'ports': [
         {'name': 'igc0', 'mac': '00:0d:b9:aa:00:00', 'up': True, 'speed': '1000baseT', 'carries': ['igc0']},
@@ -608,6 +609,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(grid([dict(uuid=u, **v) for u, v in sorted(LABELS.items())]))
         if name == 'forgotten':
             return self._json({'forgotten': [{'mac': m, 't': w} for m, w in sorted(FORGOTTEN.items())]})
+        if name == 'layout':
+            return self._json({'layout': LAYOUT})
         if self.command != 'POST':
             return self._json({'errorMessage': 'POST required'}, 405)
         if name in ('add_device', 'set_device'):
@@ -622,6 +625,11 @@ class Handler(SimpleHTTPRequestHandler):
                            'parent': str(dev.get('parent', '')).lower(), 'link': str(dev.get('link', '')),
                            'port': str(dev.get('port', '')), 'color': str(dev.get('color', ''))}
             return self._json({'result': 'saved', 'uuid': uid} if name == 'add_device' else {'result': 'saved'})
+        if name == 'saveLayout':
+            lay = body.get('layout') if isinstance(body.get('layout'), dict) else {}
+            LAYOUT.clear()
+            LAYOUT.update({k.lower(): [int(v[0]), int(v[1])] for k, v in lay.items() if isinstance(v, list) and len(v) >= 2})
+            return self._json({'result': 'saved'})
         if name == 'forget':      # like NetworkmapController::forget(): guards, the label goes, one save
             mac = str(body.get('mac', '')).lower()
             if not re.match(r'^([0-9a-f]{2}:){5}[0-9a-f]{2}$', mac):
@@ -1016,6 +1024,11 @@ class Handler(SimpleHTTPRequestHandler):
                     r['until'] = int(time.time()) + {'1h': 3600, '24h': 86400, '1mo': 2592000}.get(b.get('duration'), 0)
                     return self._json({'ok': True})
             return self._json({'ok': False, 'error': 'no such request'})
+        if action == 'dismissAll' and self.command == 'POST':
+            d = sh.setdefault('dismissed', set())
+            for a in self.sh_alerts().get('alerts', []):
+                d.add(a['device'] + '|' + a['remote'])
+            return self._json({'ok': True, 'dismissed': len(d)})
         if action == 'dismiss' and self.command == 'POST':
             b = self.sh_body()
             sh.setdefault('dismissed', set()).add(str(b.get('device')) + '|' + str(b.get('remote')))
@@ -1364,6 +1377,13 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == '/__slow':           # tests: answer saves like a busy firewall (2.5 s)
             Handler.SLOW['on'] = self.body == b'1'
             return self._json({'ok': True})
+        if self.path == '/__layout':         # tests: what the page saved as its arrangement
+            return self._json({'layout': LAYOUT})
+        if self.path == '/__shield':         # tests: {"undismiss": 1} brings every dismissed alert back
+            req = json.loads(self.body.decode() or '{}')
+            if req.get('undismiss'):
+                Handler.SH.get('dismissed', set()).clear()
+            return self._json({'ok': True, 'dismissed': sorted(Handler.SH.get('dismissed', set()))})
         if self.path == '/__addons':         # tests: how the two plugins answer, and what the page sent them
             req = json.loads(self.body.decode() or '{}')
             for k, v in req.items():

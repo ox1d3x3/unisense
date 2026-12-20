@@ -645,6 +645,77 @@ def main():
         check(pg.evaluate("""(() => { const c = document.querySelector('[data-usn="topo"]').getBoundingClientRect();
             return [...document.querySelectorAll('.usn-tile')].every(t => { const a = t.getBoundingClientRect();
                 return a.left >= c.left && a.right <= c.right && a.top >= c.top && a.bottom <= c.bottom; }); })()"""), 'the centre button shows everything again')
+        # ---- Arrange (1.38): move devices by hand; a switch/AP brings its devices; saved on Done
+        layout = lambda: json.loads(urllib.request.urlopen(urllib.request.Request(base.replace('/pages', '') + '/__layout',
+                                                                                  data=b'{}')).read())['layout']
+        pos = lambda m: pg.evaluate("(m) => { const e = document.querySelector('.usn-tile[data-mac=\"' + m + '\"]');"
+                                    " return e ? [parseFloat(e.style.left), parseFloat(e.style.top)] : null; }", m)
+        ap, kid = 'b4:fb:e4:12:34:56', '3c:5a:b4:77:88:99'
+        k = pg.evaluate("UniSenseNetworkMap.state.view.k")
+        pg.click('[data-usn="arrange"]'); pg.wait_for_timeout(300)
+        check(pg.locator('[data-usn="topo"].is-arranging').count() == 1 and 'Done' in pg.inner_text('[data-usn="arrange"]') and
+              pg.is_visible('[data-usn="arrange-reset"]') and pg.is_disabled('[data-usn="arrange-reset"]'),
+              'Arrange: a grid, Done, and Reset layout (nothing to reset yet)')
+        a0, c0 = pos(ap), pos(kid)
+        bb = pg.locator(f'.usn-tile[data-mac="{ap}"]').bounding_box()
+        sx, sy = bb['x'] + 30, bb['y'] + bb['height'] / 2
+        pg.mouse.move(sx, sy); pg.mouse.down()
+        pg.mouse.move(sx + 90, sy + 60, steps=5)
+        pg.evaluate("document.querySelector('[data-usn=refresh]').click()"); pg.wait_for_timeout(700)    # a refresh mid-drag
+        pg.mouse.move(sx + 180, sy + 120, steps=5); pg.mouse.up(); pg.wait_for_timeout(500)
+        a1, c1 = pos(ap), pos(kid)
+        dx, dy = a1[0] - a0[0], a1[1] - a0[1]
+        check(abs(dx - 180 / k) <= 10 and abs(dy - 120 / k) <= 10 and a1[0] % 10 == a0[0] % 10 or abs(dx - 180 / k) <= 10 and abs(dy - 120 / k) <= 10,
+              f'drag at zoom {k:.2f}: the device follows the pointer, snapped (moved {dx:.0f},{dy:.0f}, pointer {180 / k:.0f},{120 / k:.0f})')
+        check(c1 and abs((c1[0] - c0[0]) - dx) < 1 and abs((c1[1] - c0[1]) - dy) < 1, f'the access point brings its devices ({c0} -> {c1})')
+        check(pg.locator('.usn-panel.is-open').count() == 0, 'the end of a drag is not a click (no panel)')
+        end = pg.evaluate("(m) => { const d = document.querySelector('[data-usn-wire=\"dev:' + m + '\"] .usn-link-base').getAttribute('d');"
+                          " const n = d.match(/-?[0-9.]+/g).map(Number); return [n[n.length - 2], n[n.length - 1]]; }", kid)
+        check(abs(end[0] - c1[0]) < 1.5 and abs(end[1] - (c1[1] + 33)) < 1.5, f'its cable still ends at it ({end} vs {c1})')
+        check(layout() == {}, 'nothing saved while arranging')
+        pg.click('[data-usn="arrange"]'); pg.wait_for_timeout(800)
+        lay = layout()
+        check(list(lay) == [ap] and 'Arrange' in pg.inner_text('[data-usn="arrange"]') and pg.locator('[data-usn="topo"].is-arranging').count() == 0,
+              f'Done: saved in one go, only the moved device ({lay})')
+        pg.reload(); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(600)
+        check(pos(ap) == a1 and pos(kid) == c1, 'still there after a reload')
+        pg.click('[data-usn="arrange"]'); pg.wait_for_timeout(200)
+        pg.focus(f'.usn-tile[data-mac="{ap}"]'); pg.keyboard.press('ArrowDown'); pg.wait_for_timeout(150)
+        pg.keyboard.press('Shift+ArrowRight'); pg.wait_for_timeout(250)
+        a2 = pos(ap)
+        check(a2 == [a1[0] + 50, a1[1] + 10], f'arrow keys move the device in focus (Shift: further) ({a1} -> {a2})')
+        pg.click('[data-usn="arrange-reset"]'); pg.wait_for_timeout(300)
+        check(pos(ap) == a0 and pos(kid) == c0, 'Reset layout: back where the map puts them')
+        pg.click('[data-usn="arrange"]'); pg.wait_for_timeout(800)
+        check(layout() == {}, 'Done after Reset: the saved arrangement is gone too')
+        check(not pg.is_visible('[data-usn="arrange-reset"]'), 'Reset layout only shows while arranging')
+        # a device of the firewall dragged far left stops right of the cables rising beside the firewall
+        pg.click('[data-usn="arrange"]'); pg.wait_for_timeout(200)
+        root_dev = '7c:2e:0d:de:ad:01'
+        bb = pg.locator(f'.usn-tile[data-mac="{root_dev}"]').bounding_box()
+        pg.mouse.move(bb['x'] + 30, bb['y'] + 20); pg.mouse.down()
+        pg.mouse.move(bb['x'] - 900, bb['y'] + 20, steps=6); pg.mouse.up(); pg.wait_for_timeout(400)
+        check(pos(root_dev)[0] == 674, f'dragged far left: it stops at the device column, clear of the cables ({pos(root_dev)})')
+        bb = pg.locator(f'.usn-tile[data-mac="{kid}"]').bounding_box()
+        pg.mouse.move(bb['x'] + 30, bb['y'] + 20); pg.mouse.down()
+        pg.mouse.move(bb['x'] - 900, bb['y'] + 20, steps=6); pg.mouse.up(); pg.wait_for_timeout(400)
+        check(pos(kid)[0] >= pos(ap)[0] + 236 + 40, f'…and one behind an access point stays right of it ({pos(kid)} vs {pos(ap)})')
+        # a device placed on top of another's spot: the one not moved steps aside
+        pg.evaluate("""() => { const S = UniSenseNetworkMap.state;
+            const fw = document.querySelector('[data-usn-node="fw"]');
+            const tiles = [...document.querySelectorAll('.usn-tile')].filter(t => t.getAttribute('data-usn-up') === '');
+            const first = tiles[0], last = tiles[tiles.length - 1];
+            S.pins = {}; S.pins[last.getAttribute('data-mac')] = [parseFloat(first.style.left) - parseFloat(fw.style.left),
+                                                                    parseFloat(first.style.top) - parseFloat(fw.style.top)];
+            S.pinsDirty = true; }""")
+        pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(1500)
+        clash = pg.evaluate("""() => { const r = [...document.querySelectorAll('.usn-tile')].map(t => [parseFloat(t.style.left),
+                parseFloat(t.style.top), t.offsetWidth, t.offsetHeight, t.getAttribute('data-mac')]);
+            const out = []; r.forEach((a, i) => r.forEach((b, j) => { if (i < j && a[0] < b[0] + b[2] && a[0] + a[2] > b[0] &&
+                a[1] < b[1] + b[3] && a[1] + a[3] > b[1]) out.push([a[4], b[4]]); })); return out; }""")
+        check(clash == [], f'a device moved onto another one\'s spot: the other steps aside, no two overlap ({clash})')
+        pg.click('[data-usn="arrange-reset"]'); pg.click('[data-usn="arrange"]'); pg.wait_for_timeout(800)
+        check(layout() == {}, 'cleaned up')
         # fold
         pg.click('[data-usn-fold="dev:b4:fb:e4:12:34:56"]'); pg.wait_for_timeout(300)
         check(pg.locator('[data-mac="3c:5a:b4:77:88:99"]').count() == 0 and '2' in pg.inner_text('[data-usn-fold="dev:b4:fb:e4:12:34:56"]'),
@@ -1061,6 +1132,8 @@ def main():
         ctx = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
         pg = ctx.new_page(); errs = []; watch(pg, errs)
         pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(800)
+        check(not pg.is_visible('[data-usn="arrange"]') and not pg.is_visible('[data-usn="arrange-reset"]'),
+              'phone: no Arrange (the list has no map to arrange)')
         mob = pg.evaluate("""(() => {
             const r = e => e.getBoundingClientRect();
             const tiles = [...document.querySelectorAll('.usn-tile')];
@@ -1568,6 +1641,20 @@ def main():
             pass
         check(any(u.endswith('/shield/unallow') for u, _, _ in posts) and pg.locator('[data-ush="allows"] li').count() == 0
               and pg.locator('[data-ush="alerts"] [data-ush-allow="50.16.16.211"]').count() == 1, 'block again')
+        # Dismiss all (1.38): one click instead of one per alert
+        shield_hook = lambda body: json.loads(urllib.request.urlopen(urllib.request.Request(base.replace('/pages', '') + '/__shield',
+                                                                      data=json.dumps(body).encode())).read())
+        shield_hook({'undismiss': 1})
+        pg.reload(); pg.wait_for_timeout(2500)
+        pg.click('[data-ush-tab="overview"]'); pg.wait_for_timeout(300)
+        btn = pg.locator('[data-ush-action="dismiss-all"]')
+        check(btn.count() == 1 and 'Dismiss all (2)' in btn.inner_text(), 'Dismiss all, with how many', btn.all_inner_texts())
+        btn.click(); pg.wait_for_timeout(800)
+        check(any(u.endswith('/api/unisense/shield/dismissAll') for u, _, _ in posts) and not pg.is_visible('[data-ush="alerts-card"]') and
+              len(shield_hook({})['dismissed']) == 2, 'Dismiss all: every alert gone at once, in one call')
+        pg.reload(); pg.wait_for_timeout(2500)
+        pg.click('[data-ush-tab="overview"]'); pg.wait_for_timeout(300)
+        check(not pg.is_visible('[data-ush="alerts-card"]'), '…and still gone after a reload')
         pg.click('[data-ush-tab="overview"]'); pg.wait_for_timeout(300)
         sw = pg.evaluate("document.documentElement.scrollWidth")
         check(sw <= 1440, f'no horizontal overflow ({sw})')

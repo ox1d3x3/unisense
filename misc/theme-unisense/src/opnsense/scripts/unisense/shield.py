@@ -592,8 +592,8 @@ def fetch_text(url, headers=None, timeout=60):
         return resp.read().decode('utf-8', 'replace')
 
 
-def update_feed(feed, meta):
-    """download one list; keep the previous copy when the new one looks broken"""
+def download_feed(feed, meta):
+    """download and check one list (no lock held: list sites can be slow); the entries, or raises"""
     nets = []
     seen = {}
     for url in feed['urls']:
@@ -605,9 +605,40 @@ def update_feed(feed, meta):
     prev = meta.get('entries', 0)
     if prev >= 1000 and len(nets) < prev // 10:
         raise IOError('only %d entries (was %d); keeping the previous list' % (len(nets), prev))
+    return nets
+
+
+def sweep_staged():
+    """staged copies an interrupted update left behind (an hour old)"""
+    d = os.path.dirname(feed_path('x'))
+    try:
+        for f in os.listdir(d):
+            p = os.path.join(d, f)
+            if '.new.' in f and time.time() - os.path.getmtime(p) > 3600:
+                os.unlink(p)
+    except OSError:
+        pass
+
+
+def store_feed(feed, nets):
     os.makedirs(os.path.dirname(feed_path(feed['id'])), exist_ok=True)
     tm.write_atomic(feed_path(feed['id']), ''.join(str(n) + '\n' for n in nets))
     return len(nets)
+
+
+def stage_feed(feed, nets):
+    """write a downloaded list beside its file (no lock); swapped in under the lock with os.replace"""
+    path = feed_path(feed['id'])
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    # a name of its own: the cron job and "Update lists now" may download the same list at once
+    tmp = '%s.new.%d.%d' % (path, os.getpid(), int(time.time() * 1000000) % 1000000000)
+    tm.write_atomic(tmp, ''.join(str(n) + '\n' for n in nets))
+    return tmp, len(nets)
+
+
+def update_feed(feed, meta):
+    """download one list; keep the previous copy when the new one looks broken"""
+    return store_feed(feed, download_feed(feed, meta))
 
 
 # ---------------------------------------------------------------- pf
@@ -1453,25 +1484,44 @@ def cmd_apply(kill=False):
                 'tables': {t: v.get('n', 0) for t, v in st.get('tables', {}).items()}})
 
 
+def due_feeds(cfg, meta, force):
+    out = []
+    for fid in cfg['feeds'] if cfg['enabled'] else []:
+        feed, m = FEED_BY_ID[fid], meta.get(fid, {})
+        if os.path.exists(feed_path(fid)) and not force and now() - m.get('checked', 0) < feed['every'] - 60:
+            continue
+        out.append(fid)
+    return out
+
+
 def cmd_update(force=False):
     cfg = settings()
+    # download first, without the lock: a slow list site must not hold up the every-minute
+    # profiles job or the page (state.json is written atomically, so reading it here is safe)
+    meta0 = load_json(STATE_FILE, {}).get('feeds', {})
+    got = {}
+    for fid in due_feeds(cfg, meta0, force):
+        try:   # one list in memory at a time: each goes to disk as soon as it is checked
+            got[fid] = stage_feed(FEED_BY_ID[fid], download_feed(FEED_BY_ID[fid], meta0.get(fid, {})))
+        except Exception as e:  # a list that is down must not stop the others
+            got[fid] = e
     with Locked():
         st = load_json(STATE_FILE, {})
         meta = st.setdefault('feeds', {})
         done = []
-        for fid in cfg['feeds'] if cfg['enabled'] else []:
+        for fid, res in got.items():
             feed, m = FEED_BY_ID[fid], meta.setdefault(fid, {})
-            have = os.path.exists(feed_path(fid))
-            if have and not force and now() - m.get('checked', 0) < feed['every'] - 60:
-                continue
             m['checked'] = int(now())
             was = m.get('error', '')
             try:
-                m['entries'] = update_feed(feed, m)
+                if isinstance(res, Exception):
+                    raise res
+                os.replace(res[0], feed_path(fid))
+                m['entries'] = res[1]
                 m['updated'] = int(now())
                 m['error'] = ''
                 done.append(fid)
-            except Exception as e:  # a list that is down must not stop the others
+            except Exception as e:
                 m['error'] = str(e)[:200] or e.__class__.__name__
                 log('%s: %s' % (fid, m['error']))
             if m['error'] and not was:
@@ -1479,6 +1529,7 @@ def cmd_update(force=False):
             elif was and not m['error']:
                 add_event(st, {'ts': int(now()), 'kind': 'list-back', 'name': feed['name']})
         st['updated'] = int(now()) if done else st.get('updated', 0)
+        sweep_staged()
         errors, _ = apply(cfg, st)
         gone = prune_domains(st)          # the cron job ends timed website approvals too
         try:
@@ -1580,6 +1631,18 @@ def cmd_dismiss(device, remote):
             del dis[k]
         save_json(STATE_FILE, st)
     return out({'ok': True})
+
+
+def cmd_dismiss_all():
+    """every alert shown now: hidden until its device tries again"""
+    with Locked():
+        st = load_json(STATE_FILE, {})
+        dis = {}
+        for a in st.get('alerts', []):
+            dis[a['device'] + '|' + a['remote']] = a['last']
+        st['dismissed'] = dis
+        save_json(STATE_FILE, st)
+    return out({'ok': True, 'dismissed': len(dis)})
 
 
 # ---------------------------------------------------------------- unblock requests
@@ -2064,6 +2127,8 @@ def main(argv):
         return cmd_unallow(argv[2] if len(argv) > 2 else '')
     if cmd == 'dismiss':
         return cmd_dismiss(argv[2] if len(argv) > 2 else '', argv[3] if len(argv) > 3 else '')
+    if cmd == 'dismiss_all':
+        return cmd_dismiss_all()
     if cmd == 'requests':
         return cmd_requests()
     if cmd == 'request':

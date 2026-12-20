@@ -239,6 +239,10 @@
         forgetting: {},     // mac -> when: being saved
         unforgetting: {},   // mac -> true: Undo or "came back" being saved
         forgetAsk: '',      // the device whose "Forget this device" is waiting for a yes
+        pins: {},           // mac -> [dx, dy]: moved by hand, from the top-left of what it connects through
+        pinsDirty: false,   // moved since the last save (saved when Arrange is switched off)
+        arrange: false,     // Arrange: dragging a device moves it, not the map
+        drag: null,         // {mac, pin}: the device being dragged (the layout reads it)
         system: null,
         rates: {},          // ip -> {in, out}
         filter: 'all',
@@ -328,8 +332,20 @@
             fetchJson('/api/unisense/profiles/blocked'),
             fetchJson('/api/unisense/networkmap/ports'),
             fetchJson('/api/unisense/networkmap/usage', 30000),
-            fetchJson('/api/unisense/networkmap/forgotten')
+            fetchJson('/api/unisense/networkmap/forgotten'),
+            fetchJson('/api/unisense/networkmap/layout')
         ]).then(function (res) {
+            /* the saved arrangement; never over moves not saved yet */
+            if (res[12] && res[12].layout && typeof res[12].layout === 'object' && !S.pinsDirty && !S.arrange) {
+                var pins = {};
+                Object.keys(res[12].layout).forEach(function (m) {
+                    var v = res[12].layout[m], mm = normMac(m);
+                    if (mm && Array.isArray(v) && v.length >= 2 && isFinite(v[0]) && isFinite(v[1])) {
+                        pins[mm] = [+v[0], +v[1]];
+                    }
+                });
+                S.pins = pins;
+            }
             loadDns();
             /* Internet data per device (24 hours, all time); kept when one poll fails */
             if (res[10] && res[10].ok && res[10].devices) {
@@ -740,6 +756,11 @@
             '    <label class="usn-switch"><input type="checkbox" data-usn="live"> <span>' + esc(t('live', 'Live traffic')) + '</span></label>' +
             '    <label class="usn-switch" title="' + esc(t('groupHint', 'Off: one list, with each device\'s network on its card')) + '"><input type="checkbox" data-usn="group"> <span>' +
             esc(t('group', 'Group by network')) + '</span></label>' +
+            '    <button type="button" class="btn btn-default btn-sm usn-arrange-reset" data-usn="arrange-reset" hidden>' +
+            '<i class="fa fa-rotate-left"></i> ' + esc(t('resetLayout', 'Reset layout')) + '</button>' +
+            '    <button type="button" class="btn btn-default btn-sm usn-arrange-btn" data-usn="arrange" aria-pressed="false" title="' +
+            esc(t('arrangeHint', 'Move devices on the map: drag them, or use the arrow keys')) + '"><i class="fa fa-up-down-left-right"></i> <span>' +
+            esc(t('arrange', 'Arrange')) + '</span></button>' +
             '    <button type="button" class="btn btn-default btn-sm" data-usn="refresh" title="' + esc(t('refresh', 'Refresh')) + '" aria-label="' + esc(t('refresh', 'Refresh')) + '"><i class="fa fa-arrows-rotate"></i></button>' +
             '  </div>' +
             '</div>' +
@@ -795,6 +816,24 @@
         });
         root.querySelector('[data-usn="refresh"]').addEventListener('click', function () {
             refresh(true);
+        });
+        root.querySelector('[data-usn="arrange"]').addEventListener('click', function () {
+            setArrange(!S.arrange);
+        });
+        root.querySelector('[data-usn="arrange-reset"]').addEventListener('click', function () {
+            if (!Object.keys(S.pins).length) {
+                return;
+            }
+            S.pins = {};
+            S.pinsDirty = true;
+            renderMap();
+            arrangeUi();
+        });
+        window.addEventListener('beforeunload', function (e) {
+            if (S.pinsDirty) {             // moves not saved yet: the browser asks before leaving
+                e.preventDefault();
+                e.returnValue = '';
+            }
         });
         root.querySelector('[data-usn="filters"]').addEventListener('click', function (e) {
             var b = e.target.closest ? e.target.closest('button[data-filter]') : null;
@@ -864,6 +903,13 @@
             } else if (e.key === 'Escape' && S.pop) {
                 e.stopPropagation();
                 closePop(true);
+            } else if (S.arrange && !S.mobile && e.key.indexOf('Arrow') === 0) {
+                var tl = e.target.closest ? e.target.closest('.usn-tile[data-mac]') : null;
+                if (tl) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    keyMove(tl.getAttribute('data-mac'), e.key, e.shiftKey);
+                }
             }
         });
         document.addEventListener('click', function (e) {
@@ -1594,6 +1640,7 @@
         var links = [];
         var heads = [];
         var place = function (n, depth, parent) {
+            n.parent = parent;
             n.x = colX(depth);
             var sz = nodeSize(n);
             n.w = sz[0];
@@ -1606,7 +1653,7 @@
             if (open && n.groups && n.groups.length > 1) {
                 n.groups.forEach(function (g, i) {
                     slot += HEAD + (i ? 0.25 : 0);
-                    heads.push({ g: g, x: colX(depth + 1), y: PAD + slot * ROW - 22 });
+                    heads.push({ g: g, x: colX(depth + 1), y: PAD + slot * ROW - 22, k0: g.kids[0] });
                     g.kids.forEach(function (k) { place(k, depth + 1, n); });
                 });
             } else if (open) {
@@ -1628,10 +1675,14 @@
             }
         };
         place(top, 0, null);
+        arrangeNodes(nodes, heads);
         var w = 0, h = 0;
         nodes.forEach(function (n) {
             w = Math.max(w, n.x + n.w);
             h = Math.max(h, n.y + n.h + (n.kind === 'dev' ? 26 : 0) + (n.kind === 'fw' ? 24 : 0));
+        });
+        heads.forEach(function (hd) {
+            w = Math.max(w, hd.x + NODE_W);
         });
         var L = { nodes: nodes, links: links, heads: heads, w: w + PAD, h: h + PAD };
         L.lanes = cableLanes(L);
@@ -1640,6 +1691,109 @@
             L.h = Math.max(L.h, fwn.y + FW_H + 30 + L.lanes.depth * LANE_GAP + PAD);
         }
         return L;
+    }
+
+    /* ------------------------------------------------ Arrange: devices moved by hand
+     * After the automatic layout (which never sees them), top-down: a moved device sits at its
+     * offset from what it connects through; any other device moves along with that parent, so
+     * moving a switch carries its devices. A device is kept to the right of its parent (its
+     * cable runs that way), and one that was not moved never lands on one that was.
+     */
+    var GRID = 10;            /* the snap of a move, in map pixels */
+    var PIN_GAP = 40;         /* the least room between a device and what it connects through */
+
+    function pinOf(n) {
+        if (n.kind !== 'dev') {
+            return null;
+        }
+        if (S.drag && S.drag.mac === n.d.mac) {
+            return S.drag.pin;
+        }
+        /* pinned under its switch/AP: not while that one is hidden (search, a filter, Show offline)
+           and it is drawn straight from the network instead */
+        if (!n.up && parentOf(n.d.mac)) {
+            return null;
+        }
+        return S.pins[n.d.mac] || null;
+    }
+
+    /* the left edge a device may go to: right of what it connects through; for the firewall,
+       right of the cables that rise beside it (the automatic column) */
+    function minX(p) {
+        return p.kind === 'fw' ? colX(2) : p.x + p.w + PIN_GAP;
+    }
+
+    function arrangeNodes(nodes, heads) {
+        nodes.forEach(function (n) {
+            n.ax = n.x;
+            n.ay = n.y;
+        });
+        var anyPin = Object.keys(S.pins).length || S.drag;
+        if (!anyPin) {
+            return;
+        }
+        /* 1: where everything goes (preorder: a parent is final before its devices) */
+        nodes.forEach(function (n) {
+            var p = n.parent;
+            if (!p || n.kind !== 'dev') {
+                return;
+            }
+            var pin = pinOf(n);
+            n.pinned = !!pin;
+            n.moved = n.pinned || !!p.moved;           // moved by hand, itself or with its parent
+            if (pin) {
+                n.x = p.x + pin[0];
+                n.y = p.y + pin[1];
+            } else {
+                n.x = n.ax + (p.x - p.ax);
+                n.y = n.ay + (p.y - p.ay);
+            }
+            n.x = Math.max(n.x, minX(p));
+            n.y = Math.max(PAD, n.y);
+        });
+        /* 2: a device that was not moved never sits on one that was (it and its devices go down) */
+        var placed = nodes.filter(function (n) { return n.kind === 'dev' && n.moved; });
+        var done = [];                         // devices not moved, already in their final place
+        var clash = function (n, o) {
+            return o !== n && n.x < o.x + o.w + 8 && n.x + n.w + 8 > o.x && n.y < o.y + o.h + 8 && n.y + n.h + 8 > o.y;
+        };
+        var hits = function (n) {
+            return placed.some(function (o) { return clash(n, o); }) || done.some(function (o) { return clash(n, o); });
+        };
+        nodes.forEach(function (n) {
+            if (n.kind !== 'dev') {
+                return;
+            }
+            var down = n.parent && n.parent.down ? n.parent.down : 0;
+            n.y += down;
+            if (!n.moved) {
+                for (var i = 0; i < 200 && hits(n); i++) {
+                    n.y += ROW;
+                    down += ROW;
+                }
+                done.push(n);
+            }
+            n.down = down;
+        });
+        /* a network's heading: just above its devices that were not moved (else above all of them) */
+        heads.forEach(function (hd) {
+            var ids = {};
+            (hd.g.kids || []).forEach(function (k) { ids[k.id] = true; });
+            var mine = nodes.filter(function (n) {
+                for (var m = n; m; m = m.parent) {
+                    if (ids[m.id]) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+            var still = mine.filter(function (n) { return !n.moved; });
+            var use = still.length ? still : mine;
+            if (use.length) {
+                hd.y = Math.min.apply(null, use.map(function (n) { return n.y; })) - 22;
+                hd.x = Math.min.apply(null, use.map(function (n) { return n.x; }));
+            }
+        });
     }
 
     /* every cable gets its own lane under the box, so no two ever share a line: the Internet's
@@ -2392,6 +2546,10 @@
                 applyView(false);
             }
         }
+        if (mobile && S.arrange) {
+            S.arrange = false;              // phones keep their list; moves made so far stay unsaved until Done
+        }
+        arrangeUi();
         if (changed && focused) {
             var again = map.querySelector('[data-mac="' + focused.replace(/"/g, '') + '"]');
             if (again) {
@@ -2503,6 +2661,154 @@
         zoomAt(factor, r.width / 2, r.height / 2, true);
     }
 
+    /* Arrange on: dragging a device moves it. Off: the moves are saved, in one go */
+    function arrangeUi() {
+        var b = root.querySelector('[data-usn="arrange"]');
+        var r = root.querySelector('[data-usn="arrange-reset"]');
+        var c = canvasEl();
+        if (!b || !r || !c) {
+            return;
+        }
+        b.hidden = !!S.mobile;
+        b.classList.toggle('is-on', S.arrange);
+        b.classList.toggle('btn-primary', S.arrange);
+        b.setAttribute('aria-pressed', S.arrange ? 'true' : 'false');
+        b.querySelector('span').textContent = S.arrange ? t('arrangeDone', 'Done') : t('arrange', 'Arrange');
+        r.hidden = !S.arrange || S.mobile;
+        r.disabled = !Object.keys(S.pins).length;
+        c.classList.toggle('is-arranging', S.arrange && !S.mobile);
+    }
+
+    function setArrange(on) {
+        if (on === S.arrange) {
+            return;
+        }
+        if (on) {
+            S.arrange = true;
+            arrangeUi();
+            toast(t('arrangeOn', 'Drag devices to move them (a switch or access point brings its devices). Arrow keys move the one in focus. Done saves.'), 'info');
+            return;
+        }
+        if (!S.pinsDirty) {
+            S.arrange = false;
+            arrangeUi();
+            return;
+        }
+        saveLayout().then(function (ok) {
+            if (ok) {
+                S.arrange = false;
+                arrangeUi();
+                toast(t('layoutSaved', 'Layout saved.'), 'info');
+            }
+        });
+    }
+
+    function saveLayout() {
+        var sent = JSON.parse(JSON.stringify(S.pins));
+        return postJson('/api/unisense/networkmap/saveLayout', { layout: sent }).then(function (res) {
+            if (!res || res.result !== 'saved') {
+                toast((res && (res.error || res.errorMessage)) || t('saveError', 'Could not save. Try again.'), 'error');
+                return false;
+            }
+            if (JSON.stringify(sent) === JSON.stringify(S.pins)) {
+                S.pinsDirty = false;
+            }
+            return true;
+        });
+    }
+
+    function nodeOf(mac) {
+        var L = S.layout;
+        return L ? L.nodes.filter(function (n) { return n.kind === 'dev' && n.d.mac === mac; })[0] : null;
+    }
+
+    /* move one device by hand: its new top-left, snapped, kept clear of its parent */
+    function pinAt(n, x, y) {
+        var p = n.parent;
+        x = Math.round(x / GRID) * GRID;
+        y = Math.round(y / GRID) * GRID;
+        x = Math.max(x, minX(p));
+        y = Math.max(PAD, y);
+        return [Math.round(x - p.x), Math.round(y - p.y)];
+    }
+
+    /* during a drag: nodes and their wires move in place (no re-render, so no animation restarts) */
+    var dragRaf = 0;
+    function dragFrame() {
+        dragRaf = 0;
+        var map = root.querySelector('[data-usn="map"]');
+        var wires = root.querySelector('[data-usn="wires"]');
+        var world = root.querySelector('[data-usn="world"]');
+        if (!map || !wires || !S.drag || S.mobile) {
+            return;
+        }
+        var L = layoutTree(buildTree());
+        S.layout = L;
+        wires.__usnSig = '';           // the drop's render redraws them whatever they look like
+        L.nodes.forEach(function (n) {
+            var el = n.kind === 'dev' ? map.querySelector('.usn-tile[data-mac="' + n.d.mac + '"]') :
+                map.querySelector('[data-usn-node="' + n.id + '"]');
+            if (el) {
+                el.style.left = n.x + 'px';
+                el.style.top = n.y + 'px';
+                el.classList.toggle('is-moving', n.kind === 'dev' && n.d.mac === S.drag.mac);
+            }
+        });
+        L.heads.forEach(function (hd) {
+            var el = map.querySelector('[data-usn-group="' + hd.g.id + '"]');
+            if (el) {
+                el.style.left = hd.x + 'px';
+                el.style.top = hd.y + 'px';
+            }
+        });
+        L.links.forEach(function (lk) {
+            var c = lk[1];
+            var key = c.kind === 'dev' ? 'dev:' + c.d.mac : 'wan';
+            var g = wires.querySelector('[data-usn-wire="' + key + '"]');
+            if (!g) {
+                return;
+            }
+            if (g.querySelector('.usn-cut-a') || g.querySelector('.usn-link-join')) {
+                g.outerHTML = wireHtml(lk);          // a cut wire: redrawn whole (rare)
+                return;
+            }
+            var pts = wirePoints(lk[0], c);
+            var d0 = poly(pts, 0);
+            g.querySelectorAll('.usn-link-case, .usn-link-track, .usn-link-base, .usn-link-hit').forEach(function (el) {
+                el.setAttribute('d', d0);
+            });
+            var dl = g.querySelector('.usn-link-dl'), ul = g.querySelector('.usn-link-ul');
+            if (dl) {
+                dl.setAttribute('d', poly(pts, LANE));
+            }
+            if (ul) {
+                ul.setAttribute('d', poly(pts, -LANE));
+            }
+        });
+        if (world && (L.w > parseFloat(world.style.width) || L.h > parseFloat(world.style.height))) {
+            world.style.width = L.w + 'px';
+            world.style.height = L.h + 'px';
+            wires.setAttribute('width', L.w);
+            wires.setAttribute('height', L.h);
+            wires.setAttribute('viewBox', '0 0 ' + L.w + ' ' + L.h);
+        }
+    }
+
+    /* the arrow keys move the device in focus while arranging (Shift: further) */
+    function keyMove(mac, key, far) {
+        var n = nodeOf(mac);
+        if (!n || !n.parent) {
+            return;
+        }
+        var step = far ? 5 * GRID : GRID;
+        var dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0;
+        var dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;
+        S.pins[mac] = pinAt(n, n.x + dx, n.y + dy);
+        S.pinsDirty = true;
+        renderMap();
+        arrangeUi();
+    }
+
     function bindCanvas() {
         var c = canvasEl();
         var pts = {};
@@ -2517,7 +2823,11 @@
                 return;
             }
             pts[e.pointerId] = { x: e.clientX, y: e.clientY };
-            if (count() === 1) {
+            var tileEl = S.arrange && e.target.closest ? e.target.closest('.usn-tile[data-mac]') : null;
+            var tn = tileEl ? nodeOf(tileEl.getAttribute('data-mac')) : null;
+            if (count() === 1 && tn && tn.parent && S.view) {
+                drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, node: tn.d.mac, nx: tn.x, ny: tn.y };
+            } else if (count() === 1) {
                 drag = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: S.view ? S.view.x : 0, vy: S.view ? S.view.y : 0, moved: false };
             } else if (count() === 2) {
                 var p = Object.keys(pts).map(function (k) { return pts[k]; });
@@ -2552,10 +2862,21 @@
             if (!drag.moved) {
                 drag.moved = true;
                 closePop();
-                c.classList.add('is-panning');
+                c.classList.add(drag.node ? 'is-moving' : 'is-panning');
                 try {
                     c.setPointerCapture(e.pointerId);
                 } catch (err) { /* ignore */ }
+            }
+            if (drag.node) {
+                var n = nodeOf(drag.node);
+                if (n && n.parent) {
+                    /* screen pixels to map pixels: the map is zoomed by k */
+                    S.drag = { mac: drag.node, pin: pinAt(n, drag.nx + dx / S.view.k, drag.ny + dy / S.view.k) };
+                    if (!dragRaf) {
+                        dragRaf = requestAnimationFrame(dragFrame);
+                    }
+                }
+                return;
             }
             S.view = { x: drag.vx + dx, y: drag.vy + dy, k: S.view.k };
             applyView(false);
@@ -2569,13 +2890,25 @@
                 S.suppressClick = true;
                 setTimeout(function () { S.suppressClick = false; }, 0);
             }
+            if (drag && drag.node && S.drag) {
+                if (dragRaf) {
+                    cancelAnimationFrame(dragRaf);
+                    dragRaf = 0;
+                }
+                S.pins[S.drag.mac] = S.drag.pin;
+                S.drag = null;
+                S.pinsDirty = true;
+                c.classList.remove('is-moving');
+                renderMap();
+                arrangeUi();
+            }
             if (pinch) {
                 setTimeout(function () { S.suppressClick = false; }, 0);
             }
             if (!count()) {
                 drag = null;
                 pinch = null;
-                c.classList.remove('is-panning');
+                c.classList.remove('is-panning', 'is-moving');
             }
         };
         c.addEventListener('pointerup', end);
@@ -2655,7 +2988,7 @@
                     el.classList.remove('is-on');
                     var um = b.getAttribute('data-usn-undo');
                     if (el.classList.contains('is-forgot')) {
-                        unforgetDevice(um, S.undo && S.undo.mac === um ? S.undo.label : null);
+                        unforgetDevice(um, S.undo && S.undo.mac === um ? S.undo.label : null, S.undo && S.undo.mac === um ? S.undo.pin : null);
                     } else {
                         toggleBlock(um);
                     }
@@ -2878,7 +3211,8 @@
             delete S.labels[mac];
             delete S.devices[mac];
             S.forgetAsk = '';
-            S.undo = { mac: mac, label: res.label || null };
+            S.undo = { mac: mac, label: res.label || null, pin: res.pin || null };
+            delete S.pins[mac];
             if (S.selected === mac) {
                 closePanel();
             }
@@ -2888,10 +3222,13 @@
     }
 
     /* Undo: the device and its name are back as they were */
-    function unforgetDevice(mac, labelData) {
+    function unforgetDevice(mac, labelData, pin) {
         S.unforgetting[mac] = true;
         delete S.forgotten[mac];
-        postJson('/api/unisense/networkmap/unforget', { mac: mac, label: labelData || null }).then(function (res) {
+        if (pin) {
+            S.pins[mac] = pin;
+        }
+        postJson('/api/unisense/networkmap/unforget', { mac: mac, label: labelData || null, pin: pin || null }).then(function (res) {
             delete S.unforgetting[mac];
             if (!res || res.result !== 'saved') {
                 toast((res && (res.error || res.errorMessage)) || t('saveError', 'Could not save. Try again.'), 'error');
@@ -3369,6 +3706,14 @@
         }
         return req.then(function (res) {
             if (res && (res.result === 'saved' || res.result === 'deleted')) {
+                if (S.pins[mac] && ((l && l.parent) || '') !== (next.parent || '')) {
+                    /* it connects through something else now: where it was moved to meant the old one */
+                    delete S.pins[mac];
+                    S.pinsDirty = true;
+                    if (!S.arrange) {
+                        saveLayout();
+                    }
+                }
                 if (empty) {
                     delete S.labels[mac];
                 } else {

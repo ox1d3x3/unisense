@@ -1,6 +1,6 @@
 <model>
     <mount>//OPNsense/unisense/networkmap</mount>
-    <version>1.4.0</version>
+    <version>1.5.0</version>
     <description>UniSense network map device labels (name, icon, connected through, link, port, cable colour)</description>
     <items>
         <devices>
@@ -48,5 +48,10 @@
             <Mask>/^(([0-9a-f]{2}:){5}[0-9a-f]{2}@[0-9]{1,10}(,([0-9a-f]{2}:){5}[0-9a-f]{2}@[0-9]{1,10})*)?$/</Mask>
             <ValidationMessage>Forgotten devices are MAC addresses.</ValidationMessage>
         </forgotten>
+        <!-- the arrangement: devices moved by hand, "mac:dx:dy" (from what they connect through), comma separated -->
+        <layout type="TextField">
+            <Mask>/^(([0-9a-f]{2}:){5}[0-9a-f]{2}:-?[0-9]{1,5}:-?[0-9]{1,5}(,([0-9a-f]{2}:){5}[0-9a-f]{2}:-?[0-9]{1,5}:-?[0-9]{1,5})*)?$/</Mask>
+            <ValidationMessage>The map layout holds MAC addresses and positions.</ValidationMessage>
+        </layout>
     </items>
 </model>

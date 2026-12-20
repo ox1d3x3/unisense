@@ -1222,7 +1222,11 @@
                 }).join('') + '</tbody></table></div>';
         }
         var openEarlier = cardEl.querySelector('details.ush-earlier[open]') !== null;
-        setHtml(q('alerts'), (fresh.length ? table(fresh) : '<p class="ush-help ush-allclear"><i class="fa fa-circle-check"></i> ' +
+        var shown = fresh.length + earlier.length;
+        var all = shown > 1 ? '<div class="ush-row ush-dismiss-all"><button type="button" class="btn btn-default btn-xs" data-ush-action="dismiss-all">' +
+            '<i class="fa fa-xmark"></i> ' + esc(t('dismissAll', 'Dismiss all') + ' (' + shown + ')') + '</button>' +
+            '<small>' + esc(t('dismissAllHelp', 'Each comes back if its device tries again.')) + '</small></div>' : '';
+        setHtml(q('alerts'), all + (fresh.length ? table(fresh) : '<p class="ush-help ush-allclear"><i class="fa fa-circle-check"></i> ' +
             esc(t('allSeen', 'Nothing new. Earlier alerts are kept below until you dismiss them.')) + '</p>') +
             (earlier.length ? '<details class="ush-earlier"' + (openEarlier ? ' open' : '') + '><summary>' +
                 esc(t('earlier', 'Earlier alerts')) + ' (' + earlier.length + ')</summary>' + table(earlier) + '</details>' : ''));
@@ -1831,6 +1835,10 @@
             } else if (act === 'tl-more') {
                 S.tlAll = !S.tlAll;
                 renderTimeline();
+            } else if (act === 'dismiss-all') {
+                ((S.alerts && S.alerts.alerts) || []).forEach(function (x) { S.dismissed[alertKey(x)] = true; });
+                renderAlerts();
+                post(API + 'dismissAll', {}).then(function () { loadAlerts(); });
             } else if (act === 'dismiss') {
                 var key = a.getAttribute('data-device') + '|' + a.getAttribute('data-remote');
                 S.dismissed[key] = true;      // the alert list is cached for a few seconds: hide it here at once

@@ -372,6 +372,34 @@ def run(work):
     (feeds / 'feodo.txt').write_text('# empty today\n')
     r = call('update', '--force')
     t('a small list may legitimately empty', 'feodo' in r['updated'] and '50.16.16.211/32' not in table('unisense_threats'))
+    # a list site that is slow must not hold Shield's lock: the every-minute profiles job and the page wait on it
+    import fcntl
+    seen_free = []
+    plain_fetch = S.fetch_text
+
+    def watched_fetch(url, *a, **kw):
+        with open(os.path.join(S.SHIELD_DIR, '.lock'), 'a') as lf_:
+            try:
+                fcntl.flock(lf_, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(lf_, fcntl.LOCK_UN)
+                seen_free.append(True)
+            except OSError:
+                seen_free.append(False)
+        return plain_fetch(url, *a, **kw)
+    S.fetch_text = watched_fetch
+    r = call('update', '--force')
+    S.fetch_text = plain_fetch
+    t('lists are downloaded without holding the lock (others never wait on a slow list site)',
+      seen_free and all(seen_free) and r['ok'], (seen_free, r))
+    # two updates at once (the cron job and "Update lists now"): each stages its own copy, neither errs
+    feed = S.FEED_BY_ID['feodo']
+    a1 = S.stage_feed(feed, ['50.16.16.211/32'])
+    a2 = S.stage_feed(feed, ['50.16.16.212/32'])
+    os.replace(a1[0], S.feed_path('feodo'))
+    os.replace(a2[0], S.feed_path('feodo'))
+    t('two updates at once: separate staged files, the later one wins, nothing left behind',
+      a1[0] != a2[0] and open(S.feed_path('feodo')).read() == '50.16.16.212/32\n' and
+      not [f for f in os.listdir(os.path.dirname(S.feed_path('feodo'))) if '.new.' in f])
     (pf / 'table-unisense_threats').write_text('')   # a reboot empties pf's tables
     r = call('apply')
     t('tables refilled after a reboot', '1.10.16.0/20' in table('unisense_threats'), r)
@@ -606,6 +634,15 @@ def run(work):
         f.write(filterlog(ts, U['threat-out'], 'igc1', 'in', a['device'], a['remote']))
     al = call('alerts')
     t('a new try brings it back as new', any(x['remote'] == a['remote'] and x['new'] for x in al['alerts']), al)
+    n = len(call('alerts')['alerts'])
+    r = call('dismiss_all')
+    t('Dismiss all: every alert shown is hidden at once', r['ok'] and r['dismissed'] >= n >= 1 and call('alerts')['alerts'] == [], r)
+    S.NOW += 120
+    ts = time.strftime('%Y-%m-%dT%H:%M:%S+08:00', time.localtime(S.NOW))
+    with (logs / ('filter_%s.log' % time.strftime('%Y%m%d', time.localtime(S.NOW)))).open('a') as f:
+        f.write(filterlog(ts, U['threat-out'], 'igc1', 'in', a['device'], a['remote']))
+    al = call('alerts')
+    t('…and each comes back when its device tries again', [x['remote'] for x in al['alerts']] == [a['remote']], al)
 
     print('checkup')
     k = {x['id']: x for x in call('checkup')['checks']}

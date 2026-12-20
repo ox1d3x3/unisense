@@ -94,6 +94,10 @@ class NetworkmapController extends ApiMutableModelControllerBase
     /** the most devices kept as forgotten (the oldest go first) */
     const FORGOTTEN_MAX = 500;
 
+    /** the most devices with a place of their own, and how far from what they connect through */
+    const LAYOUT_MAX = 500;
+    const LAYOUT_FAR = 20000;
+
     /** the label fields Undo may put back */
     const LABEL_FIELDS = ['name', 'icon', 'parent', 'link', 'port', 'color'];
 
@@ -135,6 +139,56 @@ class NetworkmapController extends ApiMutableModelControllerBase
             $items[] = $mac . '@' . (int)$when;
         }
         return implode(',', $items);
+    }
+
+    /**
+     * moved devices: mac => [dx, dy] (from the top-left of what they connect through)
+     * @param NetworkMap|null $mdl
+     */
+    private function layoutList($mdl = null)
+    {
+        $mdl = $mdl ?? new NetworkMap();
+        $out = [];
+        foreach (explode(',', (string)$mdl->layout) as $item) {
+            $p = explode(':', $item);
+            if (count($p) === 8) {
+                $mac = self::mac(implode(':', array_slice($p, 0, 6)));
+                if ($mac !== null) {
+                    $out[$mac] = [(int)$p[6], (int)$p[7]];
+                }
+            }
+        }
+        return $out;
+    }
+
+    private static function layoutText(array $list)
+    {
+        $items = [];
+        foreach ($list as $mac => $xy) {
+            $mac = self::mac($mac);
+            if ($mac === null || !is_array($xy) || count($xy) < 2) {
+                continue;
+            }
+            $dx = $xy[0] ?? null;
+            $dy = $xy[1] ?? null;
+            if (!is_numeric($dx) || !is_numeric($dy) || abs((int)$dx) > self::LAYOUT_FAR || abs((int)$dy) > self::LAYOUT_FAR) {
+                continue;
+            }
+            $items[$mac] = $mac . ':' . (int)round((float)$dx) . ':' . (int)round((float)$dy);
+            if (count($items) >= self::LAYOUT_MAX) {
+                break;
+            }
+        }
+        return implode(',', $items);
+    }
+
+    /** replace the whole arrangement (the page saves once, when Arrange is switched off) */
+    private function saveLayout($list)
+    {
+        return $this->changeMap(function ($mdl) use ($list) {
+            $mdl->layout = self::layoutText(is_array($list) ? $list : []);
+            return ['result' => 'saved'];
+        }, 'UniSense Network Map: arranged');
     }
 
     /** the device's label node (uuid => node), or null */
@@ -227,24 +281,37 @@ class NetworkmapController extends ApiMutableModelControllerBase
             $list = $this->forgottenList($mdl);
             $list[$mac] = time();
             $mdl->forgotten = self::forgottenText($list);
-            return ['result' => 'saved', 'mac' => $mac, 'label' => $label];
+            // its place on the map goes too (back with Undo)
+            $pins = $this->layoutList($mdl);
+            $pin = $pins[$mac] ?? null;
+            unset($pins[$mac]);
+            $mdl->layout = self::layoutText($pins);
+            return ['result' => 'saved', 'mac' => $mac, 'label' => $label, 'pin' => $pin];
         }, 'UniSense Network Map: forgot device ' . $mac);
     }
 
     /**
      * a forgotten device is back: by Undo (with the label it had) or because it connected again
      */
-    private function unforget($mac, $label = null)
+    private function unforget($mac, $label = null, $pin = null)
     {
         $mac = self::mac($mac);
         if ($mac === null) {
             return ['result' => 'failed', 'error' => 'invalid MAC address'];
         }
-        return $this->changeMap(function ($mdl) use ($mac, $label) {
+        return $this->changeMap(function ($mdl) use ($mac, $label, $pin) {
             $list = $this->forgottenList($mdl);
             $changed = isset($list[$mac]);
             unset($list[$mac]);
             $mdl->forgotten = self::forgottenText($list);
+            if (is_array($pin) && count($pin) >= 2) {
+                $pins = $this->layoutList($mdl);
+                if (!isset($pins[$mac])) {
+                    $pins[$mac] = [$pin[0] ?? 0, $pin[1] ?? 0];
+                    $mdl->layout = self::layoutText($pins);
+                    $changed = true;
+                }
+            }
             if (is_array($label) && self::labelOf($mdl, $mac) === null) {
                 $set = ['mac' => $mac];
                 foreach (self::LABEL_FIELDS as $f) {
@@ -293,6 +360,21 @@ class NetworkmapController extends ApiMutableModelControllerBase
         if (!$this->request->isPost()) {
             return ['result' => 'failed', 'error' => 'POST required'];
         }
-        return $this->unforget($this->input('mac'), $this->input('label'));
+        return $this->unforget($this->input('mac'), $this->input('label'), $this->input('pin'));
+    }
+
+    /** GET: the arrangement {mac: [dx, dy]} */
+    public function layoutAction()
+    {
+        return ['layout' => (object)$this->layoutList()];
+    }
+
+    /** POST {layout: {mac: [dx, dy]}}: the whole arrangement ({} = back to automatic) */
+    public function saveLayoutAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['result' => 'failed', 'error' => 'POST required'];
+        }
+        return $this->saveLayout($this->input('layout'));
     }
 }

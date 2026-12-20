@@ -113,6 +113,23 @@ def main():
             pg.wait_for_timeout(600)
             pg.mouse.move(5, 5)
         shot(b, 'networkmap-forget', 'networkmap', 'dark', wait=4000, action=forget_panel)
+
+        def arrange(pg):
+            pg.click('[data-usn="arrange"]')
+            pg.wait_for_timeout(400)
+            bb = pg.locator('.usn-tile[data-mac="b4:fb:e4:12:34:56"]').bounding_box()
+            sx, sy = bb['x'] + 30, bb['y'] + bb['height'] / 2
+            pg.mouse.move(sx, sy)
+            pg.mouse.down()
+            pg.mouse.move(sx + 70, sy + 25, steps=8)
+            pg.mouse.up()
+            pg.wait_for_timeout(300)
+            pg.click('[data-usn-zoom="fit"]')
+            pg.wait_for_timeout(600)
+            pg.evaluate("document.querySelectorAll('.usn-toast').forEach(function (t) { t.classList.remove('is-on'); })")
+            pg.mouse.move(5, 5)
+            pg.wait_for_timeout(600)
+        shot(b, 'networkmap-arrange', 'networkmap', 'dark', size=(1440, 1500), wait=4000, action=arrange)
         shot(b, 'requests-dark', 'shield#requests', 'dark', size=(1440, 700), wait=2500)
         shot(b, 'profiles-dark', 'shield#profiles', 'dark', size=(1440, 760), wait=2500)
 

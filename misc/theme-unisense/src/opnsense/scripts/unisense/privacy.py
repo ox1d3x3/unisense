@@ -158,6 +158,32 @@ def stats(*args):
 
 
 def unbound_summary():
+    """the database reader (one light run); core's statistics script only when that can't run"""
+    r = subprocess.run([PYTHON, QUERYLOG, 'summary'], capture_output=True, text=True, timeout=60)
+    try:
+        d = json.loads(r.stdout or 'null')
+    except ValueError:
+        d = None
+    if isinstance(d, dict) and d.get('ok'):
+        names = list_names()
+        total, blocked = d['total'], d['blocked']
+        return {
+            'ok': True, 'provider': 'unbound', 'total': total, 'blocked': blocked,
+            'pct': round(100.0 * blocked / total, 1) if total else 0.0,
+            'listed': d['listed'], 'since': d['since'], 'series': d['series'],
+            'top_domains': d['top_domains'],
+            'top_blocked': [{'domain': x['domain'], 'count': x['count'], 'list': names.get(x['blocklist'], x['blocklist'])}
+                            for x in d['top_blocked']],
+            'top_clients': d['top_clients'],
+        }
+    if isinstance(d, dict) and d.get('nodb'):
+        # no database yet: core's script would only find the same nothing, three slow runs later
+        return {'ok': False, 'provider': 'unbound',
+                'error': 'Unbound has no statistics yet. They start with the first query after Privacy is switched on.'}
+    return unbound_summary_stats()
+
+
+def unbound_summary_stats():
     names = list_names()
     tot = stats('totals', '--max', '10')
     if not isinstance(tot, dict):

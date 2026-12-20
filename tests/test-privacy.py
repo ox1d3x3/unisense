@@ -358,6 +358,53 @@ def run(work, url):
         e = call('explain', 'my-bank.example', '10.10.0.20')
         t('explain: on a list but let through by the allow rule', e['blocked'] is False and e['why']['kind'] == 'allow', e)
         t('explain: only domain names', call('explain', 'not a domain', '10.10.0.20')['ok'] is False)
+        print('summary straight from the database (1.38: no pandas, one run)')
+        (work / 'dnsbl.size').write_text('123456\n')
+        os.environ['UNISENSE_DNSBL_SIZE'] = str(work / 'dnsbl.size')
+        importlib.reload(P)
+        t0 = time.time()
+        sm = P.unbound_summary()
+        took = time.time() - t0
+        stats_runs = []
+        real_stats = P.stats
+        P.stats = lambda *a: stats_runs.append(a) or real_stats(*a)
+        P.unbound_summary()
+        P.stats = real_stats
+        t('the summary reads Unbound\'s database itself: core\'s statistics script is not run', not stats_runs, stats_runs)
+        t('200,000 lookups summed in well under 2 s (%.2f s)' % took, took < 2.0)
+        series = sm.get('series') or []
+        t('the chart: 10-minute steps over the last 24 hours, oldest first', len(series) == 144 and
+          all(b['t'] - a['t'] == 600 for a, b in zip(series, series[1:])) and series[-1]['t'] <= time.time() < series[-1]['t'] + 600,
+          (len(series), series[:1], series[-1:]))
+        recent = sum(x['total'] for x in series)
+        t('…every lookup of the last 24 hours counted once (the day-old ones not)', 200060 <= recent <= 200067 and
+          sum(x['blocked'] for x in series) >= 11, recent)
+        tc = sm.get('top_clients') or []
+        t('top devices over 24 hours, busiest first, named from Unbound', tc[0]['client'] == '10.10.0.40' and tc[0]['count'] == 200000 and
+          tc[1]['client'] == '10.10.0.20' and [x['name'] for x in tc if x['client'] == '10.10.0.50'] in (['kids-ipad'], []), tc[:4])
+        t('totals, blocked list size and start time', sm['ok'] and sm['total'] == 200567 and sm['blocked'] == 13 and
+          sm['listed'] == 123456 and sm['since'] == nowi - 90000, {k: sm.get(k) for k in ('total', 'blocked', 'listed', 'since')})
+        t('top domains and top blocked (with the list\'s name)', [d['domain'] for d in sm['top_domains']][:1] in (['api.steampowered.com.'], ['api.steampowered.com'], ['www.my-bank.example'], ['www.my-bank.example.'], ['www.google.com'], ['www.google.com.']) and
+          {d['domain'].rstrip('.') for d in sm['top_blocked']} == {'www.tiktok.com', 'ads.example.net'} and
+          [d['list'] for d in sm['top_blocked'] if d['domain'].rstrip('.') == 'ads.example.net'] == ['hagezi Multi PRO - Extended protection'], sm['top_blocked'])
+        # the same numbers as core's own stats.py (when pandas is at hand to run it)
+        try:
+            import pandas  # noqa: F401
+            core_stats = subprocess.run(['git', '-C', core, 'show', 'HEAD:src/opnsense/scripts/unbound/stats.py'],
+                                        capture_output=True, text=True).stdout if os.path.isdir(core) else ''
+        except ImportError:
+            core_stats = ''
+        if core_stats:
+            cs = work / 'core_stats.py'
+            cs.write_text(core_stats.replace('/var/unbound/data/unbound.duckdb', str(db))
+                          .replace('/usr/local/opnsense/site-python', str(site)).replace('/var/unbound/data/dnsbl.size', str(work / 'dnsbl.size')))
+            ref = json.loads(subprocess.run([sys.executable, str(cs), 'totals', '--max', '10'], capture_output=True, text=True).stdout or 'null')
+            t('the same totals as core\'s statistics script', ref and (ref['total'], ref['blocked']['total'], ref['blocklist_size'], int(ref['start_time'])) ==
+              (sm['total'], sm['blocked'], sm['listed'], sm['since']) and
+              {k.rstrip('.'): v['total'] for k, v in ref['top'].items() if k not in ('nan', 'null', '')} == {d['domain']: d['count'] for d in sm['top_domains']}
+              and {k.rstrip('.') for k in ref['top_blocked'] if k not in ('nan', 'null', '')} == {d['domain'] for d in sm['top_blocked']}, (ref, sm))
+        else:
+            print('  (core\'s stats.py not compared: no pandas or no core checkout here)')
         os.environ['UNISENSE_UNBOUND_DB'] = str(work / 'missing.duckdb')
         (work / 'clients.json').unlink()
         importlib.reload(P)
@@ -423,8 +470,11 @@ def run(work, url):
     cfgp.write_text(config('off'))
     t('nothing to show', call('summary') == {'ok': False, 'provider': 'off'})
 
-    print('built in (Unbound statistics)')
+    print('built in (Unbound statistics, through core\'s script: the fallback when the database reader cannot run)')
     cfgp.write_text(config('unbound'))
+    (work / 'not-a-db').write_text('x')
+    (work / 'no-site').mkdir(exist_ok=True)
+    os.environ.update(UNISENSE_UNBOUND_DB=str(work / 'not-a-db'), UNISENSE_SITE_PYTHON=str(work / 'no-site'))
     s = call('summary')
     t('totals and share blocked', s['ok'] and s['total'] == 1000 and s['blocked'] == 140 and s['pct'] == 14.0 and
       s['listed'] == 250000, s)
@@ -441,6 +491,13 @@ def run(work, url):
     s = call('summary')
     t('no statistics yet: a clear message', not s['ok'] and 'statistics' in s['error'], s)
     P.STATS = str(work / 'stats.py')
+    os.environ['UNISENSE_UNBOUND_DB'] = str(work / 'missing.duckdb')
+    runs = []
+    real_stats = P.stats
+    P.stats = lambda *a: runs.append(a) or real_stats(*a)
+    s = P.unbound_summary()
+    P.stats = real_stats
+    t('no database at all: "no statistics yet" at once, without core\'s script', not s['ok'] and 'statistics' in s['error'] and not runs, (s, runs))
     t('AdGuard-only commands refused', call('rule', 'allow', 'x.com')['ok'] is False)
 
     w = call('why', 'ads.example.net', '10.10.0.20')

@@ -242,6 +242,16 @@ $r = $call('unforget', 'aa:bb:cc:dd:ee:77', null);
 echo 'again ', $r['result'], "\n";
 $r = $call('unforget', 'aa:bb:cc:dd:ee:04', ['name' => '<script>']);
 echo 'twice ', $r['result'], ' ', substr_count(file_get_contents('/conf/config.xml'), '<mac>aa:bb:cc:dd:ee:04</mac>'), "\n";
+// the arrangement (1.38): where moved devices sit, relative to what they connect through; one save
+$r0 = $rev();
+$r = $call('saveLayout', ['aa:bb:cc:dd:ee:04' => [340, -86], 'AA-BB-CC-DD-EE-05' => ['20', '10'], 'nope' => [1, 2], 'aa:bb:cc:dd:ee:06' => [99999, 0]]);
+echo 'layout ', $r['result'], ' ', json_encode($call('layoutList')), ' revs+', $rev() - $r0, "\n";
+$r = $call('forget', 'aa:bb:cc:dd:ee:04');
+echo 'forget pin ', json_encode($r['pin'] ?? null), ' ', json_encode($call('layoutList')), "\n";
+$call('unforget', 'aa:bb:cc:dd:ee:04', $r['label'], $r['pin']);
+echo 'undo pin ', json_encode($call('layoutList')), "\n";
+$r = $call('saveLayout', []);
+echo 'reset ', $r['result'], ' ', json_encode($call('layoutList')), "\n";
 // leave the profiles as the later sections expect them
 $p = new \OPNsense\Unisense\Profiles();
 $p->profiles->profile->del($n->getAttributes()['uuid']);
@@ -257,6 +267,9 @@ t "forget: anything but a MAC address is refused" 'printf "%s\n" "$out" | grep -
 t "Undo: the label comes back as it was and the device is no longer forgotten, in one save" 'printf "%s\n" "$out" | grep -qx "undo saved aa:bb:cc:dd:ee:77 revs+1" && printf "%s\n" "$out" | grep -qx "label back yes"' show
 t "comes back online: removed from the list; asking twice is harmless" 'printf "%s\n" "$out" | grep -qx "back saved 0" && printf "%s\n" "$out" | grep -qx "again saved"' show
 t "Undo never adds a second label for the same device" 'printf "%s\n" "$out" | grep -qx "twice saved 1"' show
+t "layout: moved devices saved in one go (MACs normalised, junk and far-off positions left out)" 'printf "%s\n" "$out" | grep -qx "layout saved {\"aa:bb:cc:dd:ee:04\":\[340,-86\],\"aa:bb:cc:dd:ee:05\":\[20,10\]} revs+1"' show
+t "Forget takes the device's place on the map with it, Undo brings it back" 'printf "%s\n" "$out" | grep -qx "forget pin \[340,-86\] {\"aa:bb:cc:dd:ee:05\":\[20,10\]}" && printf "%s\n" "$out" | grep -qx "undo pin {\"aa:bb:cc:dd:ee:05\":\[20,10\],\"aa:bb:cc:dd:ee:04\":\[340,-86\]}"' show
+t "Reset layout: nothing moved any more" 'printf "%s\n" "$out" | grep -qx "reset saved \[\]"' show
 t "nothing else written by forget (no warnings)" '! printf "%s\n" "$out" | grep -qE "Warning|Fatal|Deprecated|Exception"' show
 
 echo "Shield (real Alias / Filter models)"

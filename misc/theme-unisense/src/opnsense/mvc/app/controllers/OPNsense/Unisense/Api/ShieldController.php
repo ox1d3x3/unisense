@@ -353,6 +353,18 @@ class ShieldController extends ApiControllerBase
     }
 
     /**
+     * POST: hide every alert shown now, each until its device tries again
+     */
+    public function dismissAllAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['ok' => false, 'error' => 'POST required'];
+        }
+        $out = json_decode(trim((new Backend())->configdRun('unisense shield dismiss_all', false, 20)), true);
+        return is_array($out) ? $out : ['ok' => false, 'error' => 'no response from configd'];
+    }
+
+    /**
      * unblock requests from the block page
      */
     public function requestsAction()

@@ -1193,6 +1193,11 @@ class Summary:
         self.n = 0
         self.t0 = self.t1 = None
         self.versions = None
+        self.seen_versions = []     # UniSense versions, in the order their recordings started
+        self.recorded = 0.0         # seconds actually recorded (start → stop), over every recording
+        self.on_since = None
+        self.limit = 0.0
+        self.recordings = 0
         self.groups = {}
         self.per = {}
         self.slow = []
@@ -1202,6 +1207,11 @@ class Summary:
         self.api = {}
         self.fx = {}
 
+    def _span(self, t):
+        """the open recording's time up to t, at most its hours (one that ran out may leave no stop)"""
+        d = max(0, t - self.on_since)
+        return min(d, self.limit) if self.limit else d
+
     def add(self, r):
         import heapq
         self.n += 1
@@ -1209,9 +1219,20 @@ class Summary:
         self.t0 = t if self.t0 is None or t < self.t0 else self.t0
         self.t1 = t if self.t1 is None or t > self.t1 else self.t1
         k = r.get('kind')
-        if self.versions is None and r.get('src') == 'devlog' and k == 'start' and r.get('unisense'):
-            self.versions = 'Versions: UniSense %s, OPNsense %s, Python %s, %s' % (
-                r.get('unisense'), r.get('opnsense') or '?', r.get('python') or '?', r.get('system') or '?')
+        if r.get('src') == 'devlog' and k == 'start':
+            if self.on_since is not None:
+                self.recorded += self._span(t)
+            self.on_since = t
+            self.limit = float(r.get('hours') or 0) * 3600   # it stops by itself then (0: until stopped)
+            self.recordings += 1
+            if r.get('unisense'):
+                # the newest recording's versions; earlier UniSense versions are named after them
+                self.versions = (r.get('unisense'), r.get('opnsense') or '?', r.get('python') or '?', r.get('system') or '?')
+                if r['unisense'] not in self.seen_versions:
+                    self.seen_versions.append(r['unisense'])
+        elif r.get('src') == 'devlog' and k == 'stop' and self.on_since is not None:
+            self.recorded += self._span(t)
+            self.on_since = None
         bad = k in ERROR_KINDS or (k == 'end' and r.get('code') not in (0, None, False, 'crash')) or \
             (k == 'client' and r.get('type') in ('error', 'rejection', 'console'))
         if bad:
@@ -1268,15 +1289,19 @@ class Summary:
             if k == 'net-error':
                 n['bad'] += 1
         elif k == 'client' and r.get('type') == 'api':
-            a = self.api.setdefault(str(r.get('url'))[:80], {'n': 0, 'bad': 0, 'sum': 0.0, 'max': 0.0})
+            a = self.api.setdefault(str(r.get('url'))[:80], {'n': 0, 'bad': 0, 'none': 0, 'sum': 0.0, 'max': 0.0})
             ms = r.get('ms') or 0
             a['n'] += 1
             a['sum'] += ms
             a['max'] = max(a['max'], ms)
             try:
-                if not (200 <= int(r.get('status') or 0) < 400):
-                    a['bad'] += 1
+                st = int(r.get('status') or 0)
             except (TypeError, ValueError):
+                st = -1
+            if st == 0:
+                # no answer: the page was left (or reloaded) while it waited, or the connection dropped
+                a['none'] += 1
+            elif not (200 <= st < 400):
                 a['bad'] += 1
 
     def text(self):
@@ -1285,10 +1310,17 @@ class Summary:
         lines = []
         w = lines.append
         w('UniSense dev log summary')
-        w('Recorded %s → %s (%.1f h), %d events, %d tool runs' % (_when(self.t0), _when(self.t1), (self.t1 - self.t0) / 3600.0,
-                                                                     self.n, self.runs))
+        rec = self.recorded + (self._span(self.t1) if self.on_since is not None else 0)
+        if not self.recordings:
+            rec = self.t1 - self.t0
+        w('Recorded %s → %s: %.1f h recorded%s, %d events, %d tool runs' % (
+            _when(self.t0), _when(self.t1), rec / 3600.0,
+            ' in %d recordings' % self.recordings if self.recordings > 1 else '', self.n, self.runs))
         if self.versions:
-            w(self.versions)
+            v = self.versions
+            earlier = [x for x in self.seen_versions if x != v[0]]
+            w('Versions: UniSense %s, OPNsense %s, Python %s, %s%s' % (
+                v[0], v[1], v[2], v[3], ' (earlier recordings: UniSense %s)' % ', '.join(earlier) if earlier else ''))
         w('')
         w('== Problems (%d)' % sum(g['n'] for g in self.groups.values()))
         if not self.groups:
@@ -1322,9 +1354,10 @@ class Summary:
                 w('  %-40s %5d  %3d failed  avg %6.0f ms  max %6.0f ms' % (host[:40], n['n'], n['bad'], n['sum'] / n['n'], n['max']))
         if self.api:
             w('')
-            w('== Browser: API calls that failed or were slow (count, failed, average, slowest)')
+            w('== Browser: API calls that failed or were slow (count, failed, no answer: the page was left, average, slowest)')
             for url, a in sorted(self.api.items(), key=lambda kv: (-kv[1]['bad'], -kv[1]['max']))[:25]:
-                w('  %-60s %5d  %3d failed  avg %6.0f ms  max %6.0f ms' % (url, a['n'], a['bad'], a['sum'] / a['n'], a['max']))
+                w('  %-60s %5d  %3d failed  %3d no answer  avg %6.0f ms  max %6.0f ms' % (
+                    url, a['n'], a['bad'], a.get('none', 0), a['sum'] / a['n'], a['max']))
         if self.fx:
             w('')
             w('== Where the time goes (functions, sampled, summed over runs: in the function itself, with what it called)')

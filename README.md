@@ -145,6 +145,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - Tell it what a device connects through (an access point, a switch) and it hangs off that one; wires show **cable**, **Wi-Fi** or **through the network**; fold an access point's devices away with its dot
 - Every device that is online (ARP) or has a DHCP lease (Kea, Dnsmasq or ISC), grouped by network, with vendor and hostname
 - Live per-device download/upload rates, network totals, search, per-network filters, hide offline devices
+- **Arrange**: move devices on the map yourself. Drag a device, or focus it and use the arrow keys (Shift moves further). A switch or access point brings the devices connected through it, and the firewall stays where it is. **Done** saves the layout on the firewall in one go, and **Reset layout** puts the map back to automatic. Big screens only; phones keep their list
 - **Forget this device** in an offline device's panel: a one-time visitor (a guest's phone) leaves the map, with its name and icon, after a yes, and with **Undo** right after. If it ever connects again it comes back as a new device. A device that is blocked, quarantined or in a profile can't be forgotten until it is taken out of that
 - Click a device for its side panel: overview, settings (name, icon, connected via, cable or Wi-Fi), rules (block, its profiles) and **Manage**: the exact OPNsense page for a fixed IP, a local DNS name, firewall rules, speed limits, ping and more — stored in the OPNsense configuration, so every browser and admin sees it (and it is included in backups)
 - Icons are guessed automatically (phones, laptops, TVs, consoles, cameras, NAS, access points, smart-home…)
@@ -176,7 +177,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - Live counters, the latest blocks, an **address check** (country, network, which lists, and VirusTotal / AbuseIPDB scores with a free API key), a **protection score** out of 100 with what would raise it, a **24-hour timeline** of blocks and what happened, and **each device's week**: what it tried, what was known-bad, and where it was going
 - **Gaming-safe**: just firewall table lookups (no packet inspection, no added latency), and scanner lists only ever block inbound
 
-- **Alerts you can clear**: *Mark as seen* folds them into "Earlier alerts"; *Dismiss* hides one until that device tries again
+- **Alerts you can clear**: *Mark as seen* folds them into "Earlier alerts"; *Dismiss* hides one until that device tries again, and *Dismiss all* hides them all at once
 
 **Block page and unblock requests** (Lobby → Shield)
 - A blocked website shows **"Stopped by UniSense Shield"**, the reason, and a **Request to unblock** button, instead of a broken page

@@ -365,6 +365,32 @@ for _ in range(3):
     ctl('export', '1')
 st = ctl('status')
 t('exports: the last 3 are kept', len(st['exports']) == 3 and ex1['name'] not in [e['name'] for e in st['exports']], st['exports'])
+# two recordings in one export (a short test, then the real one after an update), like Mahabub's 2026-12-21 export
+sm = dl.Summary()
+T0 = 1797600000
+for r in [
+    {'t': T0, 'src': 'devlog', 'cmd': 'start', 'kind': 'start', 'unisense': '1.33.1', 'opnsense': '26.7.11', 'python': '3.13', 'system': 'FreeBSD'},
+    {'t': T0 + 60, 'src': 'devlog', 'cmd': 'stop', 'kind': 'stop'},
+    {'t': T0 + 72000, 'src': 'devlog', 'cmd': 'start', 'kind': 'start', 'unisense': '1.37.0', 'opnsense': '26.7.11p3', 'python': '3.13', 'system': 'FreeBSD'},
+    {'t': T0 + 72100, 'src': 'browser', 'kind': 'client', 'type': 'api', 'url': '/api/x/top', 'status': 0, 'ms': 4200, 'page': '/ui/a'},
+    {'t': T0 + 72110, 'src': 'browser', 'kind': 'client', 'type': 'api', 'url': '/api/x/top', 'status': 500, 'ms': 30, 'page': '/ui/a'},
+    {'t': T0 + 72000 + 79200, 'src': 'devlog', 'cmd': 'stop', 'kind': 'stop'}]:
+    sm.add(r)
+txt = sm.text()
+sm2 = dl.Summary()      # a recording that ran out (no stop event), then another one a day later
+for r in [{'t': T0, 'src': 'devlog', 'cmd': 'start', 'kind': 'start', 'unisense': '1.38.0', 'hours': 1},
+          {'t': T0 + 86400, 'src': 'devlog', 'cmd': 'start', 'kind': 'start', 'unisense': '1.38.0', 'hours': 6},
+          {'t': T0 + 86400 + 1800, 'src': 'devlog', 'cmd': 'stop', 'kind': 'stop'}]:
+    sm2.add(r)
+t('summary: a recording that ran out counts its hours, not the gap to the next one',
+  '1.5 h recorded in 2 recordings' in sm2.text().splitlines()[1], sm2.text().splitlines()[1])
+t('summary: the version now running, and the earlier one named', 'UniSense 1.37.0' in txt and 'OPNsense 26.7.11p3' in txt and
+  '1.33.1' in txt.split('Versions:')[1].splitlines()[0] and txt.index('1.37.0') < txt.index('1.33.1'), txt[:400])
+t('summary: the time actually recorded (2 recordings, 22.0 h), not the span between them',
+  '22.0 h recorded in 2 recordings' in txt.splitlines()[1], txt.splitlines()[1])
+api = [l for l in txt.splitlines() if '/api/x/top' in l][0]
+t('summary: a request with no answer (the page was left) is counted apart from a failed one',
+  '1 failed' in api and '1 no answer' in api, api)
 t('summary from an exported file (for whoever reads it)', 'UniSense dev log summary' in
   subprocess.run([sys.executable, os.path.join(TOOLS, 'devlog.py'), 'summary', os.path.join(dl.EXPORTS, st['exports'][0]['name'])],
                  capture_output=True, text=True).stdout)

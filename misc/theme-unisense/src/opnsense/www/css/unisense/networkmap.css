@@ -1327,3 +1327,15 @@
 .usn-p-dnsblk.is-blocked { color: var(--us-crit, #f0383b); }
 .usn-p-dnslink { margin-left: 6px; font-size: 12px; white-space: nowrap; }
 .usn-p-dnslink .fa { font-size: 10px; }
+
+/* Arrange (1.38): a light grid, and devices that can be picked up */
+.usn-topo.is-arranging .usn-world {
+    background-image: radial-gradient(circle, color-mix(in srgb, var(--usn-text-3) 45%, transparent) 1px, transparent 1.2px);
+    background-size: 20px 20px;
+}
+.usn-topo.is-arranging .usn-tile { cursor: grab; }
+.usn-topo.is-moving, .usn-topo.is-moving .usn-tile { cursor: grabbing; }
+.usn-tile.is-moving { z-index: 5; box-shadow: 0 10px 28px rgba(0, 0, 0, .35); transition: none !important; }
+.usn-topo.is-moving .usn-tile, .usn-topo.is-moving .usn-group-head { transition: none !important; }
+.usn-arrange-btn.is-on { color: #fff; }
+.usn-tools [hidden] { display: none !important; }    /* a .btn would show through the hidden attribute */

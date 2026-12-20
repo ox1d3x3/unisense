@@ -35,6 +35,14 @@ or email.
 Plugin Changelog
 ================
 
+1.38.0
+
+* Network Map: Arrange, to move devices yourself (saved on the firewall)
+* Shield: Dismiss all alerts; lists download without holding up other jobs
+* Privacy: the summary reads Unbound's database directly (much lighter)
+* Dev logs: the summary shows the time actually recorded and the current
+  version; requests left unanswered when a page closes are not failures
+
 1.37.0
 
 * Shield: Q-Feeds and CrowdSec switches (through their own APIs), and a
