@@ -639,7 +639,7 @@
             (d.provider === 'unbound' ? stat('fa-list-check', t('listed', 'Domains on block lists'), num(d.listed), levelName(s.level), 'is-list') :
                 d.provider === 'pihole' ? stat('fa-list-check', t('listed', 'Domains on block lists'), num(d.listed || 0), d.protection ? t('blockingOn', 'blocking on') : t('blockingOff', 'blocking OFF'),
                     d.protection ? 'is-list' : 'is-alert') :
-                stat('fa-gauge-high', t('speed', 'Average answer'), d.ms == null ? '–' : d.ms + ' ms', d.protection ? 'filtering on' : 'filtering OFF', d.protection ? 'is-list' : 'is-alert')) +
+                stat('fa-gauge-high', t('speed', 'Average answer'), d.ms === null || d.ms === undefined ? '–' : d.ms + ' ms', d.protection ? 'filtering on' : 'filtering OFF', d.protection ? 'is-list' : 'is-alert')) +
             stat('fa-laptop', t('topClient', 'Busiest device'), top ? (top.name || S.names[top.client] || top.client) : '–',
                 top ? num(top.count) + ' queries' : '', 'is-clear'));
         setHtml(q('sub'), isExt(d.provider) ? EXT[d.provider] + ' ' + esc(d.version || '') : 'Unbound DNS · updated every ' + (POLL_MS / 1000) + ' s');
