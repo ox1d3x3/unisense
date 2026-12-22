@@ -1970,8 +1970,9 @@ def main():
         t0 = time.time()
         pg.wait_for_function("document.querySelector('[data-usr-req=\"b1b2c3d4e5f6\"]').innerText.includes('declined')", timeout=2000)
         check(time.time() - t0 < 0.6, 'Decline shows at once on a slow firewall', round(time.time() - t0, 2))
-        pg.wait_for_timeout(3000)
         slow(False)
+        # the slow save's answer reloads the list (which closes any open menu): wait for it first
+        pg.wait_for_function("document.querySelector('#usr').innerText.includes('Declined.')", timeout=20000); pg.wait_for_timeout(800)
         pg.click('[data-usr-menu="a1b2c3d4e5f6"]'); pg.wait_for_timeout(200)
         check(pg.locator('[data-usr-approve="a1b2c3d4e5f6"]').count() == 4, 'Approve offers 1 hour, 24 hours, 1 month, always')
         pg.click('[data-usr-approve="a1b2c3d4e5f6"][data-dur="24h"]'); pg.wait_for_timeout(1200)
