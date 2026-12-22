@@ -280,6 +280,9 @@ def update_devices(st, seen, ts):
     for mac, ips in seen.items():
         d = devs.setdefault(mac, {'first': int(ts), 'ips': {}})
         d['last'] = int(ts)
+        if any('.' in ip for ip in ips):
+            # in ARP: really there now (an IPv6 neighbour entry can linger for up to a day after it left)
+            d['arp'] = int(ts)
         for ip in ips:
             d['ips'][ip] = int(ts)
     for mac in [m for m, d in devs.items() if not d['ips'] and ts - d.get('last', 0) > 30 * 86400]:
@@ -664,6 +667,17 @@ def cmd_tables():
     return out({'ok': True, 'blocked': addresses(st, cfg['blocked'])})
 
 
+def cmd_seen(macs):
+    """when the given devices were last seen in ARP (the Network Map asks for the ones it forgot)"""
+    want = set()
+    for m in str(macs or '').split(','):
+        m = m.strip().lower().replace('-', ':')
+        if MAC_RE.match(m):
+            want.add(m)
+    devs = load_state().get('devices', {})
+    return out({'ok': True, 'seen': {m: int(devs[m].get('arp', 0)) for m in sorted(want) if m in devs}})
+
+
 def cmd_status():
     cfg = settings()
     st = load_state()
@@ -718,6 +732,8 @@ def main(argv):
         return tick()
     if cmd == 'status':
         return cmd_status()
+    if cmd == 'seen':
+        return cmd_seen(sys.argv[2] if len(sys.argv) > 2 else '')
     if cmd == 'tables':
         return cmd_tables()
     if cmd == 'ack':

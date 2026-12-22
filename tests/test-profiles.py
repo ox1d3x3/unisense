@@ -607,6 +607,23 @@ def run(work):
     with contextlib.redirect_stdout(buf):
         P.cmd_status()
     s = json.loads(buf.getvalue())
+    # last seen, for forgotten devices (the Network Map asks only for those)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        P.cmd_seen(KID + ',' + KID2.upper().replace(':', '-') + ',00:00:5e:00:53:99,junk')
+    sn = json.loads(buf.getvalue())
+    t('seen: when each asked-for device was last seen (MACs normalised, unknown ones left out, junk ignored)',
+      sn['ok'] and set(sn['seen']) == {KID, KID2} and sn['seen'][KID] == state()['devices'][KID]['arp'], sn)
+    # gone from ARP, but its IPv6 neighbour entry lingers (FreeBSD keeps a stale one up to a day): not seen
+    before = sn['seen'][KID]
+    (pf / 'arp.out').write_text('\n'.join(l for l in ARP1.splitlines() if KID not in l) + '\n')
+    (pf / 'ndp.out').write_text(NDP1)
+    tick(before + 3600, cfg_path.read_text())
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        P.cmd_seen(KID)
+    t('seen counts ARP only: a lingering IPv6 neighbour entry does not make a device "seen"',
+      json.loads(buf.getvalue())['seen'][KID] == before and state()['devices'][KID]['last'] > before, (buf.getvalue(), before))
     t('status: profiles, devices with names, channels', s['ok'] and s['profiles'][0]['state'] == 'on' and
       s['devices'][KID]['name'] == 'Kid tablet' and s['channels'] == ['email', 'ntfy'], s)
     srv.shutdown()

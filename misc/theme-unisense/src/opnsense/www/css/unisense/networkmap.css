@@ -1339,3 +1339,9 @@
 .usn-topo.is-moving .usn-tile, .usn-topo.is-moving .usn-group-head { transition: none !important; }
 .usn-arrange-btn.is-on { color: #fff; }
 .usn-tools [hidden] { display: none !important; }    /* a .btn would show through the hidden attribute */
+
+/* the same name on two devices (1.39) */
+.usn-twins { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--usn-accent) 10%, transparent);
+    font-size: 12.5px; line-height: 1.45; color: var(--usn-text-2); }
+.usn-twins .fa { color: var(--usn-accent); margin-right: 4px; }
+.usn-twin-mark { margin-left: 6px; font-size: 11px; color: var(--usn-text-3); flex: none; }

@@ -292,6 +292,10 @@ while True:
                            env=dict(os.environ, UNISENSE_DB=sys.argv[2], UNISENSE_CONFIG='/conf/config.xml',
                                     UNISENSE_DEVLOG_CHUNK='1000000'))   # 1 MB pieces: a download takes several
         c.sendall(r.stdout + b'\0\0\0')
+    elif cmd == 'unisense trafficmap rates':
+        c.sendall(b'{"ok": true, "interval": 4.0, "rates": {"10.10.0.20": [2800000, 4800]}}' + b'\0\0\0')
+    elif cmd.startswith('unisense profiles seen'):
+        c.sendall(b'{"ok": true, "seen": {"aa:bb:cc:dd:ee:77": 2000000000}}' + b'\0\0\0')
     elif cmd.startswith('unisense privacy lists'):
         c.sendall(b'{"ok": true, "lists": [{"code": "hgz003", "url": "https://x/pro.txt"}, '
                   b'{"code": "custom1", "url": "https://lists.example/mine.txt"}]}' + b'\0\0\0')
@@ -402,6 +406,33 @@ sh_ set countries "" >/dev/null
 t "no countries: country rules off (the paused and blocked device rules stay)" '[ "$("$PHP" "$SETUPSHIELD" 2>&1 | grep -o "\"enabled\":true" | wc -l)" -eq 3 ]'
 sh_ set countries CN >/dev/null
 "$PHP" "$SETUPSHIELD" sync >/dev/null 2>&1
+
+echo "Network Map: forgotten devices with when they were last seen (configd stand-in)"
+cat > "$S/seen.php" <<'PHP'
+<?php
+ini_set('display_errors', 'stderr');
+require_once('script/load_phalcon.php');
+$c = new \OPNsense\Unisense\Api\NetworkmapController();
+$m = new \OPNsense\Unisense\NetworkMap();
+$m->setNodes(['forgotten' => $argv[1]]);
+$m->serializeToConfig();
+\OPNsense\Core\Config::getInstance()->save();
+$f = new ReflectionMethod($c, 'forgottenWith');
+$f->setAccessible(true);
+echo json_encode($f->invoke($c, !empty($argv[2]))), "\n";
+PHP
+: > "$S/configd.log"
+out="$(cd /usr/local/opnsense/mvc && "$PHP" "$S/seen.php" 'aa:bb:cc:dd:ee:77@1000,aa:bb:cc:dd:ee:78@1000' 2>&1)" || true
+t "not asked (an ordinary refresh): no configd call, no last-seen" '! grep -q "profiles seen" "$S/configd.log" && printf "%s\n" "$out" | grep -qF "\"seen\":0"' show
+: > "$S/configd.log"
+out="$(cd /usr/local/opnsense/mvc && "$PHP" "$S/seen.php" 'aa:bb:cc:dd:ee:77@1000,aa:bb:cc:dd:ee:78@1000' ask 2>&1)" || true
+t "forgotten devices come with when each was last seen (one configd call)" 'printf "%s\n" "$out" | grep -qF "{\"mac\":\"aa:bb:cc:dd:ee:77\",\"t\":1000,\"seen\":2000000000}" && printf "%s\n" "$out" | grep -qF "{\"mac\":\"aa:bb:cc:dd:ee:78\",\"t\":1000,\"seen\":0}" && [ "$(grep -c "^unisense profiles seen" "$S/configd.log")" = 1 ]' show
+: > "$S/configd.log"
+out="$(cd /usr/local/opnsense/mvc && "$PHP" "$S/seen.php" '' ask 2>&1)" || true
+t "nothing forgotten: no configd call at all" 'printf "%s\n" "$out" | grep -qx "{\"forgotten\":\[\]}" && ! grep -q "profiles seen" "$S/configd.log"' show
+
+out="$(cd /usr/local/opnsense/mvc && "$PHP" -r 'require_once("script/load_phalcon.php"); echo json_encode((new \OPNsense\Unisense\Api\NetworkmapController())->ratesAction());' 2>&1)" || true
+t "live speeds per device come from UniSense's own reader through configd" 'printf "%s\n" "$out" | grep -qF "\"rates\":{\"10.10.0.20\":[2800000,4800]}"' show
 
 echo "Shield API controller (real models, configd stand-in)"
 cat > "$S/api.php" <<'PHP'

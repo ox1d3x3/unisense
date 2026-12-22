@@ -35,6 +35,15 @@ or email.
 Plugin Changelog
 ================
 
+1.39.0
+
+* Network Map: live speeds from pf's connection counters (much lighter
+  than core's packet sampler, and they include traffic between networks)
+* Network Map: a hint when two devices share a name (a PC's Wi-Fi and
+  Ethernet)
+* Network Map: a forgotten device that connects while the map is closed
+  comes back
+
 1.38.0
 
 * Network Map: Arrange, to move devices yourself (saved on the firewall)

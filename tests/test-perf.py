@@ -162,6 +162,11 @@ def main():
         measure("import trafficmap as tm\ntm.cmd_sample()", env)   # first: baseline
         secs, mb, out = measure("import trafficmap as tm\ntm.cmd_sample()", env)
         budget('%dk connections' % (n // 1000), secs, mb, max_s, max_mb, out)
+        # the Network Map's live speeds (1.39): polled every 4 s while the map is open
+        renv = dict(env, UNISENSE_RATES_CACHE=str(work / ('rates-%d.json' % n)))
+        measure("import trafficmap as tm\ntm.cmd_rates()", renv)            # first: its counters
+        secs, mb, out = measure("import trafficmap as tm\ntm.cmd_rates()", renv)
+        budget('%dk connections: live speeds per device' % (n // 1000), secs, mb, max_s / 2, max_mb, out)
 
     print('Shield: reading a busy minute of the firewall log (every minute)')
     spec = importlib.util.spec_from_file_location('tst', str(ROOT / 'tests/test-shield.py'))

@@ -10,7 +10,8 @@
  *   /api/kea/leases4/search                    hostnames (Kea, optional)
  *   /api/dnsmasq/leases/search                 hostnames (Dnsmasq, optional)
  *   /api/dhcpv4/leases/search_lease            hostnames (ISC DHCP, optional)
- *   /api/diagnostics/traffic/top/<ifs>         live per-host traffic (optional)
+ *   /api/unisense/networkmap/rates             live speed per device (pf counters)
+ *   /api/diagnostics/traffic/top/<ifs>         live per-host traffic (only if the above fails)
  *   /api/unisense/networkmap/*                 custom device names and icons
  *
  * Optional sources are read with fetch() so a missing service or plugin never
@@ -230,6 +231,10 @@
     }
 
     /* -------------------------------------------------------------- state */
+    /* a forgotten device counts as back when the every-minute job saw it this long after it was
+       forgotten: longer than an ARP entry outlives a device that just left (20 minutes on FreeBSD) */
+    var BACK_AFTER = 22 * 60;
+
     var S = {
         interfaces: [],     // assigned, enabled interfaces
         gateways: [],
@@ -332,7 +337,7 @@
             fetchJson('/api/unisense/profiles/blocked'),
             fetchJson('/api/unisense/networkmap/ports'),
             fetchJson('/api/unisense/networkmap/usage', 30000),
-            fetchJson('/api/unisense/networkmap/forgotten'),
+            fetchJson('/api/unisense/networkmap/forgotten' + ((S.loads = (S.loads || 0) + 1) % 10 === 1 ? '?seen=1' : '')),
             fetchJson('/api/unisense/networkmap/layout')
         ]).then(function (res) {
             /* the saved arrangement; never over moves not saved yet */
@@ -484,7 +489,12 @@
                 var fg = {};
                 res[11].forgotten.forEach(function (x) {
                     var m = normMac(x && x.mac);
-                    if (m && !(m in S.unforgetting)) {
+                    if (!m || m in S.unforgetting) {
+                        return;
+                    }
+                    if ((+x.seen || 0) > (+x.t || 0) + BACK_AFTER) {
+                        cameBack(m);           // it connected again while the map was closed
+                    } else {
                         fg[m] = +x.t || 0;
                     }
                 });
@@ -596,7 +606,54 @@
             return;
         }
         trafficBusy = true;
-        fetchJson('/api/diagnostics/traffic/top/' + ids.map(encodeURIComponent).join(','), 30000).then(function (data) {
+        var again = 4000;
+        liveRates(ids).then(function (rates) {
+            if (rates === null) {
+                again = 1200;           // a first reading: nothing to compare with yet; keep what is shown
+                return;
+            }
+            S.rates = rates;
+            updateRates();
+            pulseLive();
+        }).then(function () {
+            trafficBusy = false;
+            if (S.live) {
+                trafficTimer = setTimeout(pollTraffic, again);
+            }
+        });
+    }
+
+    /* live speeds per address {in, out} (bits/s; in = download). UniSense's own reader of pf's
+       connection counters, about 0.2 s; core's iftop sampler (4 s a time) only when that fails */
+    function liveRates(ids) {
+        if (S.ownRates === false) {
+            return coreRates(ids);
+        }
+        return fetchJson('/api/unisense/networkmap/rates', 15000).then(function (d) {
+            if (!d || !d.ok || !d.rates || typeof d.rates !== 'object') {
+                S.ownRates = (S.ownRates || 0) - 1;
+                if (S.ownRates <= -3) {
+                    S.ownRates = false;    // three misses in a row: core's sampler for this visit
+                }
+                return coreRates(ids);
+            }
+            S.ownRates = 1;
+            if (!d.interval) {
+                return null;
+            }
+            var rates = {};
+            Object.keys(d.rates).forEach(function (ip) {
+                var v = d.rates[ip];
+                if (Array.isArray(v)) {
+                    rates[ip] = { in: +v[0] || 0, out: +v[1] || 0 };
+                }
+            });
+            return rates;
+        });
+    }
+
+    function coreRates(ids) {
+        return fetchJson('/api/diagnostics/traffic/top/' + ids.map(encodeURIComponent).join(','), 30000).then(function (data) {
             var rates = {};
             if (data && typeof data === 'object') {
                 Object.keys(data).forEach(function (intf) {
@@ -611,14 +668,7 @@
                     });
                 });
             }
-            S.rates = rates;
-            updateRates();
-            pulseLive();
-        }).then(function () {
-            trafficBusy = false;
-            if (S.live) {
-                trafficTimer = setTimeout(pollTraffic, 4000);
-            }
+            return rates;
         });
     }
 
@@ -1326,6 +1376,8 @@
             netName = ifc ? ifc.name : t('upstream', 'Other');
         }
         var meta = [netName, d.ips[0] || '', d.vendor || ''].filter(Boolean).map(esc).join(' · ');
+        var tw = sameName(d);
+        var twin = tw.length ? t('twinSame', 'Same name as') + ' ' + tw.map(label).join(', ') : '';
         return '<div class="usn-tile' + (d.online ? '' : ' is-offline') + (blocked ? ' is-blocked' : '') +
             (d.mac in S.pending ? ' is-pending' : '') + (S.selected === d.mac ? ' is-selected' : '') + animClass(d.mac) +
             '" data-mac="' + esc(d.mac) + '" data-usn-up="' + esc(up || '') + '"' + (pos ? ' style="' + pos + '"' : '') +
@@ -1338,6 +1390,7 @@
             (d.online && !blocked ? '<span class="usn-ripple" aria-hidden="true"></span>' : '') +
             '<span class="usn-dot' + (d.online && !blocked ? ' is-on' : '') + '"></span></span>' +
             (blocked ? '<span class="usn-blocked-tag"><i class="fa fa-lock" aria-hidden="true"></i>' + esc(t('blocked', 'Blocked')) + '</span>' : '') +
+            (twin ? '<i class="fa fa-clone usn-twin-mark" role="img" aria-label="' + esc(twin) + '" title="' + esc(twin) + '"></i>' : '') +
             '</span>' +
             '<span class="usn-tile-meta">' + (blocked ? esc(d.ips[0] || d.mac) : (meta || esc(d.mac))) + '</span></span>' +
             '<span class="usn-tile-rate"></span>' + lockButton(d, blocked) + (fold || '') +
@@ -3154,7 +3207,64 @@
                     esc(t('viaNetwork', 'Directly to') + ' ' + (net ? net.name : t('network', 'the network')))],
                 [t('port', 'Firewall port'), portText(mac)],
                 [t('throughThis', 'Through this'), (S.kids[mac] || []).length ? String(countUnder(mac)) + ' ' + esc(t('devices', 'devices').toLowerCase()) : '&mdash;']
-            ]) + forgetCard(d);
+            ]) + twinsRow(d) + forgetCard(d);
+    }
+
+    /* ------------------------------------------------ the same name on two devices
+     * A computer with Ethernet and Wi-Fi gives the same hostname on both, so it shows as two
+     * devices. Only a hint: blocks, profiles and the layout stay per MAC. Generic names
+     * ("iPhone", "android", "*") prove nothing and never match.
+     */
+    var GENERIC_HOSTS = /^(|\*|localhost|unknown|none|android|android-[0-9a-f]+|iphone|ipad|ipod|macbook|macbook-air|macbook-pro|imac|galaxy|phone|tablet|laptop|desktop|pc|computer|host|client|device|raspberrypi|ubuntu|debian|espressif|esp[-_]?[0-9a-f]*|wlan0|eth0|dhcp|amazon|echo|chromecast|google-home|tv|smarttv)$/;
+
+    function nameKey(name) {
+        var h = String(name || '').trim().toLowerCase().replace(/\.$/, '').split('.')[0];
+        return GENERIC_HOSTS.test(h) || !/[a-z]/.test(h) ? '' : h;
+    }
+
+    /* a MAC the device made up for one network (phones' "private Wi-Fi address"): second hex digit 2, 6, A or E */
+    function privateMac(mac) {
+        return /^.[26ae]/i.test(String(mac || ''));
+    }
+
+    var nameIdx = { of: null, by: {} };     /* name -> MACs, built once per set of devices */
+
+    function sameName(d, devices) {
+        var k = nameKey(d && d.hostname);
+        if (!k) {
+            return [];
+        }
+        devices = devices || S.devices;
+        if (nameIdx.of !== devices) {
+            nameIdx = { of: devices, by: {} };
+            Object.keys(devices).forEach(function (m) {
+                var x = nameKey(devices[m].hostname);
+                if (x) {
+                    (nameIdx.by[x] = nameIdx.by[x] || []).push(m);
+                }
+            });
+        }
+        return (nameIdx.by[k] || []).filter(function (m) {
+            var o = devices[m];
+            /* two phones of one model share a name: two private addresses online at once are two devices */
+            return m !== d.mac && o && !(d.online && o.online && privateMac(d.mac) && privateMac(m));
+        }).map(function (m) { return devices[m]; });
+    }
+
+    function twinsRow(d) {
+        var tw = sameName(d);
+        if (!tw.length) {
+            return '';
+        }
+        var links = tw.map(function (o) {
+            var how = [o.online ? t('online', 'Online').toLowerCase() : t('offline', 'Offline').toLowerCase(), o.ips[0] || ''].filter(Boolean).join(', ');
+            return '<a href="#" data-usn-goto="' + esc(o.mac) + '">' + esc(label(o)) + '</a> <small>(' + esc(how) + ')</small>';
+        }).join(', ');
+        var why = privateMac(d.mac) || tw.some(function (o) { return privateMac(o.mac); }) ?
+            t('twinPrivate', 'probably the same device on a private Wi-Fi address (phones make up a new one per network)') :
+            t('twinAdapter', 'probably the same computer\'s other network adapter (Wi-Fi and Ethernet)');
+        return '<p class="usn-twins" data-usn="twins"><i class="fa fa-clone" aria-hidden="true"></i> ' +
+            esc(t('twinSame', 'Same name as')) + ' ' + links + ': ' + esc(why) + '.</p>';
     }
 
     /* "Forget this device": for an offline device the user knows is gone (a visitor's phone) */
@@ -3885,5 +3995,5 @@
     }
 
     /* exposed for tests */
-    window.UniSenseNetworkMap = { guessIcon: guessIcon, inSubnet: inSubnet, state: S };
+    window.UniSenseNetworkMap = { guessIcon: guessIcon, inSubnet: inSubnet, state: S, sameName: sameName, privateMac: privateMac };
 })();

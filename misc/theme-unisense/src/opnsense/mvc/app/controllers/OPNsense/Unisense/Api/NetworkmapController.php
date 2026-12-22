@@ -69,6 +69,16 @@ class NetworkmapController extends ApiMutableModelControllerBase
         return is_array($out) ? $out : ['ok' => false, 'devices' => []];
     }
 
+    /**
+     * live speed per device {rates: {address: [in_bps, out_bps]}} from pf's connection counters:
+     * a fraction of core's traffic/top (iftop sampling every interface for 2 s, plus reverse DNS)
+     */
+    public function ratesAction()
+    {
+        $out = json_decode(trim((new Backend())->configdRun('unisense trafficmap rates')), true);
+        return is_array($out) && isset($out['rates']) ? $out : ['ok' => false, 'rates' => (object)[]];
+    }
+
     public function getDeviceAction($uuid = null)
     {
         return $this->getBase('device', 'devices.device', $uuid);
@@ -335,12 +345,31 @@ class NetworkmapController extends ApiMutableModelControllerBase
         return $v;
     }
 
-    /** GET: the forgotten devices [{mac, t}] */
+    /**
+     * GET: the forgotten devices [{mac, t, seen}]: seen = when the every-minute job last saw it
+     * (0: not since it was remembered), so the page can tell one that came back while it was closed
+     */
     public function forgottenAction()
     {
+        return $this->forgottenWith($this->request->get('seen') === '1');
+    }
+
+    private function forgottenWith($askSeen)
+    {
+        $list = $this->forgottenList();
+        $seen = [];
+        // only when asked (?seen=1: the map asks when it opens, then every tenth refresh) and something
+        // is forgotten; 150 MACs a call keeps each message well under configd's 4 KB
+        $ask = $askSeen ? array_keys($list) : [];
+        foreach (array_chunk($ask, 150) as $part) {
+            $res = json_decode(trim((string)(new Backend())->configdpRun('unisense profiles seen', [implode(',', $part)])), true);
+            if (is_array($res) && isset($res['seen']) && is_array($res['seen'])) {
+                $seen += $res['seen'];
+            }
+        }
         $out = [];
-        foreach ($this->forgottenList() as $mac => $when) {
-            $out[] = ['mac' => $mac, 't' => $when];
+        foreach ($list as $mac => $when) {
+            $out[] = ['mac' => $mac, 't' => $when, 'seen' => (int)($seen[$mac] ?? 0)];
         }
         return ['forgotten' => $out];
     }

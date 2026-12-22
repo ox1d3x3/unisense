@@ -217,6 +217,7 @@ LABELS = {   # two devices drawn under the access point they connect through
 }
 FORGOTTEN = {}   # mac -> when (Network Map: devices the user forgot)
 LAYOUT = {}      # mac -> [dx, dy] (Network Map: devices moved by hand)
+SEEN = {}        # mac -> when the every-minute job last saw it (tests set it through /__arp)
 PORTS = {   # a four-port box: WAN, the LAN with its VLANs, a homelab port, the access point's port
     'ports': [
         {'name': 'igc0', 'mac': '00:0d:b9:aa:00:00', 'up': True, 'speed': '1000baseT', 'carries': ['igc0']},
@@ -463,6 +464,8 @@ class Handler(SimpleHTTPRequestHandler):
     ADDONS = {'qfeeds': {'installed': True, 'key': True, 'dns': False}, 'crowdsec': {'installed': True, 'bouncer': True, 'agent': True},
               'deny': False, 'slow': False, 'calls': []}
 
+    RATES = {'fail': False, 'calls': 0, 'top': 0}
+
     def addon_api(self, path):
         A = Handler.ADDONS
         body = self.sh_body()
@@ -554,6 +557,7 @@ class Handler(SimpleHTTPRequestHandler):
                 k: {'inbytes': random.randint(200000, 6000000), 'outbytes': random.randint(50000, 1500000)}
                 for k in IFACES}})
         if path.startswith('/api/diagnostics/traffic/top/'):
+            Handler.RATES['top'] += 1
             ips = {'lan': ['192.168.1.20', '192.168.1.10', '192.168.1.31', '192.168.1.42'],
                    'opt1': ['192.168.20.15']}
             out = {}
@@ -607,10 +611,19 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(PORTS)
         if name == 'search_device':
             return self._json(grid([dict(uuid=u, **v) for u, v in sorted(LABELS.items())]))
-        if name == 'forgotten':
-            return self._json({'forgotten': [{'mac': m, 't': w} for m, w in sorted(FORGOTTEN.items())]})
+        if name == 'forgotten':      # last seen only when asked (?seen=1), like the controller
+            ask = 'seen=1' in urlparse(self.path).query
+            return self._json({'forgotten': [{'mac': m, 't': w, 'seen': SEEN.get(m, 0) if ask else 0}
+                                             for m, w in sorted(FORGOTTEN.items())]})
         if name == 'layout':
             return self._json({'layout': LAYOUT})
+        if name == 'rates':        # trafficmap.py rates; tests make it fail through /__rates
+            Handler.RATES['calls'] += 1
+            if Handler.RATES['fail']:
+                return self._json({'ok': False, 'rates': {}})
+            ips = ['192.168.1.20', '192.168.1.10', '192.168.1.31', '192.168.1.42', '192.168.20.15']
+            return self._json({'ok': True, 'interval': 4.0, 'rates': {
+                ip: [random.randint(20000, 90000000), random.randint(10000, 9000000)] for ip in ips if random.random() < 0.6}})
         if self.command != 'POST':
             return self._json({'errorMessage': 'POST required'}, 405)
         if name in ('add_device', 'set_device'):
@@ -1377,6 +1390,13 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == '/__slow':           # tests: answer saves like a busy firewall (2.5 s)
             Handler.SLOW['on'] = self.body == b'1'
             return self._json({'ok': True})
+        if self.path == '/__rates':          # tests: {"fail": true} makes UniSense's speed reader fail
+            req = json.loads(self.body.decode() or '{}')
+            if 'fail' in req:
+                Handler.RATES['fail'] = bool(req['fail'])
+            if req.get('reset'):
+                Handler.RATES.update(calls=0, top=0)
+            return self._json(dict(Handler.RATES))
         if self.path == '/__layout':         # tests: what the page saved as its arrangement
             return self._json({'layout': LAYOUT})
         if self.path == '/__shield':         # tests: {"undismiss": 1} brings every dismissed alert back
@@ -1403,7 +1423,9 @@ class Handler(SimpleHTTPRequestHandler):
                                  'manufacturer': '', 'hostname': ''}, **req['add']))
             if req.get('del'):
                 arp[:] = [a for a in arp if a['mac'] != req['del']]
-            return self._json({'ok': True, 'forgotten': sorted(FORGOTTEN)})
+            for m, ago in (req.get('seen') or {}).items():    # seen N seconds after it was forgotten
+                SEEN[m] = FORGOTTEN.get(m, int(time.time())) + int(ago)
+            return self._json({'ok': True, 'forgotten': sorted(FORGOTTEN), 'times': dict(FORGOTTEN)})
         if self.path == '/__update':         # tests: back to "an update is available"
             UPDATE.update(phase='idle', t=0, auto=True)
             return self._json({'ok': True})

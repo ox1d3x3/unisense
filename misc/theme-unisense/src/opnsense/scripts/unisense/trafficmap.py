@@ -5,6 +5,7 @@
     trafficmap.py update [--force]   download + compile the IP databases
     trafficmap.py flows              live traffic per country / network (JSON)
     trafficmap.py status             database status (JSON)
+    trafficmap.py rates              live speed per device for the Network Map (JSON)
 
     Databases (in /var/db/unisense, about 40 MB):
       * iptoasn.com "ip2asn-combined" (public domain): network (AS) number,
@@ -52,6 +53,8 @@ HISTORY_FLUSH = int(os.environ.get('UNISENSE_HISTORY_FLUSH', '60'))  # seconds b
 HISTORY_KEEP = 90 * 86400   # forget countries not seen for 90 days
 DEVICES_FILE = os.environ.get('UNISENSE_DEVICES', os.path.join(DB_DIR, 'devices-usage.json'))
 DEVICES_KEEP = 180 * 86400  # forget devices not seen for 180 days
+# the Network Map's live speeds: counters of its own (the Traffic Map's history is never advanced from here)
+RATES_CACHE = os.environ.get('UNISENSE_RATES_CACHE', '/tmp/unisense-rates.json')
 
 # record layouts (big-endian, so byte order == numeric order)
 GEO4 = struct.Struct('>II2s')            # start, end, country
@@ -562,6 +565,101 @@ def snapshot():
     return now, dt, valid, countries, totals, own, look
 
 
+# ---------------------------------------------------- live speed per device (Network Map)
+def parse_device_states(text, own):
+    """
+    -> {key: [src_to_dst_bytes, dst_to_src_bytes, src_device, dst_device]}, one per connection.
+    Unlike parse_states() this keeps traffic between your own networks too (a PC copying from the
+    NAS on another network), crediting both ends; a device is any address that is not the
+    firewall's own and not on the Internet side of the connection. The firewall's own traffic
+    counts for no device.
+    """
+    conns = {}
+    rec = None
+    for line in text.split('\n'):
+        if not line:
+            continue
+        if not line.startswith(' '):
+            parts = line.split()
+            rec = None
+            if len(parts) < 6 or parts[-3] not in ('->', '<-'):
+                continue
+            proto = parts[1]
+            left, right = parts[2], parts[-2]
+            nat = parts[3][1:-1] if parts[3].startswith('(') else None
+            src, dst = (left, right) if parts[-3] == '->' else (right, left)
+            if nat and parts[-3] == '->':
+                src = nat                    # the WAN-side state of an outbound NAT: its real client
+            src_a, dst_a = split_addr(src)[0], split_addr(dst)[0]
+            if is_remote(dst_a, own):
+                devs = (src_a if src_a not in own else None, None)
+            elif is_remote(src_a, own):
+                devs = (None, dst_a if dst_a not in own else None)
+            else:
+                devs = (src_a if src_a not in own else None, dst_a if dst_a not in own else None)
+            if devs == (None, None):
+                continue
+            rec = {'key': '%s|%s|%s' % (proto, src, dst), 'devs': devs}
+        elif rec is not None and line.lstrip().startswith('age '):
+            m = re.search(r'(\d+):(\d+) bytes', line)
+            if m:
+                b0, b1 = int(m.group(1)), int(m.group(2))
+                a = re.search(r'age (\d+):(\d+):(\d+)', line)
+                age = int(a.group(1)) * 3600 + int(a.group(2)) * 60 + int(a.group(3)) if a else 1 << 30
+                prev = conns.get(rec['key'])
+                # a connection pf keeps on two interfaces (routed between networks, or NAT): count it once
+                if prev is None or b0 + b1 > prev[0] + prev[1]:
+                    conns[rec['key']] = [b0, b1, rec['devs'][0], rec['devs'][1], age]
+            rec = None
+    return conns
+
+
+def cmd_rates():
+    """{rates: {address: [in_bps, out_bps]}}: in = towards the device (download), out = from it"""
+    with Locked():
+        now = time.time()
+        conns = parse_device_states(read_states(), local_addresses())
+        prev = load_json(RATES_CACHE, {})
+        dt = now - prev.get('ts', 0) if prev.get('ts') else 0
+        last = prev.get('r', {})
+        if 0 < dt <= 0.5 and now - prev.get('rts', 0) < 30:
+            # two pages a moment apart: too short to measure; the last speeds, and the counters kept
+            print(json.dumps({'ok': True, 'ts': int(now), 'interval': round(now - prev['rts'] + prev.get('iv', 0), 2),
+                              'rates': last}, separators=(',', ':')))
+            return 0
+        rates = {}
+        if 0.5 < dt < 120:
+            old = prev.get('c', {})
+            for key, (b0, b1, sdev, ddev, age) in conns.items():
+                p = old.get(key)
+                if p is None or b0 < p[0] or b1 < p[1]:
+                    # not in the last reading (or a reused one): if it started since, all its bytes
+                    # are from this interval; an older one simply wasn't seen and isn't guessed at
+                    if age > dt + 1:
+                        continue
+                    p = [0, 0]
+                d0, d1 = (b0 - p[0]) * 8.0 / dt, (b1 - p[1]) * 8.0 / dt
+                if not (d0 or d1):
+                    continue
+                if sdev:
+                    r = rates.setdefault(sdev, [0.0, 0.0])
+                    r[0] += d1
+                    r[1] += d0
+                if ddev:
+                    r = rates.setdefault(ddev, [0.0, 0.0])
+                    r[0] += d0
+                    r[1] += d1
+        rates = {a: [round(v[0]), round(v[1])] for a, v in rates.items()}
+        try:
+            write_atomic(RATES_CACHE, json.dumps({'ts': now, 'c': {k: v[:2] for k, v in conns.items()},
+                                                  'r': rates, 'rts': now, 'iv': round(dt, 2) if 0.5 < dt < 120 else 0}))
+        except OSError:
+            pass
+    print(json.dumps({'ok': True, 'ts': int(now), 'interval': round(dt, 2) if 0.5 < dt < 120 else 0, 'rates': rates},
+                     separators=(',', ':')))
+    return 0
+
+
 # ---------------------------------------------------- data per device
 def neighbours():
     """LAN address -> MAC, from the ARP and NDP tables"""
@@ -877,7 +975,9 @@ if __name__ == '__main__':
         sys.exit(cmd_conns(sys.argv[2] if len(sys.argv) > 2 else ''))
     elif cmd == 'devices':
         sys.exit(cmd_devices())
+    elif cmd == 'rates':
+        sys.exit(cmd_rates())
     elif cmd == 'status':
         sys.exit(cmd_status())
-    print('usage: trafficmap.py update [--force] | flows | conns CC | sample | history | reset | status')
+    print('usage: trafficmap.py update [--force] | flows | conns CC | sample | history | reset | rates | status')
     sys.exit(2)

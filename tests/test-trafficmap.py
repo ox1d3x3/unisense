@@ -171,6 +171,60 @@ def main():
     r = run(['update'], env)
     t('same month is not downloaded again', 'is current' in r.stdout, r.stdout)
 
+    print('live speeds per device, for the Network Map (1.39: instead of core\'s iftop sampling)')
+    local = lambda k: f"""all tcp 10.20.0.30:445 <- 10.10.0.20:52000       ESTABLISHED:ESTABLISHED
+   [1 + 1] wscale 8  [1 + 1] wscale 8
+   age 00:00:40, expires in 23:59:50, 5:5 pkts, {5000 * k}:{300000 * k} bytes, rule 98
+   id: 00000000655f4acb creatorid: 9dac8f5a
+all tcp 10.10.0.20:52000 -> 10.20.0.30:445       ESTABLISHED:ESTABLISHED
+   [1 + 1] wscale 8  [1 + 1] wscale 8
+   age 00:00:40, expires in 23:59:50, 5:5 pkts, {5000 * k}:{300000 * k} bytes, rule 3
+   id: 00000000655f4acc creatorid: 9dac8f5a
+"""
+    renv = dict(env, UNISENSE_RATES_CACHE=str(work / 'rates.json'))
+    sfile.write_text(states(1) + local(1))
+    r = run(['rates'], renv)
+    first = json.loads(r.stdout or '{}')
+    t('rates: the first call has nothing to compare with yet (no made-up speeds)', first.get('ok') and first.get('rates') == {},
+      r.stdout + r.stderr)
+    c = json.loads((work / 'rates.json').read_text())
+    c['ts'] -= 10
+    (work / 'rates.json').write_text(json.dumps(c))
+    fresh = """all tcp 1.0.0.1:443 <- 10.10.0.21:41000       ESTABLISHED:ESTABLISHED
+   [1 + 1] wscale 8  [1 + 1] wscale 8
+   age 00:00:05, expires in 23:59:50, 5:5 pkts, 2000:80000 bytes, rule 98
+   id: 00000000655f4acd creatorid: 9dac8f5a
+all tcp 1.0.0.2:443 <- 10.10.0.21:41001       ESTABLISHED:ESTABLISHED
+   [1 + 1] wscale 8  [1 + 1] wscale 8
+   age 01:00:00, expires in 23:59:50, 5:5 pkts, 9000000:9000000 bytes, rule 98
+   id: 00000000655f4ace creatorid: 9dac8f5a
+"""
+    sfile.write_text(states(2) + local(2) + fresh)
+    t0 = time.time()
+    r = run(['rates'], renv)
+    took = time.time() - t0
+    rt = json.loads(r.stdout or '{}').get('rates', {})
+    bps = lambda b: round(b * 8 / 10)
+    exp = {
+        '10.10.0.20': [bps(50000 + 300000), bps(1000 + 5000)],    # its download from the Internet and from the NAS network
+        '10.20.0.30': [bps(5000), bps(300000)],                    # the other end of that local transfer
+        '10.10.0.21': [bps(400 + 80000), bps(100 + 2000)],   # plus a download that started 5 s ago (all its bytes);
+                                                            # an hour-old one first seen now is not guessed at
+        '10.10.0.5': [bps(70000), bps(2000)],                      # a port forward: the Internet's upload is its download
+        '2403:5800:aaaa::20': [bps(6000), bps(200)],
+    }
+    near = lambda a, b: all(abs(x - y) <= max(2, y * 0.03) for x, y in zip(a, b))
+    t('rates: [in = download, out = upload] bits/s per device, NAT and both interface states counted once',
+      set(rt) == set(exp) and all(near(rt[k], v) for k, v in exp.items()), rt)
+    t('rates: the firewall\'s own traffic and a quiet connection count for no device',
+      '115.64.181.190' not in rt and rt.get('10.10.0.5', [0])[0] < bps(70000) * 1.1)
+    t('rates: one quick run (%.2f s)' % took, took < 2.0)
+    r = run(['rates'], renv)       # straight after: too short to measure, so the last speeds again
+    t('rates: two calls a moment apart (two open pages) repeat the last speeds instead of zeros',
+      json.loads(r.stdout or '{}').get('rates') == rt, r.stdout[:300])
+    t('rates: the Traffic Map\'s own counters are left alone', not (work / 'cache.json').exists() or
+      json.loads((work / 'cache.json').read_text()).get('ts') != c['ts'])
+
     print('lookups')
     sys.path.insert(0, str(SCRIPT.parent))
     wf = work / 'same.json'

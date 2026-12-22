@@ -552,6 +552,23 @@ def main():
         check(pg.locator('[data-mac="de:ad:be:ef:00:07"]').count() == 0, 'expired ARP entries are ignored')
         check(pg.locator('.usn-tile.is-offline').count() == 2, 'lease-only devices are shown as offline')
         pg.wait_for_function("document.querySelectorAll('.usn-tile-rate .usn-rate').length > 0", timeout=15000)
+        # 1.39: live speeds from UniSense's own reader of pf's counters, not core's 4 s iftop sampler
+        rates_hook = lambda body: json.loads(urllib.request.urlopen(urllib.request.Request(base.replace('/pages', '') + '/__rates',
+                                                                     data=json.dumps(body).encode())).read())
+        rates_hook({'reset': 1}); pg.wait_for_timeout(9000)
+        rh = rates_hook({})
+        check(rh['calls'] >= 2 and rh['top'] == 0, f'live speeds come from UniSense\'s pf reader; core\'s sampler is not called ({rh})')
+        rates_hook({'fail': True, 'reset': 1}); pg.wait_for_timeout(15000)
+        shown = True
+        try:     # the mock's traffic is random: wait for a reading with some
+            pg.wait_for_function("document.querySelectorAll('.usn-tile-rate .usn-rate').length > 0", timeout=12000)
+        except Exception:
+            shown = False
+        rh = rates_hook({'fail': False})
+        check(rh['top'] >= 1 and shown,
+              f'when that reader fails, core\'s sampler takes over (speeds still shown) ({rh})')
+        pg.reload(); pg.wait_for_selector('.usn-tile', timeout=15000)
+        pg.wait_for_function("document.querySelectorAll('.usn-tile-rate .usn-rate').length > 0", timeout=15000)
         check(True, 'live per-device traffic appears')
         heights = set()
         for _ in range(3):
@@ -772,6 +789,44 @@ def main():
         arp({'del': guest})
         pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(2500)
         check(pg.locator(f'[data-mac="{guest}"].is-offline').count() == 1, '…and when it leaves again it stays, as an ordinary offline device')
+        # 1.39: it came back while the map was closed (the every-minute job saw it), then left again
+        open_dev(guest); pg.click('[data-usn-act="forget"]'); pg.click('[data-usn-act="forget-yes"]'); pg.wait_for_timeout(900)
+        arp({'seen': {guest: 40 * 60}})
+        pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(2500)
+        check(pg.locator(f'[data-mac="{guest}"]').count() == 0, 'an ordinary refresh does not ask when devices were last seen')
+        arp({'seen': {guest: 10 * 60}})          # an ARP entry outliving it by 10 minutes: not a return
+        pg.reload(); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(2000)
+        check(pg.locator(f'[data-mac="{guest}"]').count() == 0 and guest in arp({})['forgotten'],
+              'seen 10 minutes after being forgotten (its ARP entry lingering): still forgotten')
+        arp({'seen': {guest: 40 * 60}})
+        pg.reload(); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(2500)
+        check(pg.locator(f'[data-mac="{guest}"].is-offline').count() == 1 and guest not in arp({})['forgotten'],
+              'seen 40 minutes later (it connected while the map was closed): back, though offline now')
+        # 1.39: two adapters, one name: a hint, never a merge
+        twins = pg.evaluate("""() => { const f = UniSenseNetworkMap.sameName;
+            const D = { 'aa:00:00:00:00:01': { mac: 'aa:00:00:00:00:01', hostname: 'Ox1d3x3', online: true, ips: ['10.10.0.2'] },
+                        '58:10:31:ec:1c:a9': { mac: '58:10:31:ec:1c:a9', hostname: 'ox1d3x3.lan.internal', online: false, ips: ['10.10.0.226'] },
+                        'da:00:00:00:00:03': { mac: 'da:00:00:00:00:03', hostname: 'OX1D3X3', online: false, ips: [] },
+                        'b8:00:00:00:00:04': { mac: 'b8:00:00:00:00:04', hostname: 'iPhone', online: true, ips: [] },
+                        'b8:00:00:00:00:05': { mac: 'b8:00:00:00:00:05', hostname: 'iphone', online: true, ips: [] },
+                        'b8:00:00:00:00:06': { mac: 'b8:00:00:00:00:06', hostname: '*', online: true, ips: [] },
+                        'b8:00:00:00:00:07': { mac: 'b8:00:00:00:00:07', hostname: '*', online: true, ips: [] } };
+            const r = m => f(D[m], D).map(x => x.mac).sort().join(',');
+            return [r('58:10:31:ec:1c:a9'), r('b8:00:00:00:00:04'), r('b8:00:00:00:00:06'),
+                    UniSenseNetworkMap.privateMac('da:00:00:00:00:03'), UniSenseNetworkMap.privateMac('58:10:31:ec:1c:a9')]; }""")
+        check(twins == ['aa:00:00:00:00:01,da:00:00:00:00:03', '', '', True, False],
+              f'same name: matched without case or domain; generic names (iPhone, *) never match; a private Wi-Fi address told apart ({twins})')
+        other = '00:11:32:aa:bb:cc'
+        pg.evaluate("(m) => { const S = UniSenseNetworkMap.state; S.devices[m].hostname = S.devices['7c:2e:0d:de:ad:01'].hostname || 'ps5';"
+                    " S.devices['7c:2e:0d:de:ad:01'].hostname = S.devices[m].hostname;"
+                    " S.devices = Object.assign({}, S.devices); }", other)
+        open_dev(other)
+        row = pg.inner_text('.usn-panel [data-usn="twins"]') if pg.locator('.usn-panel [data-usn="twins"]').count() else ''
+        check('Same name as' in row and 'probably' in row and pg.locator('.usn-panel [data-usn="twins"] [data-usn-goto="7c:2e:0d:de:ad:01"]').count() == 1,
+              f'the panel says which device has the same name, with a link to it ({row!r})')
+        pg.click('.usn-panel [data-usn="twins"] [data-usn-goto]'); pg.wait_for_timeout(500)
+        check(pg.locator('.usn-panel [data-usn="twins"] [data-usn-goto="00:11:32:aa:bb:cc"]').count() == 1, '…and the other one says it back')
+        pg.keyboard.press('Escape'); pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(2000)
         open_dev('7c:2e:0d:de:ad:01')
         check(pg.locator('.usn-panel [data-usn="forget"]').count() == 0, 'an online device has no Forget')
         open_dev('8c:85:90:00:00:09'); pg.click('[data-usn-act="forget"]'); pg.click('[data-usn-act="forget-yes"]'); pg.wait_for_timeout(800)
