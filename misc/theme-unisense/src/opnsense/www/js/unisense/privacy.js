@@ -489,11 +489,11 @@
         }, POLL_MS);
     }
 
-    /* AdGuard Home and Pi-hole run on another machine; the page treats them alike */
-    var EXT = { adguard: 'AdGuard Home', pihole: 'Pi-hole' };
+    /* AdGuard Home, Pi-hole and Technitium run on another machine; the page treats them alike */
+    var EXT = { adguard: 'AdGuard Home', pihole: 'Pi-hole', technitium: 'Technitium' };
 
     function isExt(p) {
-        return p === 'adguard' || p === 'pihole';
+        return p === 'adguard' || p === 'pihole' || p === 'technitium';
     }
 
     /* ------------------------------------------------------------- render */
@@ -504,6 +504,7 @@
         st.className = 'ush-state ' + (on ? 'is-on' : 'is-off');
         setHtml(st, '<i class="fa ' + (on ? 'fa-user-shield' : 'fa-user') + ' fa-fw"></i><span>' +
             esc(on ? (s.provider === 'adguard' ? t('onAdguard', 'AdGuard Home') : s.provider === 'pihole' ? t('onPihole', 'Pi-hole') :
+                s.provider === 'technitium' ? t('onTechnitium', 'Technitium DNS') :
                 t('onUnbound', 'Blocking ads and trackers')) : t('off', 'Ad blocking off')) + '</span>' +
             (on && s.provider === 'unbound' ? '<small>' + esc(levelName(s.level)) + '</small>' : ''));
         var link = q('agh-link');
@@ -539,19 +540,22 @@
         return l;
     }
 
-    /* the address and login of AdGuard Home or Pi-hole (kind); the same three settings hold either */
+    /* the address and login of AdGuard Home, Pi-hole or Technitium (kind); the same three settings hold each */
     function aghFields(s, kind) {
-        kind = kind || (s.provider === 'pihole' ? 'pihole' : 'adguard');
-        var ph = kind === 'pihole';
+        kind = kind || (isExt(s.provider) ? s.provider : 'adguard');
+        var ph = kind === 'pihole', td = kind === 'technitium';
         var saved = s.provider === kind;
         return '<form class="upv-agh" data-upv-form="agh" data-upv-kind="' + kind + '">' +
             '<label class="ush-field"><span>Address</span><input class="form-control" name="agh_url" placeholder="' +
-            (ph ? 'http://192.168.1.10' : 'http://192.168.1.5:3000') + '" value="' + esc(saved || !isExt(s.provider) ? s.agh_url : '') + '"></label>' +
-            '<div class="upv-two">' + (ph ? '' : '<label class="ush-field"><span>User name</span><input class="form-control" name="agh_user" autocomplete="off" value="' +
-                esc(saved ? s.agh_user : '') + '"></label>') +
-            '<label class="ush-field"><span>' + (ph ? 'Password or app password' : 'Password') + '</span><input class="form-control" type="password" name="agh_pass" autocomplete="new-password" placeholder="' +
+            (ph ? 'http://192.168.1.10' : td ? 'http://192.168.1.20:5380' : 'http://192.168.1.5:3000') + '" value="' + esc(saved || !isExt(s.provider) ? s.agh_url : '') + '"></label>' +
+            '<div class="upv-two">' + (ph ? '' : '<label class="ush-field"><span>' + (td ? 'User name (none for an API token)' : 'User name') +
+                '</span><input class="form-control" name="agh_user" autocomplete="off" value="' + esc(saved ? s.agh_user : '') + '"></label>') +
+            '<label class="ush-field"><span>' + (ph ? 'Password or app password' : td ? 'Password or API token' : 'Password') +
+            '</span><input class="form-control" type="password" name="agh_pass" autocomplete="new-password" placeholder="' +
             (s.agh_pass && saved ? '•••••••• saved' : '') + '"></label></div>' +
             (ph ? '<p class="upv-note">Pi-hole 6 or later. An app password (Pi-hole: Settings → Web interface / API) is best: it works even with two-factor sign-in.</p>' : '') +
+            (td ? '<p class="upv-note">Its web console address (port 5380). An API token (your user menu → Create API Token) is best: leave the user name empty. ' +
+                'Profiles and allows for one device use its “Advanced Blocking” app, the query log its “Query Logs (Sqlite)” app (both free, in Apps → App Store).</p>' : '') +
             '<div class="ush-row"><button type="submit" class="btn btn-primary btn-sm">Save and connect</button>' +
             '<span class="ush-msg" data-upv="agh-msg"></span></div></form>';
     }
@@ -575,6 +579,8 @@
             '<p>Already run AdGuard Home on another machine? Connect it: its numbers, query log and allow / block show up here.</p>' + aghFields(s, 'adguard') + '</div>' +
             '<div class="upv-choice"><b><i class="fa fa-circle-nodes"></i> Pi-hole</b>' +
             '<p>Already run Pi-hole (6 or later)? Connect it: its numbers, query log, allow / block and blocked services show up here.</p>' + aghFields(s, 'pihole') + '</div>' +
+            '<div class="upv-choice"><b><i class="fa fa-tower-broadcast"></i> Technitium DNS</b>' +
+            '<p>Already run Technitium DNS Server? Connect it: its numbers, query log, allow / block, blocked services and profiles show up here.</p>' + aghFields(s, 'technitium') + '</div>' +
             '</div><div class="ush-msg" data-upv="setup-msg"></div></div>');
     }
 
@@ -594,6 +600,15 @@
        keep it in step with what AdGuard Home says (without redrawing the form) */
     function syncProtection() {
         var d = S.sum;
+        /* Technitium: which of its apps are missing (known once it has answered) */
+        var apps = root.querySelector('[data-upv="ext-apps"]');
+        if (apps && d && d.provider === 'technitium') {
+            var need = (d.ok && d.app === false ? ' <b>Install its Advanced Blocking app (Apps → App Store) for profiles and allows for one device.</b>' : '') +
+                (d.ok && d.logs === false ? ' Install its “Query Logs (Sqlite)” app for the query log.' : '');
+            if (apps.innerHTML !== need) {
+                apps.innerHTML = need;
+            }
+        }
         var el = root.querySelector('[data-upv-set="protection"]');
         if (!el || !d || !isExt(d.provider) || document.activeElement === el) {
             return;
@@ -637,7 +652,7 @@
             stat('fa-arrow-right-arrow-left', t('queries', 'DNS queries'), num(d.total), period, 'is-in') +
             stat('fa-ban', t('blocked', 'Blocked'), num(d.blocked), d.pct + '% of all queries', 'is-out') +
             (d.provider === 'unbound' ? stat('fa-list-check', t('listed', 'Domains on block lists'), num(d.listed), levelName(s.level), 'is-list') :
-                d.provider === 'pihole' ? stat('fa-list-check', t('listed', 'Domains on block lists'), num(d.listed || 0), d.protection ? t('blockingOn', 'blocking on') : t('blockingOff', 'blocking OFF'),
+                d.provider === 'pihole' || d.provider === 'technitium' ? stat('fa-list-check', t('listed', 'Domains on block lists'), num(d.listed || 0), d.protection ? t('blockingOn', 'blocking on') : t('blockingOff', 'blocking OFF'),
                     d.protection ? 'is-list' : 'is-alert') :
                 stat('fa-gauge-high', t('speed', 'Average answer'), d.ms === null || d.ms === undefined ? '–' : d.ms + ' ms', d.protection ? 'filtering on' : 'filtering OFF', d.protection ? 'is-list' : 'is-alert')) +
             stat('fa-laptop', t('topClient', 'Busiest device'), top ? (top.name || S.names[top.client] || top.client) : '–',
@@ -692,7 +707,7 @@
             return actBtn(r.domain, 'allow', true);
         }
         var name = (r.name || S.names[r.ip] || r.ip || 'this device');
-        var items = [['', 'For every device']].concat(S.settings.provider === 'pihole' ? [] : [['dev:' + r.mac, 'Only for ' + name]]).concat((r.profiles || []).map(function (p) {
+        var items = [['', 'For every device']].concat([['dev:' + r.mac, 'Only for ' + name]]).concat((r.profiles || []).map(function (p) {
             return ['prof:' + p.uuid, 'For the ' + p.name + ' profile'];
         }));
         var open = S.menu === key;
@@ -797,11 +812,11 @@
         var s = S.settings;
         var catalog = (S.info && S.info.services) || [];
         var on = s.services || [];
-        var ph = s.provider === 'pihole';
+        var ph = s.provider === 'pihole' || s.provider === 'technitium';
         var html = '<ul class="ush-feeds"><li class="ush-feed' + (s.safesearch && !ph ? ' is-on' : '') + '">' + sw('safesearch', s.safesearch && !ph, ph) +
             '<span class="ush-feed-body"><span class="ush-feed-name"><i class="fa fa-magnifying-glass"></i> Safe Search</span><small>' +
             esc(s.provider === 'adguard' ? 'Google, Bing, DuckDuckGo and YouTube show family-safe results (set in AdGuard Home).' :
-                ph ? 'Pi-hole has no Safe Search of its own: the built-in blocking and AdGuard Home have one.' :
+                ph ? EXT[s.provider] + ' has no Safe Search of its own: the built-in blocking and AdGuard Home have one.' :
                 'Google, Bing, DuckDuckGo and YouTube show family-safe results, for every device.') + '</small></span></li></ul>';
         if (s.provider === 'unbound' && S.info && S.info.safesearch_core && !s.safesearch) {
             html += '<p class="upv-note">Safe Search is already on in Unbound\'s own settings.</p>';
@@ -819,6 +834,8 @@
         }).join('');
         if (s.provider === 'adguard') {
             html += '<p class="upv-note">Set in AdGuard Home\'s Blocked services; ones you picked there yourself stay as they are.</p>';
+        } else if (s.provider === 'technitium') {
+            html += '<p class="upv-note">Added to Technitium\'s Blocked zones (each covers the domain and its subdomains); names you had there already stay yours.</p>';
         } else if (ph) {
             html += '<p class="upv-note">Added to Pi-hole as wildcard rules in its default group (comment “UniSense service: …”); your own rules there stay as they are.</p>';
         }
@@ -859,12 +876,14 @@
             var d = S.sum || {};
             html += (S.aghForm && S.aghForm !== s.provider ? '' : aghFields(s)) +
                 '<ul class="ush-feeds"><li class="ush-feed' + (d.protection ? ' is-on' : '') + '">' + sw('protection', !!d.protection, !d.ok) +
-                '<span class="ush-feed-body"><span class="ush-feed-name">' + (s.provider === 'pihole' ? 'Blocking' : 'Filtering') + '</span><small>Switch ' +
+                '<span class="ush-feed-body"><span class="ush-feed-name">' + (s.provider === 'adguard' ? 'Filtering' : 'Blocking') + '</span><small>Switch ' +
                 EXT[s.provider] + '\'s blocking on or off.</small></span></li></ul>' +
                 '<div class="ush-row"><button type="button" class="btn btn-default btn-sm" data-upv-action="gaming"><i class="fa fa-gamepad"></i> Add the gaming-safe allow rules</button>' +
                 '<span class="ush-msg" data-upv="gaming-msg"></span></div>' +
                 '<p class="upv-note">Block lists are chosen in ' + EXT[s.provider] + ' itself.' +
-                (s.provider === 'pihole' ? ' Profiles become Pi-hole groups (“UniSense profile: …”) with their devices as clients: their blocked services and allows apply there; stricter browsing needs the built-in blocking or AdGuard Home.' : '') + '</p>';
+                (s.provider === 'pihole' ? ' Profiles become Pi-hole groups (“UniSense profile: …”) with their devices as clients: their blocked services and allows apply there; stricter browsing needs the built-in blocking, AdGuard Home or Technitium.' : '') +
+                (s.provider === 'technitium' ? ' Profiles and allows for one device become groups (“UniSense profile: …”, “UniSense device: …”) in its Advanced Blocking app, starting from the group the devices had: blocked services, allows and stricter browsing apply there.' +
+                    '<span data-upv="ext-apps"></span>' : '') + '</p>';
         }
         setHtml(q('settings'), html + '<div class="ush-msg" data-upv="settings-msg"></div>');
     }
@@ -878,7 +897,8 @@
             }).join('');
         };
         var aghNote = s.provider === 'adguard' ? '<p class="upv-note">With AdGuard Home, allow and block go into its own custom rules.</p>' :
-            s.provider === 'pihole' ? '<p class="upv-note">With Pi-hole, allow and block go into its domain lists, as wildcards (the domain and its subdomains, comment “UniSense”).</p>' : '';
+            s.provider === 'pihole' ? '<p class="upv-note">With Pi-hole, allow and block go into its domain lists, as wildcards (the domain and its subdomains, comment “UniSense”).</p>' :
+            s.provider === 'technitium' ? '<p class="upv-note">With Technitium, allow and block go into its Allowed and Blocked zones (the domain and its subdomains); only the names UniSense added are ever removed.</p>' : '';
         var names = s.allow_for_names || {};
         var scoped = (s.allow_for || []).map(function (item) {
             var p = item.split('|');
@@ -968,7 +988,11 @@
                 S.settings = r.settings;
                 render();
                 var missing = (r.adguard && r.adguard.unknown) || [];
-                if (r.left && r.left.ok === false) {
+                if (r.left && r.left.ok === false && r.left.left === S.settings.provider) {
+                    /* a new address for the same provider: the old one may just have been mistyped */
+                    msg(where, 'Saved. The old address could not be reached to take UniSense\'s entries out (' + errText(r.left) +
+                        '). If it was mistyped, there is nothing to do; if not, remove the entries named UniSense there.', 'is-ok');
+                } else if (r.left && r.left.ok === false) {
                     /* the provider it moved off could not be reached: what UniSense put there is still there */
                     msg(where, 'Saved, but ' + (EXT[r.left.left] || EXT[r.left.from] || 'the provider you left') +
                         ' could not be cleaned: ' + errText(r.left) + '. Remove the entries named UniSense there yourself, or switch back and off again once it is reachable.', 'is-error');

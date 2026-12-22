@@ -41,6 +41,8 @@ jobs:
         run: python3 tests/test-profiles.py
       - name: Privacy with Pi-hole (a stand-in for its v6 API)
         run: python3 tests/test-pihole.py
+      - name: Privacy with Technitium (a stand-in for its HTTP API, from its source)
+        run: python3 tests/test-technitium.py
       # OPNsense runs Python 3.11 with an older DuckDB: test the Privacy backend the same way
       - name: Python 3.11 (as on OPNsense)
         id: py311

@@ -10,7 +10,9 @@
       - allow and block: wildcard rules "(\\.|^)example\\.com$" (the domain and its subdomains);
       - blocked services: one wildcard rule per domain of the service ("UniSense service: tiktok");
       - profiles: a group "UniSense profile: Kids", its devices as clients in that group (and the
-        default one), the profile's blocked services and allows as rules for that group only.
+        default one), the profile's blocked services and allows as rules for that group only;
+      - an allow for one device: a group "UniSense device: <mac>" with the allow, the device's
+        addresses in it as well.
 
     Copyright (c) 2026 Ox1d3x3 — BSD 2-Clause (see LICENSE)
 """
@@ -26,6 +28,7 @@ import urllib.request
 SESSION = os.environ.get('UNISENSE_PIHOLE_SESSION', '/var/db/unisense/privacy/pihole-session.json')
 TAG = 'UniSense'
 GROUP_PREFIX = 'UniSense profile: '
+DEVICE_PREFIX = 'UniSense device: '
 BLOCKED = {'GRAVITY', 'REGEX', 'DENYLIST', 'GRAVITY_CNAME', 'REGEX_CNAME', 'DENYLIST_CNAME',
            'EXTERNAL_BLOCKED_IP', 'EXTERNAL_BLOCKED_NULL', 'EXTERNAL_BLOCKED_NXRA', 'EXTERNAL_BLOCKED_EDE15',
            'SPECIAL_DOMAIN'}
@@ -289,7 +292,10 @@ def log(cfg, n, since=0, macs=None, profs=None):
             hit = next((e for e in allows if (e.get('kind') == 'exact' and e.get('domain') == dom) or
                         (e.get('kind') == 'regex' and safe_search(e.get('domain', ''), dom))), None)
             if hit:
-                w = {'kind': 'allow', 'why': 'Your allow list', 'rule': wildcard_domain(hit['domain']) or hit['domain']}
+                c = str(hit.get('comment') or '')
+                w = {'kind': 'allow', 'why': 'Allowed for this device' if c.startswith(TAG + ' device allow') else
+                     'Allowed for its profile' if c.startswith(TAG + ' profile allow') else 'Your allow list',
+                     'rule': wildcard_domain(hit['domain']) or hit['domain']}
         ip = (r.get('client') or {}).get('ip') or ''
         mac = macs.get(ip.lower(), '')
         res.append({'t': int(r.get('time') or 0), 'client': (r.get('client') or {}).get('name') or ip, 'ip': ip, 'mac': mac,
@@ -390,6 +396,15 @@ def apply(cfg, profs=None, cfg_profiles=None, remove=False):
         ips = [i for i in ips if i not in used]
         used.update(ips)
         want[(GROUP_PREFIX + str(pr.get('name') or uuid))[:64]] = {'ips': ips, 'svc': list(pr.get('svc') or []), 'allow': list(allows)}
+    # an allow for one device: a group of its own (its addresses are also in their profile's group)
+    devs = [(k[4:], v) for k, v in sorted(scoped.items()) if k.startswith('dev:')]
+    if devs:
+        import privacy
+        ips_of = privacy.mac_ips()
+        for mac, allows in devs:
+            ips = sorted({str(i).lower() for i in ips_of.get(mac, [])})
+            if ips:
+                want[(DEVICE_PREFIX + mac)[:64]] = {'ips': ips, 'svc': [], 'allow': list(allows), 'device': True}
     groups = {g.get('name'): g for g in p.call('/groups').get('groups') or []}
     for name in sorted(set(want) - set(groups)):
         d = p.call('/groups', {'name': name, 'comment': TAG, 'enabled': True})
@@ -407,12 +422,12 @@ def apply(cfg, profs=None, cfg_profiles=None, remove=False):
             for d in services_domains(sid):
                 rules.setdefault(('deny', wildcard(d)), ['%s service: %s' % (TAG, sid), set()])[1].add(gid)
         for d in w['allow']:
-            rules.setdefault(('allow', wildcard(d)), ['%s profile allow' % TAG, set()])[1].add(gid)
+            rules.setdefault(('allow', wildcard(d)), ['%s %s allow' % (TAG, 'device' if w.get('device') else 'profile'), set()])[1].add(gid)
     for k, v in rules.items():
         if 0 in v[1]:
             v[1] = {0}                    # everyone's: the profiles are in the default group too
     entries = {(e.get('type'), e.get('domain')): e for e in p.domains()}
-    managed = lambda e: str(e.get('comment') or '').startswith((TAG + ' service: ', TAG + ' profile allow'))  # noqa: E731
+    managed = lambda e: str(e.get('comment') or '').startswith((TAG + ' service: ', TAG + ' profile allow', TAG + ' device allow'))  # noqa: E731
     for k, e in entries.items():
         if managed(e) and k not in rules:
             p.delete_domain(e)
@@ -437,21 +452,24 @@ def apply(cfg, profs=None, cfg_profiles=None, remove=False):
             c = clients.get(mac) or clients.get(mac.replace(':', '-'))
             if c and not ours(c):
                 mine_by_mac[ip] = c
+    gids_of = {}
     for name, w in sorted(want.items()):
-        gid = groups[name].get('id')
         for ip in w['ips']:
-            c = clients.get(ip)
-            if (c and not ours(c)) or ip in mine_by_mac:
-                res['conflicts'].append(ip)
-            elif not c:
-                p.call('/clients', {'client': ip, 'groups': [0, gid], 'comment': TAG})
-            elif sorted(c.get('groups') or []) != sorted([0, gid]):
-                p.call('/clients/%s' % urllib.parse.quote(str(c.get('client') or ip), safe=''), {'groups': [0, gid], 'comment': TAG}, method='PUT')
+            gids_of.setdefault(ip, {0}).add(groups[name].get('id'))
         res['groups'].append(name)
+    for ip, gids in sorted(gids_of.items()):
+        c = clients.get(ip)
+        if (c and not ours(c)) or ip in mine_by_mac:
+            res['conflicts'].append(ip)
+        elif not c:
+            p.call('/clients', {'client': ip, 'groups': sorted(gids), 'comment': TAG})
+        elif sorted(c.get('groups') or []) != sorted(gids):
+            p.call('/clients/%s' % urllib.parse.quote(str(c.get('client') or ip), safe=''), {'groups': sorted(gids), 'comment': TAG},
+                   method='PUT')
     for ip, c in clients.items():
-        if ours(c) and not any(ip in w['ips'] for w in want.values()):
+        if ours(c) and ip not in gids_of:
             delete(p, '/clients/%s' % urllib.parse.quote(str(c.get('client') or ip), safe=''))
     for name, g in groups.items():
-        if name.startswith(GROUP_PREFIX) and name not in want and ours(g):
+        if name.startswith((GROUP_PREFIX, DEVICE_PREFIX)) and name not in want and ours(g):
             delete(p, '/groups/%s' % urllib.parse.quote(name, safe=''))
     return res

@@ -320,6 +320,22 @@ def main():
     t('a device in two profiles goes with the first; your own client (by address or by MAC) keeps it',
       r.get('shared') == ['10.10.0.50'] and r.get('conflicts') == ['10.10.0.52', '10.10.0.53'] and
       next(c for c in H.clients if c['client'] == '10.10.0.52')['groups'] == [0], (r, H.clients))
+    # an allow for one device: a group of its own, the device's address in it as well as in its profile's
+    config(allow_for='prof:%s|testing-blocked-website.example,dev:aa:bb:cc:00:00:50|roblox.com' % U2)
+    r = run('profiles', stdin=json.dumps(prof))
+    gid = {g['name']: g['id'] for g in H.groups}
+    dg = gid.get('UniSense device: aa:bb:cc:00:00:50')
+    kid = next((c for c in H.clients if c['client'] == '10.10.0.50'), {})
+    dal = [x for x in H.domains if x['type'] == 'allow' and x['domain'] == '(\\.|^)roblox\\.com$']
+    t('an allow for one device: its own group, the device in it and in its profile\'s (so its blocks stay)',
+      dg is not None and sorted(kid.get('groups', [])) == sorted([0, gid['UniSense profile: Kids'], dg]) and
+      len(dal) == 1 and dal[0]['groups'] == [dg] and dal[0]['comment'] == 'UniSense device allow', (r, kid, dal, H.groups))
+    config(allow_for='prof:%s|testing-blocked-website.example' % U2)
+    run('profiles', stdin=json.dumps(prof))
+    t('…taken away again: the group and its allow go, the device stays in its profile',
+      'UniSense device: aa:bb:cc:00:00:50' not in [g['name'] for g in H.groups] and
+      not [x for x in H.domains if x['comment'] == 'UniSense device allow'] and
+      sorted(next(c for c in H.clients if c['client'] == '10.10.0.50')['groups']) == sorted([0, gid['UniSense profile: Kids']]), (H.groups, H.clients))
     H.queries = [
         {'time': time.time() - 5, 'type': 'A', 'status': 'REGEX', 'domain': 'www.roblox.com', 'client': {'ip': '10.10.0.50', 'name': None},
          'list_id': rb[0]['id'], 'reply': {'type': 'IP', 'time': 0.0002}, 'cname': None},

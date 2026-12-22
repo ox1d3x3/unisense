@@ -408,7 +408,7 @@ class ShieldController extends ApiControllerBase
                 }
             } else {
                 $mdl = new \OPNsense\Unisense\Privacy();
-                if (in_array((string)$mdl->provider, ['adguard', 'pihole'])) {
+                if (in_array((string)$mdl->provider, \OPNsense\Unisense\Privacy::EXTERNAL)) {
                     $b->configdpRun('unisense privacy rule', ['allow', (string)$req['site']], false, 30);
                 } else {
                     $site = (string)$req['site'];

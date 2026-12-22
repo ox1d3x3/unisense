@@ -158,7 +158,7 @@ def settings(root=None):
         'weekly_day': WEEKDAYS.index(t(node, 'weekly_day', 'mon')) if t(node, 'weekly_day', 'mon') in WEEKDAYS else 0,
         'names': names,
         'hostnames': host_names(root),
-        'strict_dns': sh.text(pv, 'provider') in ('unbound', 'adguard', 'pihole'),
+        'strict_dns': sh.text(pv, 'provider') in ('unbound', 'adguard', 'pihole', 'technitium'),
         'dns_provider': sh.text(pv, 'provider'),
         'ext_url': sh.text(pv, 'agh_url').rstrip('/'),
         'allow_for': scoped_allows(sh.text(pv, 'allow_for')),
@@ -389,11 +389,11 @@ def strict_profiles(st, cfg, ts):
 def sync_privacy(services=None, strict=None, provider='unbound'):
     """-> True when the DNS policies were brought in line (and applied). With `services` (only
     blocked-services windows moved), Unbound's cache loses just those apps' names, not everything.
-    AdGuard Home: a persistent client per profile, Pi-hole: a group per profile, made from `strict`
-    (privacy.py profiles); "leave-adguard" / "leave-pihole": take UniSense's out of the one Privacy left."""
-    if provider in ('adguard', 'pihole', 'leave-adguard', 'leave-pihole'):
+    AdGuard Home: a persistent client per profile, Pi-hole and Technitium: a group per profile, made
+    from `strict` (privacy.py profiles); "leave-<provider>": take UniSense's out of the one Privacy left."""
+    if provider.replace('leave-', '') in ('adguard', 'pihole', 'technitium'):
         args = ['leave', provider[6:]] if provider.startswith('leave-') else ['profiles']
-        where = {'adguard': 'AdGuard Home', 'pihole': 'Pi-hole'}[provider.replace('leave-', '')]
+        where = {'adguard': 'AdGuard Home', 'pihole': 'Pi-hole', 'technitium': 'Technitium'}[provider.replace('leave-', '')]
         try:
             r = subprocess.run([PRIVACY_PY] + args, input=json.dumps(strict or {}), capture_output=True, text=True,
                                timeout=120)
@@ -407,9 +407,14 @@ def sync_privacy(services=None, strict=None, provider='unbound'):
         if ans.get('conflicts'):
             log('%s: a client of your own already has %s, so the profile does not apply there'
                 % (where, ', '.join(ans['conflicts'][:10])))
-        if ans.get('unsupported'):
+        if ans.get('needs_app'):
+            log('Technitium: profiles need its "Advanced Blocking" app (Apps → App Store): %s not applied yet'
+                % ', '.join(ans.get('unsupported', [])[:5]))
+        elif ans.get('unsupported'):
             log('%s has no stricter browsing of its own: profile %s gets its blocked services only'
                 % (where, ', '.join(ans['unsupported'][:5])))
+        if ans.get('app_off'):
+            log('Technitium: the Advanced Blocking app is switched off (its "enableBlocking"), so the profiles do nothing there')
         return True
     try:
         r = subprocess.run([PRIVACY_PHP, 'sync', 'apply'] + (['svc:' + ','.join(services)] if services else []),
@@ -685,7 +690,7 @@ def tick(cfg=None, ts=None):
         agh_left = ext if ext and cfg.get('dns_provider') != ext else ''
         was = st.get('ext_url')
         if agh_left and ((was is not None and was != cfg.get('ext_url', '')) or
-                         (was is None and cfg.get('dns_provider') in ('adguard', 'pihole'))):
+                         (was is None and cfg.get('dns_provider') in ('adguard', 'pihole', 'technitium'))):
             # (state from before 1.42 has no address: when the address now belongs to the other one, skip it)
             # the page left it before saving the new address (and AdGuard Home and Pi-hole share that
             # setting): nothing to do here, and the new address is not the server that was left
@@ -709,7 +714,7 @@ def tick(cfg=None, ts=None):
                 st['strict'] = strict
                 st['strict_at'] = int(ts)
                 st.pop('strict_failed', None)
-                if prov in ('adguard', 'pihole') and strict:
+                if prov in ('adguard', 'pihole', 'technitium') and strict:
                     st['ext_profiles'] = prov       # what to take out of it if Privacy moves away
                     st['ext_url'] = cfg.get('ext_url', '')
                     st.pop('agh_clients', None)

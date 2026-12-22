@@ -15,14 +15,17 @@
     privacy.py sync DROP SAFE       AdGuard Home: blocked services (DROP: ids switched off, or -)
                                     and Safe Search (on, off or keep)
     privacy.py profiles < JSON      AdGuard Home: a persistent client per profile (blocked services, stricter browsing);
-                                    Pi-hole: a group per profile (blocked services, its allows)
+                                    Pi-hole: a group per profile (blocked services, its allows);
+                                    Technitium: a group per profile in its Advanced Blocking app
+    privacy.py leave PROVIDER       take UniSense's entries out of AdGuard Home, Pi-hole or Technitium
 
-    One shape for both providers, so the page does not care which one runs:
+    One shape for every provider, so the page does not care which one runs:
       - built in: OPNsense's own Unbound statistics (scripts/unbound/stats.py,
         a DuckDB of every query), switched on by UniSense;
       - AdGuard Home: its HTTP API (/control/...), with the address and login
         saved on the Privacy page;
-      - Pi-hole (v6 and later): its REST API (/api/...), see pihole.py.
+      - Pi-hole (v6 and later): its REST API (/api/...), see pihole.py;
+      - Technitium DNS Server: its HTTP API (/api/...), see technitium.py.
 
     Copyright (c) 2026 Ox1d3x3 — BSD 2-Clause (see LICENSE)
 """
@@ -809,6 +812,8 @@ def clients(cfg, ts=None):
         d = agh_clients(cfg)
     elif prov == 'pihole':
         d = PH().clients(cfg)
+    elif prov == 'technitium':
+        d = TD().clients(cfg)
     else:
         return {'ok': False, 'provider': 'off', 'clients': {}}
     d.update(provider=prov, at=int(ts))
@@ -1127,9 +1132,17 @@ def PH():
     return pihole
 
 
-def pihole_cmd(cmd, argv, cfg):
-    """Pi-hole: the same commands as for AdGuard Home"""
-    ph = PH()
+def TD():
+    import technitium
+    return technitium
+
+
+EXT = {'adguard': 'AdGuard Home', 'pihole': 'Pi-hole', 'technitium': 'Technitium'}
+
+
+def pihole_cmd(cmd, argv, cfg, ph=None):
+    """Pi-hole and Technitium: the same commands as for AdGuard Home"""
+    ph = ph or PH()
     if cmd == 'rule':
         domain = (argv[3] if len(argv) > 3 else '').strip().lower().rstrip('.')
         if not DOMAIN.match(domain):
@@ -1154,9 +1167,9 @@ def pihole_cmd(cmd, argv, cfg):
                 profiles = {}
         res = ph.apply(cfg, profiles, config_profiles(cfg))
         if cmd == 'sync' and len(argv) > 3 and argv[3] in ('on', 'off'):
-            res['safesearch'] = 'unsupported'      # Pi-hole has no Safe Search of its own
+            res['safesearch'] = 'unsupported'      # neither has a Safe Search of its own
         return out(res)
-    return out({'ok': False, 'error': 'not for Pi-hole'})
+    return out({'ok': False, 'error': 'not for ' + EXT.get(cfg.get('provider'), 'this provider')})
 
 
 def main(argv):
@@ -1173,6 +1186,8 @@ def main(argv):
                 return out(agh_summary(cfg))
             if prov == 'pihole':
                 return out(PH().summary(cfg))
+            if prov == 'technitium':
+                return out(TD().summary(cfg))
             return out({'ok': False, 'provider': 'off'})
         if cmd == 'log':
             n = max(10, min(1000, int(argv[2]) if len(argv) > 2 and argv[2].isdigit() else 200))
@@ -1183,11 +1198,13 @@ def main(argv):
                 return out(agh_log(cfg, n, since))
             if prov == 'pihole':
                 return out(PH().log(cfg, n, since, ip_macs(), config_profiles(cfg)))
+            if prov == 'technitium':
+                return out(TD().log(cfg, n, since, ip_macs(), config_profiles(cfg)))
             return out({'ok': False, 'rows': []})
         if cmd == 'explain':
             if prov == 'unbound':
                 return out(unbound_explain(argv[2] if len(argv) > 2 else '', argv[3] if len(argv) > 3 else '', cfg))
-            return out({'ok': False, 'error': 'only for the built-in blocking (AdGuard Home and Pi-hole explain each line themselves)'})
+            return out({'ok': False, 'error': 'only for the built-in blocking (the other providers explain each line themselves)'})
         if cmd == 'why':
             if prov == 'unbound':
                 return out(unbound_why(argv[2] if len(argv) > 2 else '', argv[3] if len(argv) > 3 else ''))
@@ -1202,6 +1219,8 @@ def main(argv):
                 return out({'ok': True, 'version': st.get('version', ''), 'protection': bool(st.get('protection_enabled'))})
             if prov == 'pihole':
                 return out(PH().test(cfg))
+            if prov == 'technitium':
+                return out(TD().test(cfg))
             if prov == 'unbound':
                 return out({'ok': os.path.exists(STATS)})
             return out({'ok': False, 'error': 'Privacy is off'})
@@ -1209,20 +1228,24 @@ def main(argv):
             # Privacy is moving off AdGuard Home or Pi-hole (the page runs this before the new settings are
             # saved, so the address is still that server's): take out what UniSense put there
             left = argv[2] if len(argv) > 2 else ''
-            if left not in ('adguard', 'pihole'):
-                return out({'ok': False, 'error': 'leave adguard or leave pihole'})
+            if left not in EXT:
+                return out({'ok': False, 'error': 'leave adguard, pihole or technitium'})
             if not cfg['url']:
                 return out({'ok': True, 'left': left, 'nothing': True})
             if left == 'pihole':
                 return out(dict(PH().apply(cfg, {}, remove=True), left=left))
+            if left == 'technitium':
+                return out(dict(TD().apply(cfg, {}, remove=True), left=left))
             return out(dict(agh_profiles(cfg, {}, remove=True), left=left))
         if prov == 'pihole':
             return pihole_cmd(cmd, argv, cfg)
+        if prov == 'technitium':
+            return pihole_cmd(cmd, argv, cfg, TD())
         if cmd == 'profiles' and prov != 'adguard':
             sys.stdin.read()
             return out({'ok': True, 'clients': []})     # nothing to keep in step without AdGuard Home
         if prov != 'adguard':
-            return out({'ok': False, 'error': 'only for AdGuard Home or Pi-hole'})
+            return out({'ok': False, 'error': 'only for AdGuard Home, Pi-hole or Technitium'})
         if cmd == 'rule':
             return out(rule_change(cfg, argv[2] if len(argv) > 2 else '', argv[3] if len(argv) > 3 else ''))
         if cmd == 'sync':

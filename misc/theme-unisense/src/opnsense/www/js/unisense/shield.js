@@ -575,8 +575,9 @@
             (pr ? ' <span class="ush-grade is-' + esc(pr.grade) + '">' + esc(GRADE[pr.grade] || pr.grade) + '</span>' : '') +
             '</b><small>' + esc(bits.join(' · ')) + '</small></div>' +
             '<label class="ush-switch" title="Shield on or off"><input type="checkbox" data-ush-top="enabled"' + (s.enabled ? ' checked' : '') + '><span></span></label></div>';
-        if (pv && (pv.provider === 'adguard' || pv.provider === 'pihole')) {
-            html += '<p class="utm-muted ush-top-note">Blocking levels are managed in ' + (pv.provider === 'pihole' ? 'Pi-hole' : 'AdGuard Home') + '.</p>';
+        if (pv && ['adguard', 'pihole', 'technitium'].indexOf(pv.provider) !== -1) {
+            html += '<p class="utm-muted ush-top-note">Blocking levels are managed in ' +
+                ({ adguard: 'AdGuard Home', pihole: 'Pi-hole', technitium: 'Technitium' })[pv.provider] + '.</p>';
         } else if (pv) {
             html += '<div class="ush-presets" role="radiogroup" aria-label="Protection preset">' + PRESETS.map(function (x) {
                 return '<button type="button" role="radio" aria-checked="' + (cur === x.id) + '" class="ush-preset' + (cur === x.id ? ' is-on' : '') +

@@ -105,6 +105,22 @@ for x in lg['rows']:                                  # newest first: keep the l
 t('the query log says why', why.get(('www.tiktok.com', True), {}).get('why') == 'Blocked service: TikTok' and
   why.get(('www.roblox.com', True), {}).get('why') == 'Blocked service: Roblox' and
   why.get(('cdn.testing-blocked-website.example', False), {}).get('kind') == 'allow', why)
+# an allow for one device (1.43): a group of its own beside its profile's; on the real FTL the allow
+# in one of a client's groups beats the deny in another of its groups
+import privacy as PV
+PV.PROFILES_STATE = W + '/state.json'
+json.dump({'devices': {'aa:bb:cc:00:00:01': {'ips': {'127.0.0.1': 1}}}}, open(PV.PROFILES_STATE, 'w'))
+kids = {U1: {'name': 'Kids', 'ips': ['127.0.0.1'], 'strict': False, 'svc': ['roblox']}}
+r = PH.apply(dict(cfg, services=[], allow_for={'dev:aa:bb:cc:00:00:01': ['roblox.com']}), kids, cprof)
+groups = {g['name']: g['id'] for g in p.call('/groups').get('groups')}
+cl = {c['client']: c for c in p.call('/clients').get('clients')}
+t('an allow for one device: a group of its own, the device in it and in its profile\'s',
+  r['ok'] and sorted(cl['127.0.0.1']['groups']) == sorted([0, groups['UniSense profile: Kids'], groups['UniSense device: aa:bb:cc:00:00:01']]),
+  (r, cl, groups))
+t('…on the real Pi-hole the device\'s allow beats its profile\'s block', q('www.roblox.com') is False)
+r = PH.apply(dict(cfg, services=[]), kids, cprof)
+t('…taken away: Roblox is blocked for the device again', 'UniSense device: aa:bb:cc:00:00:01' not in
+  {g['name'] for g in p.call('/groups').get('groups')} and q('www.roblox.com'))
 r = PH.apply(dict(cfg, services=[]), {U1: {'name': 'Kids', 'ips': ['127.0.0.1'], 'strict': False, 'svc': []}}, cprof)
 groups = {g['name'] for g in p.call('/groups').get('groups')}
 t('nothing left for the profiles: their groups, clients and rules go; your block rule stays',

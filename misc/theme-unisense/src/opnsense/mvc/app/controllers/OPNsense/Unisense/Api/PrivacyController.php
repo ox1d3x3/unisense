@@ -191,39 +191,65 @@ class PrivacyController extends ApiControllerBase
         ];
     }
 
+    /** the settings as model nodes (only the fields given) */
+    private function nodes($new)
+    {
+        $set = [];
+        foreach (self::FIELDS as $f) {
+            if (!array_key_exists($f, $new)) {
+                continue;
+            }
+            $v = $new[$f];
+            if ($f === 'agh_pass') {
+                if (is_string($v)) {
+                    $set[$f] = $v;          // true/false from settings(): unchanged
+                }
+            } elseif (in_array($f, ['gaming', 'redirect', 'dot', 'bp_enabled', 'safesearch'])) {
+                $set[$f] = !empty($v) && $v !== '0' && $v !== 'false' ? '1' : '0';
+            } elseif (is_array($v)) {
+                $v = array_values(array_unique(array_filter(array_map(function ($x) {
+                    return strtolower(trim((string)$x, " \t."));
+                }, $v), 'strlen')));
+                $set[$f] = implode(',', $v);
+            } else {
+                $set[$f] = trim((string)$v);
+            }
+        }
+        return $set;
+    }
+
     /**
      * save, update Unbound / the rules, apply what changed
      * @param callable $change function (array $settings): array $settings
      */
     private function change($change, $description)
     {
+        /*
+         * leaving AdGuard Home, Pi-hole or Technitium (another provider, or another address for it):
+         * take out what UniSense put there first, while the saved settings are still that server's.
+         * This talks to the old server (seconds if it is slow or gone), so it runs before the config
+         * lock, after a check that the new settings will be accepted.
+         */
+        $left = null;
+        $peek = new Privacy();
+        $before = $this->settings($peek);
+        $wanted = $change($before);
+        $oldp = $before['provider'] ?? 'off';
+        if (in_array($oldp, Privacy::EXTERNAL) && (($wanted['provider'] ?? $oldp) !== $oldp ||
+                rtrim((string)($wanted['agh_url'] ?? $before['agh_url']), '/') !== rtrim((string)$before['agh_url'], '/'))) {
+            $peek->setNodes($this->nodes($wanted));
+            if (!count($peek->performValidation())) {
+                $left = $this->runJson('unisense privacy leave', [$oldp], 60);
+                $left = is_array($left) ? $left + ['left' => $oldp] : ['ok' => false, 'error' => 'no answer', 'left' => $oldp];
+            }
+        }
         $cnf = Config::getInstance();
         $cnf->lock();
         try {
             $mdl = new Privacy();
             $old = $this->settings($mdl);
             $new = $change($old);
-            $set = [];
-            foreach (self::FIELDS as $f) {
-                if (!array_key_exists($f, $new)) {
-                    continue;
-                }
-                $v = $new[$f];
-                if ($f === 'agh_pass') {
-                    if (is_string($v)) {
-                        $set[$f] = $v;          // true/false from settings(): unchanged
-                    }
-                } elseif (in_array($f, ['gaming', 'redirect', 'dot', 'bp_enabled', 'safesearch'])) {
-                    $set[$f] = !empty($v) && $v !== '0' && $v !== 'false' ? '1' : '0';
-                } elseif (is_array($v)) {
-                    $v = array_values(array_unique(array_filter(array_map(function ($x) {
-                        return strtolower(trim((string)$x, " \t."));
-                    }, $v), 'strlen')));
-                    $set[$f] = implode(',', $v);
-                } else {
-                    $set[$f] = trim((string)$v);
-                }
-            }
+            $set = $this->nodes($new);
             $mdl->setNodes($set);
             $validations = [];
             foreach ($mdl->performValidation() as $msg) {
@@ -232,15 +258,6 @@ class PrivacyController extends ApiControllerBase
             if (count($validations)) {
                 $cnf->unlock();
                 return ['result' => 'failed', 'validations' => $validations];
-            }
-            /*
-             * leaving AdGuard Home or Pi-hole: take out what UniSense put there now, while the saved
-             * address is still that server's (AdGuard Home and Pi-hole share the address setting)
-             */
-            $left = null;
-            if (in_array($old['provider'], ['adguard', 'pihole']) && ($new['provider'] ?? $old['provider']) !== $old['provider']) {
-                $left = $this->runJson('unisense privacy leave', [$old['provider']], 60);
-                $left = is_array($left) ? $left + ['left' => $old['provider']] : ['ok' => false, 'error' => 'no answer', 'left' => $old['provider']];
             }
             $res = $mdl->syncAndSave(false, $description);
             $cnf->unlock();
@@ -292,7 +309,7 @@ class PrivacyController extends ApiControllerBase
              * so the ones picked in AdGuard Home itself stay. Safe Search: only when it changed here
              * (or is on when AdGuard Home is chosen).
              */
-            $moved = ($old['provider'] ?? '') !== 'adguard';
+            $moved = ($old['provider'] ?? '') !== 'adguard' || rtrim((string)($old['agh_url'] ?? ''), '/') !== rtrim((string)$now['agh_url'], '/');
             $drop = $moved ? [] : array_values(array_diff($old['services'] ?? [], $now['services']));
             $safe = ($old['safesearch'] ?? false) != $now['safesearch'] || ($moved && $now['safesearch']) ?
                 ($now['safesearch'] ? 'on' : 'off') : 'keep';
@@ -300,9 +317,12 @@ class PrivacyController extends ApiControllerBase
                 $sync = $this->runJson('unisense privacy sync', [count($drop) ? implode(',', $drop) : '-', $safe], 30);
             }
         }
-        if ($now['provider'] === 'pihole') {
-            /* Pi-hole: everyone's blocked services and the profiles' groups, all in one pass (UniSense's entries only) */
-            $moved = ($old['provider'] ?? '') !== 'pihole';
+        if (in_array($now['provider'], ['pihole', 'technitium'])) {
+            /*
+             * Pi-hole / Technitium: everyone's blocked services and the profiles' groups, all in one pass
+             * (UniSense's entries only)
+             */
+            $moved = ($old['provider'] ?? '') !== $now['provider'] || rtrim((string)($old['agh_url'] ?? ''), '/') !== rtrim((string)$now['agh_url'], '/');
             if ($moved || ($old['services'] ?? []) != $now['services'] || ($old['allow_for'] ?? []) != $now['allow_for']) {
                 $sync = $this->runJson('unisense privacy sync', ['-', 'keep'], 60);
             }
@@ -359,9 +379,6 @@ class PrivacyController extends ApiControllerBase
             if (!preg_match('/^(dev:[0-9a-f]{2}(:[0-9a-f]{2}){5}|prof:[0-9a-f-]{36})$/', $for) || $action === 'block') {
                 return ['ok' => false, 'error' => 'invalid device or profile'];
             }
-            if (strpos($for, 'dev:') === 0 && $action === 'allow' && (string)(new Privacy())->provider === 'pihole') {
-                return ['ok' => false, 'error' => 'With Pi-hole, allow for every device or for a profile.'];
-            }
             $item = $for . '|' . $domain;
             $r = $this->change(function ($s) use ($item, $action) {
                 $s['allow_for'] = array_values(array_diff($s['allow_for'], [$item]));
@@ -375,10 +392,10 @@ class PrivacyController extends ApiControllerBase
                 /* AdGuard Home: the profile's client and the rule for it, now */
                 $r['adguard'] = $this->runJson('unisense privacy resync', [], 30);
             }
-            /* Pi-hole: the change() above already ran its sync (allow_for changed) */
+            /* Pi-hole and Technitium: the change() above already ran their sync (allow_for changed) */
             return ['ok' => $ok] + $r;
         }
-        if (in_array((string)(new Privacy())->provider, ['adguard', 'pihole'])) {
+        if (in_array((string)(new Privacy())->provider, Privacy::EXTERNAL)) {
             return $this->runJson('unisense privacy rule', [$action, $domain], 30);
         }
         $r = $this->change(function ($s) use ($domain, $action) {

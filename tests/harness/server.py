@@ -1163,11 +1163,13 @@ class Handler(SimpleHTTPRequestHandler):
                      ('mobile.events.data.microsoft.com', 98, 'hagezi Multi PRO - Extended protection'), ('b.scorecardresearch.com', 61, 'hagezi Threat Intelligence Feeds')]],
                  'top_clients': [{'client': '192.168.1.20', 'name': 'desktop', 'count': 14211}, {'client': '192.168.1.42', 'name': 'ps5', 'count': 6022},
                                  {'client': '192.168.20.15', 'name': '', 'count': 3120}, {'client': '192.168.1.31', 'name': 'iphone', 'count': 2011}]}
-            if pv['provider'] in ('adguard', 'pihole'):
-                d.update({'protection': pv['protection'], 'version': 'v0.107.55' if pv['provider'] == 'adguard' else 'v6.3', 'ms': 11.8,
+            if pv['provider'] in ('adguard', 'pihole', 'technitium'):
+                d.update({'protection': pv['protection'], 'version': {'adguard': 'v0.107.55', 'pihole': 'v6.3', 'technitium': '14.3'}[pv['provider']], 'ms': 11.8,
                           'units': 'hours', 'period': 86400})
-                if pv['provider'] == 'pihole':          # what pihole.py answers: no answer time, its list size
+                if pv['provider'] in ('pihole', 'technitium'):    # what pihole.py / technitium.py answer: no answer time, list size
                     d.update(ms=None, listed=1234567)
+                if pv['provider'] == 'technitium':      # its apps: none installed yet
+                    d.update(app=False, logs=False)
                     d.pop('version_note', None)
                 if Handler.SLOW.get('aghdays'):     # tests: AdGuard Home keeping 30 days, counted per day
                     day0 = int(time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1)))
@@ -1235,7 +1237,7 @@ class Handler(SimpleHTTPRequestHandler):
                  'domains': 3000, 'unique': 2950, 'updated': now - 4 * 86400, 'shared': {}}]})
         if action == 'clients':
             Handler.PV_CLIENT_CALLS = getattr(Handler, 'PV_CLIENT_CALLS', 0) + 1
-            if pv['provider'] in ('adguard', 'pihole'):
+            if pv['provider'] in ('adguard', 'pihole', 'technitium'):
                 return self._json({'ok': True, 'provider': pv['provider'], 'top_only': True, 'period': 86400,
                                    'clients': {'192.168.1.20': {'total': 14211, 'blocked': None}}})
             return self._json({'ok': True, 'provider': 'unbound', 'period': 86400, 'clients': {
@@ -1255,9 +1257,9 @@ class Handler(SimpleHTTPRequestHandler):
                     pv[k] = v
             out = {'result': 'saved', 'settings': self.pv_settings(), 'applied': ['dnsbl'],
                    'quick': set((body.get('privacy') or {}).keys()) <= {'services', 'block'}}
-            if pv['provider'] in ('adguard', 'pihole') and ('services' in (body.get('privacy') or {}) or 'safesearch' in (body.get('privacy') or {})):
+            if pv['provider'] in ('adguard', 'pihole', 'technitium') and ('services' in (body.get('privacy') or {}) or 'safesearch' in (body.get('privacy') or {})):
                 out['adguard'] = {'ok': True, 'services': pv['services']}
-            if was in ('adguard', 'pihole') and pv['provider'] != was and pv.get('left_fail'):
+            if was in ('adguard', 'pihole', 'technitium') and pv['provider'] != was and pv.get('left_fail'):
                 out['left'] = {'ok': False, 'error': 'Cannot reach %s at http://192.168.1.10 (timed out)' % ('Pi-hole' if was == 'pihole' else 'AdGuard Home'),
                                'left': was}
             return self._json(out)

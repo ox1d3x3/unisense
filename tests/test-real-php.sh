@@ -296,6 +296,20 @@ while True:
         c.sendall(b'{"ok": true, "interval": 4.0, "rates": {"10.10.0.20": [2800000, 4800]}}' + b'\0\0\0')
     elif cmd.startswith('unisense profiles seen'):
         c.sendall(b'{"ok": true, "seen": {"aa:bb:cc:dd:ee:77": 2000000000}}' + b'\0\0\0')
+    elif cmd.startswith('unisense privacy leave'):
+        # 1.43: the leave talks to the old server, so it must run outside OPNsense's config lock
+        # (an flock on config.xml) and while the saved settings are still the old ones
+        import fcntl, re as _re
+        with open('/conf/config.xml') as fh:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fh, fcntl.LOCK_UN)
+                lk = 'free'
+            except OSError:
+                lk = 'held'
+            m = _re.search(r'<unisense[^>]*>.*?<privacy[^>]*>.*?<provider>([^<]*)</provider>', fh.read(), _re.S)
+        open(sys.argv[1], 'a').write('leave-seen lock=%s saved=%s\n' % (lk, m.group(1) if m else '?'))
+        c.sendall(b'{"ok": true}' + b'\0\0\0')
     elif cmd.startswith('unisense privacy lists'):
         c.sendall(b'{"ok": true, "lists": [{"code": "hgz003", "url": "https://x/pro.txt"}, '
                   b'{"code": "custom1", "url": "https://lists.example/mine.txt"}]}' + b'\0\0\0')
@@ -1011,13 +1025,28 @@ $r = $change->invoke($c, function ($s) { $s['level'] = 'strict'; return $s; }, '
 echo 'ph-other ', isset($r['adguard']) ? 'synced' : 'not', "\n";
 $r = $change->invoke($c, function ($s) { $s['provider'] = 'adguard'; $s['agh_url'] = 'http://192.168.1.5:3000'; return $s; }, 't');
 echo 'ph-to-agh ', isset($r['left']) ? 'left' : 'not', "\n";
-$r = $change->invoke($c, function ($s) { $s['provider'] = 'unbound'; $s['services'] = []; return $s; }, 't');
-echo 'agh-to-unbound ', isset($r['left']) ? 'left' : 'not', "\n";
+$r = $change->invoke($c, function ($s) { $s['agh_url'] = 'http://192.168.1.6:3000'; return $s; }, 't');
+echo 'agh-new-address ', isset($r['left']) ? 'left' : 'not', ' ', isset($r['adguard']) ? 'synced' : 'not', "\n";
+$r = $change->invoke($c, function ($s) { $s['agh_user'] = 'someone'; return $s; }, 't');
+echo 'agh-same-address ', isset($r['left']) ? 'left' : 'not', "\n";
+$r = $change->invoke($c, function ($s) { $s['provider'] = 'technitium'; $s['agh_url'] = 'not an address'; return $s; }, 't');
+echo 'td-invalid ', $r['result'], ' ', isset($r['left']) ? 'left' : 'not', "\n";
+$r = $change->invoke($c, function ($s) { $s['provider'] = 'technitium'; $s['agh_url'] = 'http://192.168.1.20:5380'; $s['agh_user'] = ''; return $s; }, 't');
+echo 'agh-to-td ', $r['result'], ' ', isset($r['left']) ? 'left' : 'not', ' ', isset($r['adguard']) ? 'synced' : 'not', "\n";
+$r = $change->invoke($c, function ($s) { $s['allow_for'] = ['dev:aa:bb:cc:00:00:50|roblox.com']; return $s; }, 't');
+echo 'td-dev-allow ', $r['result'], ' ', isset($r['adguard']) ? 'synced' : 'not', "\n";
+echo 'td-dns ', (new \OPNsense\Unisense\Privacy())->dnsServer(), "\n";
+$r = $change->invoke($c, function ($s) { $s['provider'] = 'unbound'; $s['services'] = []; $s['allow_for'] = []; return $s; }, 't');
+echo 'td-to-unbound ', isset($r['left']) ? 'left' : 'not', "\n";
 PHP
 : > "$S/configd.log"
 out="$("$PHP" "$S/papi2.php" 2>>"$S/priv.err")" || true
 t "Pi-hole: chosen or services changed -> one sync; other changes none" 'printf "%s" "$out" | grep -q "^ph-move saved synced" && printf "%s" "$out" | grep -q "^ph-svc synced" && printf "%s" "$out" | grep -q "^ph-other not"' show
-t "moving between AdGuard Home and Pi-hole (one address setting): the one left is cleaned first, then AdGuard Home's" 'printf "%s" "$out" | grep -q "^ph-to-agh left" && printf "%s" "$out" | grep -q "^agh-to-unbound left" && grep -nE "unisense privacy leave .?(pihole|adguard)" "$S/configd.log" | sed "s/:.*leave .\?/ /" | tr -d "\"'"'"'" | awk "{print \$2}" | tr "\n" " " | grep -q "^pihole adguard "' show
+t "moving between providers (one address setting): the one left is cleaned first, each time" 'printf "%s" "$out" | grep -q "^ph-to-agh left" && printf "%s" "$out" | grep -q "^agh-to-td saved left synced" && printf "%s" "$out" | grep -q "^td-to-unbound left" && [ "$(grep -oE "unisense privacy leave .?[a-z]+" "$S/configd.log" | sed "s/.* .\?//" | tr "\n" " ")" = "pihole adguard adguard technitium " ]' show
+t "1.43: a new address for the same provider: the old server is cleaned first, then the new one synced; other login changes leave nothing" 'printf "%s" "$out" | grep -q "^agh-new-address left synced" && printf "%s" "$out" | grep -q "^agh-same-address not"' show
+t "1.43: the leave runs outside the config lock, while the old settings are still saved" '[ "$(grep -c "^leave-seen lock=free" "$S/configd.log")" = 4 ] && ! grep -q "^leave-seen lock=held" "$S/configd.log" && grep "^leave-seen" "$S/configd.log" | sed "s/.*saved=//" | tr "\n" " " | grep -q "^pihole adguard adguard technitium "' show
+t "1.43: settings that would be refused: nothing is left (the leave waits for valid settings)" 'printf "%s" "$out" | grep -q "^td-invalid failed not"' show
+t "1.43: Technitium: saved, synced, its address is the DNS server; an allow for one device is accepted and synced" 'printf "%s" "$out" | grep -q "^td-dev-allow saved synced" && printf "%s" "$out" | grep -q "^td-dns 192.168.1.20"' show
 
 echo "Privacy query log: why and the live view (real controller)"
 cat > "$S/qlog.php" <<'PHP'

@@ -2084,7 +2084,11 @@ def main():
         posts = []
         pg.on('request', lambda r: r.method == 'POST' and posts.append((r.url, r.headers.get('x-csrftoken'), r.post_data)))
         pg.goto(f'{base}/shield.html#privacy'); pg.wait_for_timeout(2500)
-        check(pg.locator('.upv-choice').count() == 3 and pg.is_hidden('[data-upv="dash"]'), 'off: the three ways to switch it on')
+        check(pg.locator('.upv-choice').count() == 4 and pg.is_hidden('[data-upv="dash"]'), 'off: the four ways to switch it on')
+        tdf = '[data-upv-kind="technitium"]'
+        check(pg.locator(tdf + ' [name="agh_user"]').count() == 1 and 'API token' in pg.inner_text(tdf) and
+              'Advanced Blocking' in pg.inner_text(tdf) and pg.get_attribute(tdf + ' [name="agh_url"]', 'placeholder') == 'http://192.168.1.20:5380',
+              'Technitium: address (port 5380), user name optional with an API token, which apps it uses')
         pg.fill('[data-upv-kind="adguard"] [name="agh_url"]', 'http://192.168.1.5:3000')
         pg.fill('[data-upv-kind="adguard"] [name="agh_user"]', 'admin')
         pg.fill('[data-upv-kind="adguard"] [name="agh_pass"]', 'pw')
@@ -2140,6 +2144,26 @@ def main():
         check('Pi-hole could not be cleaned' in pg.inner_text('body') and 'UniSense' in pg.inner_text('body'),
               'moving off a Pi-hole that is down: the page says UniSense\'s entries are still there')
         _H2.PV['left_fail'] = False
+        # Technitium (1.43): connect with an API token (no user name), its dashboard and notes
+        _H2.PV['provider'] = 'off'
+        posts.clear()
+        pg.reload(); pg.wait_for_timeout(2000)
+        pg.fill(tdf + ' [name="agh_url"]', 'http://192.168.1.20:5380')
+        pg.fill(tdf + ' [name="agh_pass"]', 'f' * 64)
+        pg.click(tdf + ' button[type="submit"]')
+        for _ in range(50):
+            if any(u.endswith('/privacy/set') for u, _, _ in posts) and 'Technitium' in pg.inner_text('[data-upv="state"]'):
+                break
+            pg.wait_for_timeout(100)
+        pg.wait_for_timeout(1500)
+        sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/privacy/set')]
+        check(sent and sent[0]['privacy'] == {'provider': 'technitium', 'agh_url': 'http://192.168.1.20:5380', 'agh_user': '', 'agh_pass': 'f' * 64},
+              f'connect Technitium with an API token {sent[:1]}')
+        body = pg.evaluate("document.querySelector('#upv').textContent")      # the settings card may be folded
+        check('Technitium' in pg.inner_text('[data-upv="state"]') and pg.get_attribute('[data-upv="agh-link"]', 'href') == 'http://192.168.1.20:5380'
+              and 'Open Technitium' in pg.inner_text('[data-upv="agh-link"]'), 'dashboard for Technitium, with a link to its web console')
+        check('Install its Advanced Blocking app' in body and 'Query Logs (Sqlite)' in body, 'Technitium: says which of its apps to install', body[-1500:])
+        check(pg.is_disabled('[data-upv-set="safesearch"]') and 'Blocked zones' in body, 'Technitium: no Safe Search; services go to its Blocked zones')
         _H2.PV['provider'] = 'adguard'
         check(not errs, 'no console errors: ' + '; '.join(errs))
         ctx.close()

@@ -53,6 +53,9 @@ class Privacy extends BaseModel
     const POLICY = 'UniSense Privacy';
 
     /* hagezi / OISD lists shipped with Unbound's blocklist (same codes 25.7 - 26.7) */
+    /** the providers on another machine (their own blocking; UniSense talks to their API) */
+    const EXTERNAL = ['adguard', 'pihole', 'technitium'];
+
     const LEVELS = [
         'light' => ['hgz001', 'hgz013'],               // LIGHT + threat intelligence (mini)
         'balanced' => ['hgz003', 'hgz011'],            // PRO + threat intelligence
@@ -723,10 +726,10 @@ class Privacy extends BaseModel
         return true;
     }
 
-    /** the DNS server clients should use: the firewall itself, or the AdGuard Home / Pi-hole host */
+    /** the DNS server clients should use: the firewall itself, or the AdGuard Home / Pi-hole / Technitium host */
     public function dnsServer()
     {
-        if (in_array((string)$this->provider, ['adguard', 'pihole'])) {
+        if (in_array((string)$this->provider, self::EXTERNAL)) {
             $host = parse_url((string)$this->agh_url, PHP_URL_HOST);
             $host = trim((string)$host, '[]');
             return filter_var($host, FILTER_VALIDATE_IP) ? $host : null;

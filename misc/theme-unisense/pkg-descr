@@ -35,6 +35,15 @@ or email.
 Plugin Changelog
 ================
 
+1.43.0
+
+* Privacy: Technitium DNS Server as a fourth provider: dashboard, query log
+  (its Query Logs app), Allow / Block, blocked services, gaming-safe, and
+  profiles and allows for one device through its Advanced Blocking app
+* Privacy with Pi-hole: an allow for one device (a group of its own)
+* Privacy: a new address for AdGuard Home, Pi-hole or Technitium cleans the
+  old server first; leaving a provider no longer holds the settings lock
+
 1.42.0
 
 * Privacy: Pi-hole (v6) as a third provider: dashboard, query log with
