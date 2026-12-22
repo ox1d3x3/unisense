@@ -175,6 +175,14 @@
             return;
         }
         var names = (window.UniSense && window.UniSense.deviceNames) || {};
+        /* a redraw (a refresh, a save's answer) keeps the open Approve menu and the last message */
+        var openMenu = root.querySelector('.usr-menu:not([hidden])');
+        var openId = openMenu && openMenu.parentNode.querySelector('[data-usr-menu]') ?
+            openMenu.parentNode.querySelector('[data-usr-menu]').getAttribute('data-usr-menu') : null;
+        var oldMsg = root.querySelector('[data-usr="msg"]');
+        var keep = oldMsg ? { text: oldMsg.textContent, cls: oldMsg.className } : null;
+        var focusId = document.activeElement && root.contains(document.activeElement) ? document.activeElement.getAttribute('data-usr-approve') : null;
+        var focusDur = focusId ? document.activeElement.getAttribute('data-dur') : null;
         root.innerHTML = head + '<div class="utm-table-wrap"><table class="utm-table ush-table usr-table"><thead><tr>' +
             '<th>Asked</th><th>Who</th><th>Website</th><th>Why</th><th></th></tr></thead><tbody>' +
             d.requests.map(function (r) {
@@ -185,6 +193,22 @@
                     '<td class="usr-why">' + esc(r.reason) + '</td>' +
                     '<td class="ush-c-act">' + status(r) + '</td></tr>';
             }).join('') + '</tbody></table></div><div class="ush-msg" data-usr="msg"></div></div>';
+        if (keep && keep.text) {
+            var m = root.querySelector('[data-usr="msg"]');
+            m.textContent = keep.text;
+            m.className = keep.cls;
+        }
+        if (openId) {
+            var btn = root.querySelector('[data-usr-menu="' + openId.replace(/"/g, '') + '"]');
+            var menu = btn && btn.parentNode.querySelector('.usr-menu');
+            if (menu) {
+                menu.hidden = false;
+                var f = focusDur && menu.querySelector('[data-dur="' + focusDur + '"]');
+                if (f) {
+                    f.focus();
+                }
+            }
+        }
     }
 
     function msg(text, cls) {
