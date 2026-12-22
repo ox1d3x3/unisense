@@ -14,13 +14,15 @@
     privacy.py lists [force]        the blocklists' health: size, own domains, overlap, last download
     privacy.py sync DROP SAFE       AdGuard Home: blocked services (DROP: ids switched off, or -)
                                     and Safe Search (on, off or keep)
-    privacy.py profiles < JSON      AdGuard Home: a persistent client per profile (blocked services, stricter browsing)
+    privacy.py profiles < JSON      AdGuard Home: a persistent client per profile (blocked services, stricter browsing);
+                                    Pi-hole: a group per profile (blocked services, its allows)
 
     One shape for both providers, so the page does not care which one runs:
       - built in: OPNsense's own Unbound statistics (scripts/unbound/stats.py,
         a DuckDB of every query), switched on by UniSense;
       - AdGuard Home: its HTTP API (/control/...), with the address and login
-        saved on the Privacy page.
+        saved on the Privacy page;
+      - Pi-hole (v6 and later): its REST API (/api/...), see pihole.py.
 
     Copyright (c) 2026 Ox1d3x3 — BSD 2-Clause (see LICENSE)
 """
@@ -805,6 +807,8 @@ def clients(cfg, ts=None):
         d = unbound_clients()
     elif prov == 'adguard':
         d = agh_clients(cfg)
+    elif prov == 'pihole':
+        d = PH().clients(cfg)
     else:
         return {'ok': False, 'provider': 'off', 'clients': {}}
     d.update(provider=prov, at=int(ts))
@@ -986,6 +990,13 @@ def agh_profiles(cfg, profiles, a=None, remove=False):
     have = a.call('/control/clients').get('clients') or []
     ours = {c.get('name'): c for c in have if str(c.get('name', '')).startswith(AGH_PREFIX)}
     taken = {str(i).lower() for c in have if c.get('name') not in ours for i in (c.get('ids') or [])}
+    # a client of your own made for the device itself (by its MAC) keeps it too; one for a whole network
+    # (a CIDR) does not: AdGuard Home takes the most specific, so the profile's address wins there
+    own_macs = {i for i in taken if re.match(r'^[0-9a-f]{2}([:-][0-9a-f]{2}){5}$', i)}
+    if own_macs:
+        for ip, mac in ip_macs().items():
+            if mac in own_macs or mac.replace(':', '-') in own_macs:
+                taken.add(ip)
     try:
         known = {x.get('id') for x in (a.call('/control/blocked_services/all').get('blocked_services') or [])}
     except NotFound:
@@ -1111,6 +1122,43 @@ def agh_profiles_from_state(cfg, a=None):
 
 
 # ------------------------------------------------------------------ main
+def PH():
+    import pihole
+    return pihole
+
+
+def pihole_cmd(cmd, argv, cfg):
+    """Pi-hole: the same commands as for AdGuard Home"""
+    ph = PH()
+    if cmd == 'rule':
+        domain = (argv[3] if len(argv) > 3 else '').strip().lower().rstrip('.')
+        if not DOMAIN.match(domain):
+            return out({'ok': False, 'error': 'invalid domain'})
+        return out(ph.rule(cfg, argv[2] if len(argv) > 2 else '', domain))
+    if cmd == 'protection':
+        secs = int(argv[3]) if len(argv) > 3 and argv[3].isdigit() else None
+        return out(ph.protection(cfg, (argv[2] if len(argv) > 2 else '') == 'on', secs))
+    if cmd == 'gaming':
+        return out(ph.gaming(cfg, GAMING))
+    if cmd in ('sync', 'resync', 'profiles'):
+        if cmd == 'profiles':
+            try:
+                profiles = json.loads(sys.stdin.read() or '{}')
+            except ValueError:
+                return out({'ok': False, 'error': 'not JSON'})
+        else:
+            try:
+                with open(PROFILES_STATE) as f:
+                    profiles = json.load(f).get('strict') or {}
+            except (OSError, ValueError, AttributeError):
+                profiles = {}
+        res = ph.apply(cfg, profiles, config_profiles(cfg))
+        if cmd == 'sync' and len(argv) > 3 and argv[3] in ('on', 'off'):
+            res['safesearch'] = 'unsupported'      # Pi-hole has no Safe Search of its own
+        return out(res)
+    return out({'ok': False, 'error': 'not for Pi-hole'})
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else 'summary'
     if cmd == 'dnsbl-index':
@@ -1123,6 +1171,8 @@ def main(argv):
                 return out(unbound_summary())
             if prov == 'adguard':
                 return out(agh_summary(cfg))
+            if prov == 'pihole':
+                return out(PH().summary(cfg))
             return out({'ok': False, 'provider': 'off'})
         if cmd == 'log':
             n = max(10, min(1000, int(argv[2]) if len(argv) > 2 and argv[2].isdigit() else 200))
@@ -1131,11 +1181,13 @@ def main(argv):
                 return out(unbound_log(n, since, cfg))
             if prov == 'adguard':
                 return out(agh_log(cfg, n, since))
+            if prov == 'pihole':
+                return out(PH().log(cfg, n, since, ip_macs(), config_profiles(cfg)))
             return out({'ok': False, 'rows': []})
         if cmd == 'explain':
             if prov == 'unbound':
                 return out(unbound_explain(argv[2] if len(argv) > 2 else '', argv[3] if len(argv) > 3 else '', cfg))
-            return out({'ok': False, 'error': 'only for the built-in blocking (AdGuard Home explains each line itself)'})
+            return out({'ok': False, 'error': 'only for the built-in blocking (AdGuard Home and Pi-hole explain each line themselves)'})
         if cmd == 'why':
             if prov == 'unbound':
                 return out(unbound_why(argv[2] if len(argv) > 2 else '', argv[3] if len(argv) > 3 else ''))
@@ -1148,17 +1200,29 @@ def main(argv):
             if prov == 'adguard':
                 st = AGH(cfg).call('/control/status')
                 return out({'ok': True, 'version': st.get('version', ''), 'protection': bool(st.get('protection_enabled'))})
+            if prov == 'pihole':
+                return out(PH().test(cfg))
             if prov == 'unbound':
                 return out({'ok': os.path.exists(STATS)})
             return out({'ok': False, 'error': 'Privacy is off'})
-        if cmd == 'profiles' and prov != 'adguard':
-            # Privacy moved off AdGuard Home: only taking UniSense's clients out, while its address is still set
-            sys.stdin.read()
+        if cmd == 'leave':
+            # Privacy is moving off AdGuard Home or Pi-hole (the page runs this before the new settings are
+            # saved, so the address is still that server's): take out what UniSense put there
+            left = argv[2] if len(argv) > 2 else ''
+            if left not in ('adguard', 'pihole'):
+                return out({'ok': False, 'error': 'leave adguard or leave pihole'})
             if not cfg['url']:
-                return out({'ok': True, 'clients': []})
-            return out(agh_profiles(cfg, {}, remove=True))
+                return out({'ok': True, 'left': left, 'nothing': True})
+            if left == 'pihole':
+                return out(dict(PH().apply(cfg, {}, remove=True), left=left))
+            return out(dict(agh_profiles(cfg, {}, remove=True), left=left))
+        if prov == 'pihole':
+            return pihole_cmd(cmd, argv, cfg)
+        if cmd == 'profiles' and prov != 'adguard':
+            sys.stdin.read()
+            return out({'ok': True, 'clients': []})     # nothing to keep in step without AdGuard Home
         if prov != 'adguard':
-            return out({'ok': False, 'error': 'only for AdGuard Home'})
+            return out({'ok': False, 'error': 'only for AdGuard Home or Pi-hole'})
         if cmd == 'rule':
             return out(rule_change(cfg, argv[2] if len(argv) > 2 else '', argv[3] if len(argv) > 3 else ''))
         if cmd == 'sync':

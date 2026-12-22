@@ -92,6 +92,7 @@
      data-t-off="{{ lang._('Ad blocking off') }}"
      data-t-on-unbound="{{ lang._('Blocking ads and trackers') }}"
      data-t-on-adguard="{{ lang._('AdGuard Home') }}"
+     data-t-on-pihole="{{ lang._('Pi-hole') }}"
      data-t-queries="{{ lang._('DNS queries') }}"
      data-t-blocked="{{ lang._('Blocked') }}"
      data-t-listed="{{ lang._('Domains on block lists') }}"

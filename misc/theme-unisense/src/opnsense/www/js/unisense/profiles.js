@@ -233,7 +233,8 @@
             (p.services.length ? p.services.length + ' chosen' : 'none') + '</small></span>' +
             '<small class="upr-svc-help">Apps blocked for these devices only, on top of the ones blocked for everyone.' +
             (prov === 'adguard' ? ' In AdGuard Home they appear as a client named “UniSense profile: ' + esc(p.name || '…') + '”.' :
-                prov === 'unbound' ? '' : ' Needs Privacy blocking (Unbound or AdGuard Home).') + '</small>' +
+                prov === 'pihole' ? ' In Pi-hole they appear as a group named “UniSense profile: ' + esc(p.name || '…') + '”, with these devices as its clients.' :
+                prov === 'unbound' ? '' : ' Needs Privacy blocking (Unbound, AdGuard Home or Pi-hole).') + '</small>' +
             '<div class="upv-svcs">' + cat.map(function (x) {
                 var is = p.services.indexOf(x.id) !== -1;
                 return '<button type="button" class="upv-svc' + (is ? ' is-on' : '') + '" data-upr-svc="' + esc(x.id) + '" aria-pressed="' + is + '">' +
@@ -248,6 +249,9 @@
         var prov = S.data && S.data.provider;
         if (prov === 'adguard') {
             return 'Turns on AdGuard Home\'s Parental control (adult sites), Safe Browsing and Safe Search for these devices, on top of your home blocking. Games stay online.';
+        }
+        if (prov === 'pihole') {
+            return 'Pi-hole has no stricter browsing of its own: this needs the built-in blocking or AdGuard Home. Blocked services and allows still work with Pi-hole.';
         }
         return 'Also blocks adult sites, gambling, social media, and VPN or proxy apps, on top of your home blocking. Games stay online.' +
             (prov === 'unbound' ? '' : ' Needs Privacy blocking (Unbound or AdGuard Home).');

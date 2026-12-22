@@ -158,8 +158,9 @@ def settings(root=None):
         'weekly_day': WEEKDAYS.index(t(node, 'weekly_day', 'mon')) if t(node, 'weekly_day', 'mon') in WEEKDAYS else 0,
         'names': names,
         'hostnames': host_names(root),
-        'strict_dns': sh.text(pv, 'provider') in ('unbound', 'adguard'),
+        'strict_dns': sh.text(pv, 'provider') in ('unbound', 'adguard', 'pihole'),
         'dns_provider': sh.text(pv, 'provider'),
+        'ext_url': sh.text(pv, 'agh_url').rstrip('/'),
         'allow_for': scoped_allows(sh.text(pv, 'allow_for')),
         'hostname': '.'.join(x for x in (t(root, 'system/hostname'), t(root, 'system/domain')) if x) or 'OPNsense',
     }
@@ -388,21 +389,27 @@ def strict_profiles(st, cfg, ts):
 def sync_privacy(services=None, strict=None, provider='unbound'):
     """-> True when the DNS policies were brought in line (and applied). With `services` (only
     blocked-services windows moved), Unbound's cache loses just those apps' names, not everything.
-    AdGuard Home: a persistent client per profile, made from `strict` (privacy.py profiles)."""
-    if provider == 'adguard':
+    AdGuard Home: a persistent client per profile, Pi-hole: a group per profile, made from `strict`
+    (privacy.py profiles); "leave-adguard" / "leave-pihole": take UniSense's out of the one Privacy left."""
+    if provider in ('adguard', 'pihole', 'leave-adguard', 'leave-pihole'):
+        args = ['leave', provider[6:]] if provider.startswith('leave-') else ['profiles']
+        where = {'adguard': 'AdGuard Home', 'pihole': 'Pi-hole'}[provider.replace('leave-', '')]
         try:
-            r = subprocess.run([PRIVACY_PY, 'profiles'], input=json.dumps(strict or {}), capture_output=True, text=True,
+            r = subprocess.run([PRIVACY_PY] + args, input=json.dumps(strict or {}), capture_output=True, text=True,
                                timeout=120)
             ans = json.loads(r.stdout or '{}')
         except (OSError, ValueError, subprocess.SubprocessError) as e:
-            log('could not update the profiles in AdGuard Home: %s' % e)
+            log('could not update the profiles in %s: %s' % (where, e))
             return False
         if not ans.get('ok'):
-            log('could not update the profiles in AdGuard Home: %s' % (ans.get('error') or r.stderr.strip()[:300]))
+            log('could not update the profiles in %s: %s' % (where, ans.get('error') or r.stderr.strip()[:300]))
             return False
         if ans.get('conflicts'):
-            log('AdGuard Home: a client of your own already has %s, so the profile does not apply there'
-                % ', '.join(ans['conflicts'][:10]))
+            log('%s: a client of your own already has %s, so the profile does not apply there'
+                % (where, ', '.join(ans['conflicts'][:10])))
+        if ans.get('unsupported'):
+            log('%s has no stricter browsing of its own: profile %s gets its blocked services only'
+                % (where, ', '.join(ans['unsupported'][:5])))
         return True
     try:
         r = subprocess.run([PRIVACY_PHP, 'sync', 'apply'] + (['svc:' + ','.join(services)] if services else []),
@@ -674,7 +681,17 @@ def tick(cfg=None, ts=None):
             (old[u].get('name'), old[u].get('strict', True), old[u].get('ips'), old[u].get('allow', []))
             for u, p in strict.items())
         moved = sorted({x for u, p in strict.items() for x in set(p['svc']) ^ set(old[u].get('svc', []))}) if svc_only else None
-        agh_left = bool(st.get('agh_clients')) and cfg.get('dns_provider') != 'adguard'
+        ext = st.get('ext_profiles') or ('adguard' if st.get('agh_clients') else '')
+        agh_left = ext if ext and cfg.get('dns_provider') != ext else ''
+        was = st.get('ext_url')
+        if agh_left and ((was is not None and was != cfg.get('ext_url', '')) or
+                         (was is None and cfg.get('dns_provider') in ('adguard', 'pihole'))):
+            # (state from before 1.42 has no address: when the address now belongs to the other one, skip it)
+            # the page left it before saving the new address (and AdGuard Home and Pi-hole share that
+            # setting): nothing to do here, and the new address is not the server that was left
+            st.pop('ext_profiles', None)
+            st.pop('agh_clients', None)
+            agh_left = ''
         agh_failed = st.get('agh_failed', 0)
         collect_events(st, cfg, new_macs, seen, ts)
         save_state(st)
@@ -692,18 +709,22 @@ def tick(cfg=None, ts=None):
                 st['strict'] = strict
                 st['strict_at'] = int(ts)
                 st.pop('strict_failed', None)
-                if prov == 'adguard' and strict:
-                    st['agh_clients'] = True
+                if prov in ('adguard', 'pihole') and strict:
+                    st['ext_profiles'] = prov       # what to take out of it if Privacy moves away
+                    st['ext_url'] = cfg.get('ext_url', '')
+                    st.pop('agh_clients', None)
             else:
                 st['strict_failed'] = int(ts)
             save_state(st)
     elif agh_left and ts - agh_failed >= RETRY:
-        # Privacy moved off AdGuard Home: take UniSense's clients out of it once
-        ok = sync_privacy(None, {}, 'adguard')
+        # Privacy moved off AdGuard Home or Pi-hole: take UniSense's clients / groups out of it once
+        ok = sync_privacy(None, {}, 'leave-' + agh_left)
         with Locked():
             st = load_state()
             if ok:
                 st.pop('agh_clients', None)
+                st.pop('ext_profiles', None)
+                st.pop('ext_url', None)
                 st.pop('agh_failed', None)
             else:
                 st['agh_failed'] = int(ts)

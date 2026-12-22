@@ -35,6 +35,17 @@ or email.
 Plugin Changelog
 ================
 
+1.42.0
+
+* Privacy: Pi-hole (v6) as a third provider: dashboard, query log with
+  reasons, Allow / Block, blocked services, gaming-safe rules, and profiles
+  as Pi-hole groups
+* Profiles with AdGuard Home: your own clients by MAC are respected, and a
+  client of yours for a whole network no longer holds a profile's devices
+* Privacy: moving between AdGuard Home and Pi-hole cleans the one you left
+  before the new address is saved
+* Tests: per-device allows checked with OPNsense's own blocklist matcher
+
 1.41.0
 
 * Profiles: blocked services and stricter browsing work with AdGuard Home

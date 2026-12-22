@@ -39,6 +39,8 @@ jobs:
         run: python3 tests/test-shield.py
       - name: Profiles backend (devices, bedtime, pause, notifications)
         run: python3 tests/test-profiles.py
+      - name: Privacy with Pi-hole (a stand-in for its v6 API)
+        run: python3 tests/test-pihole.py
       # OPNsense runs Python 3.11 with an older DuckDB: test the Privacy backend the same way
       - name: Python 3.11 (as on OPNsense)
         id: py311

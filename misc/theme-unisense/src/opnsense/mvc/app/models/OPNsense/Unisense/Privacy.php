@@ -723,10 +723,10 @@ class Privacy extends BaseModel
         return true;
     }
 
-    /** the DNS server clients should use: the firewall itself, or the AdGuard Home host */
+    /** the DNS server clients should use: the firewall itself, or the AdGuard Home / Pi-hole host */
     public function dnsServer()
     {
-        if ((string)$this->provider === 'adguard') {
+        if (in_array((string)$this->provider, ['adguard', 'pihole'])) {
             $host = parse_url((string)$this->agh_url, PHP_URL_HOST);
             $host = trim((string)$host, '[]');
             return filter_var($host, FILTER_VALIDATE_IP) ? $host : null;

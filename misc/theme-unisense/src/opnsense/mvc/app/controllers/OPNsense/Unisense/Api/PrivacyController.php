@@ -233,6 +233,15 @@ class PrivacyController extends ApiControllerBase
                 $cnf->unlock();
                 return ['result' => 'failed', 'validations' => $validations];
             }
+            /*
+             * leaving AdGuard Home or Pi-hole: take out what UniSense put there now, while the saved
+             * address is still that server's (AdGuard Home and Pi-hole share the address setting)
+             */
+            $left = null;
+            if (in_array($old['provider'], ['adguard', 'pihole']) && ($new['provider'] ?? $old['provider']) !== $old['provider']) {
+                $left = $this->runJson('unisense privacy leave', [$old['provider']], 60);
+                $left = is_array($left) ? $left + ['left' => $old['provider']] : ['ok' => false, 'error' => 'no answer', 'left' => $old['provider']];
+            }
             $res = $mdl->syncAndSave(false, $description);
             $cnf->unlock();
         } catch (\Throwable $e) {
@@ -291,7 +300,17 @@ class PrivacyController extends ApiControllerBase
                 $sync = $this->runJson('unisense privacy sync', [count($drop) ? implode(',', $drop) : '-', $safe], 30);
             }
         }
+        if ($now['provider'] === 'pihole') {
+            /* Pi-hole: everyone's blocked services and the profiles' groups, all in one pass (UniSense's entries only) */
+            $moved = ($old['provider'] ?? '') !== 'pihole';
+            if ($moved || ($old['services'] ?? []) != $now['services'] || ($old['allow_for'] ?? []) != $now['allow_for']) {
+                $sync = $this->runJson('unisense privacy sync', ['-', 'keep'], 60);
+            }
+        }
         $out = ['result' => 'saved', 'settings' => $now, 'applied' => $applied, 'quick' => count($quick) > 0];
+        if ($left !== null) {
+            $out['left'] = $left;               // what came out of the one Privacy left (or why it could not)
+        }
         if ($sync !== null) {
             $out['adguard'] = $sync;
         }
@@ -340,6 +359,9 @@ class PrivacyController extends ApiControllerBase
             if (!preg_match('/^(dev:[0-9a-f]{2}(:[0-9a-f]{2}){5}|prof:[0-9a-f-]{36})$/', $for) || $action === 'block') {
                 return ['ok' => false, 'error' => 'invalid device or profile'];
             }
+            if (strpos($for, 'dev:') === 0 && $action === 'allow' && (string)(new Privacy())->provider === 'pihole') {
+                return ['ok' => false, 'error' => 'With Pi-hole, allow for every device or for a profile.'];
+            }
             $item = $for . '|' . $domain;
             $r = $this->change(function ($s) use ($item, $action) {
                 $s['allow_for'] = array_values(array_diff($s['allow_for'], [$item]));
@@ -353,9 +375,10 @@ class PrivacyController extends ApiControllerBase
                 /* AdGuard Home: the profile's client and the rule for it, now */
                 $r['adguard'] = $this->runJson('unisense privacy resync', [], 30);
             }
+            /* Pi-hole: the change() above already ran its sync (allow_for changed) */
             return ['ok' => $ok] + $r;
         }
-        if ((string)(new Privacy())->provider === 'adguard') {
+        if (in_array((string)(new Privacy())->provider, ['adguard', 'pihole'])) {
             return $this->runJson('unisense privacy rule', [$action, $domain], 30);
         }
         $r = $this->change(function ($s) use ($domain, $action) {

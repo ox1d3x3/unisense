@@ -193,7 +193,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - **DNS per device** in the Network Map's device panel: lookups in the last 24 hours and how many were blocked, with a link to that device's query log
 - A dashboard: queries and share blocked, the last 24 hours, top blocked domains, top domains, busiest devices, and a searchable query log with **Allow / Block** on every line
 - **Live query log with why:** switch on **Live** to watch lookups as they happen. Every line says why it was blocked or let through, and for whom (*Blocked service: TikTok · Kids profile*, *On the hagezi PRO list · every device*, *Your allow list*, *Gaming-safe*). Click a domain for the exact entry that matched and how to let it through
-- **Already run AdGuard Home?** Connect it instead: the same dashboard, allow / block and its filtering switch
+- **Already run AdGuard Home or Pi-hole?** Connect it instead: the same dashboard, allow / block and its blocking switch
 - **Stops devices going around it**: sends hard-coded DNS (8.8.8.8) to the firewall and refuses DNS-over-TLS to other servers
 
 **Coverage**
@@ -403,7 +403,8 @@ What is open to the whole Internet (port forwards, WAN pass rules) is shown but 
 - **With AdGuard Home**, each profile that blocks services or has stricter browsing becomes a persistent client in AdGuard Home named **UniSense profile: …**, with its devices' addresses (IPv4 and IPv6, kept up to date every minute). Its blocked services are everyone's plus the profile's own, and follow the Privacy page when you change everyone's. Only UniSense's clients are added, changed or removed; an address that already belongs to one of your own clients stays with it (the system log says which). When Privacy moves off AdGuard Home, UniSense's clients are taken out of it.
 - **Bedtime:** no Internet between two times, with separate times for school nights (Sunday to Thursday) and weekends (Friday and Saturday). A window can run past midnight.
 - **Pause:** for 1 hour, until tomorrow morning (06:00), or until you resume.
-- **A device in two profiles** with AdGuard Home goes with the first one (AdGuard Home keeps an address in one client only); the system log says so.
+- **A device in two profiles** with AdGuard Home or Pi-hole goes with the first one (they keep an address in one client only); the system log says so. A client of your own for that device, by its address or (with Pi-hole or AdGuard Home) its MAC, keeps it.
+- **With Pi-hole**, each profile that blocks services becomes a group named **UniSense profile: …** with its blocked services, and its devices become clients in that group (and in Pi-hole's default group, so your lists still apply).
 
 Devices on your own networks are followed by their MAC address (ARP and NDP, every minute), so a new IP address changes nothing; DHCP reservations are not needed. The block page knows these devices too, so it never tells them a site is unblocked when only their profile blocks it. A paused device stays on the Wi-Fi and can still reach the firewall itself (DNS, the block page), but nothing else, and its open connections are ended. This is one more floating rule, **UniSense: paused devices (no Internet)**, using the `unisense_paused` table.
 
@@ -431,6 +432,7 @@ Access is a separate privilege, **Lobby: Shield**. Uninstalling UniSense removes
 
   Extras: scams and fake shops, pop-up ads, gambling, social networks (26.1+), adult content, and DNS-over-HTTPS / VPN / proxy services.
 - **AdGuard Home.** If you already run it on another machine, enter its address and login. UniSense shows its numbers and query log, and Allow / Block go into its custom rules. Lists stay managed in AdGuard Home.
+- **Pi-hole** (version 6 or later). Enter its address and its password (or an app password from Pi-hole's *Settings → Web interface / API*). UniSense shows its numbers and query log with the reason for each block, and Allow / Block become Pi-hole domain rules commented **UniSense**; your own rules in Pi-hole are never changed. Blocked services become deny rules (**UniSense service: …**), and profiles become Pi-hole groups (**UniSense profile: …**) with their devices as clients. UniSense keeps one login session and reuses it. What Pi-hole can't do here: stricter browsing for a profile, Safe Search, and an allow for a single device (allow for every device or for a profile instead). When Privacy moves off Pi-hole, UniSense's groups, clients and service rules are taken out; your Allow / Block rules stay.
 
 **Gaming-safe** (on by default) keeps logins, stores, matchmaking, anti-cheat and voice working for PlayStation, Xbox, Steam, Battle.net, Ubisoft, Activision, EA, Epic, Riot and Discord, whatever the lists say. With AdGuard Home, one button adds the same allow rules there.
 

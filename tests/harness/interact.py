@@ -2084,11 +2084,11 @@ def main():
         posts = []
         pg.on('request', lambda r: r.method == 'POST' and posts.append((r.url, r.headers.get('x-csrftoken'), r.post_data)))
         pg.goto(f'{base}/shield.html#privacy'); pg.wait_for_timeout(2500)
-        check(pg.locator('.upv-choice').count() == 2 and pg.is_hidden('[data-upv="dash"]'), 'off: the two ways to switch it on')
-        pg.fill('[data-upv-form="agh"] [name="agh_url"]', 'http://192.168.1.5:3000')
-        pg.fill('[data-upv-form="agh"] [name="agh_user"]', 'admin')
-        pg.fill('[data-upv-form="agh"] [name="agh_pass"]', 'pw')
-        pg.click('[data-upv-form="agh"] button[type="submit"]')
+        check(pg.locator('.upv-choice').count() == 3 and pg.is_hidden('[data-upv="dash"]'), 'off: the three ways to switch it on')
+        pg.fill('[data-upv-kind="adguard"] [name="agh_url"]', 'http://192.168.1.5:3000')
+        pg.fill('[data-upv-kind="adguard"] [name="agh_user"]', 'admin')
+        pg.fill('[data-upv-kind="adguard"] [name="agh_pass"]', 'pw')
+        pg.click('[data-upv-kind="adguard"] button[type="submit"]')
         for _ in range(50):          # the save and the connection test, however slow the machine
             if any(u.endswith('/privacy/set') for u, _, _ in posts) and 'AdGuard' in pg.inner_text('[data-upv="state"]'):
                 break
@@ -2100,6 +2100,47 @@ def main():
         check('AdGuard' in pg.inner_text('[data-upv="state"]') and pg.is_visible('[data-upv="agh-link"]'), 'dashboard for AdGuard Home, with a link to it')
         sw = pg.evaluate("document.documentElement.scrollWidth")
         check(sw <= 390, f'phone: no horizontal overflow ({sw})')
+        # Pi-hole (1.42): its own form (no user name), the dashboard, a link to its web page
+        _H2.PV['provider'] = 'off'
+        posts.clear()
+        pg.reload(); pg.wait_for_timeout(2000)
+        check(pg.locator('[data-upv-kind="pihole"] [name="agh_user"]').count() == 0 and 'app password' in pg.inner_text('[data-upv-kind="pihole"]'),
+              'Pi-hole: address and password (or an app password), no user name')
+        pg.fill('[data-upv-kind="pihole"] [name="agh_url"]', 'http://192.168.1.10')
+        pg.fill('[data-upv-kind="pihole"] [name="agh_pass"]', 'app-pw')
+        pg.click('[data-upv-kind="pihole"] button[type="submit"]')
+        for _ in range(50):
+            if any(u.endswith('/privacy/set') for u, _, _ in posts) and 'Pi-hole' in pg.inner_text('[data-upv="state"]'):
+                break
+            pg.wait_for_timeout(100)
+        pg.wait_for_timeout(300)
+        sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/privacy/set')]
+        check(sent and sent[0]['privacy'] == {'provider': 'pihole', 'agh_url': 'http://192.168.1.10', 'agh_user': '', 'agh_pass': 'app-pw'},
+              f'connect Pi-hole {sent[:1]}')
+        check('Pi-hole' in pg.inner_text('[data-upv="state"]') and pg.get_attribute('[data-upv="agh-link"]', 'href') == 'http://192.168.1.10/admin/'
+              and 'Open Pi-hole' in pg.inner_text('[data-upv="agh-link"]'), 'dashboard for Pi-hole, with a link to its web page')
+        svc = pg.inner_text('[data-upv="services"]') if pg.locator('[data-upv="services"]').count() else ''
+        check('no Safe Search of its own' in svc and pg.is_disabled('[data-upv-set="safesearch"]'),
+              'Pi-hole: Safe Search says it has none (switch off)')
+        pg.wait_for_timeout(1500)
+        stats = pg.inner_text('[data-upv="stats"]') if pg.locator('[data-upv="stats"]').count() else ''
+        check('domains on block lists' in stats.lower() and '1.2M' in stats and 'null' not in stats
+              and 'average answer' not in stats.lower(), f'Pi-hole: its list size in place of an answer time ({stats[:160]!r})')
+        # moving off a Pi-hole that can't be reached: saved, and the page says what is left there
+        _H2.PV['left_fail'] = True
+        posts.clear()
+        seg = pg.locator('.upv-provider [data-upv-provider="unbound"]')
+        check(seg.count() == 1, 'the provider switch has Unbound')
+        if seg.count():
+            seg.first.scroll_into_view_if_needed(); seg.first.click()
+            for _ in range(50):
+                if 'could not be cleaned' in pg.inner_text('body'):
+                    break
+                pg.wait_for_timeout(100)
+        check('Pi-hole could not be cleaned' in pg.inner_text('body') and 'UniSense' in pg.inner_text('body'),
+              'moving off a Pi-hole that is down: the page says UniSense\'s entries are still there')
+        _H2.PV['left_fail'] = False
+        _H2.PV['provider'] = 'adguard'
         check(not errs, 'no console errors: ' + '; '.join(errs))
         ctx.close()
 

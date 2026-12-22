@@ -138,7 +138,7 @@
         root.innerHTML =
             '<div class="utm-head"><span class="ush-state" data-upv="state"></span><span class="utm-db" data-upv="sub"></span>' +
             '<span class="utm-head-actions"><a class="btn btn-default btn-sm" data-upv="agh-link" target="_blank" rel="noopener" hidden>' +
-            '<i class="fa fa-arrow-up-right-from-square fa-fw"></i> AdGuard Home</a></span></div>' +
+            '<i class="fa fa-arrow-up-right-from-square fa-fw"></i> <span>AdGuard Home</span></a></span></div>' +
             '<div class="utm-banner is-error" data-upv="banner" hidden></div>' +
             '<div data-upv="setup"></div>' +
             '<div data-upv="dash" hidden>' +
@@ -489,6 +489,13 @@
         }, POLL_MS);
     }
 
+    /* AdGuard Home and Pi-hole run on another machine; the page treats them alike */
+    var EXT = { adguard: 'AdGuard Home', pihole: 'Pi-hole' };
+
+    function isExt(p) {
+        return p === 'adguard' || p === 'pihole';
+    }
+
     /* ------------------------------------------------------------- render */
     function render() {
         var s = S.settings;
@@ -496,12 +503,17 @@
         var st = q('state');
         st.className = 'ush-state ' + (on ? 'is-on' : 'is-off');
         setHtml(st, '<i class="fa ' + (on ? 'fa-user-shield' : 'fa-user') + ' fa-fw"></i><span>' +
-            esc(on ? (s.provider === 'adguard' ? t('onAdguard', 'AdGuard Home') : t('onUnbound', 'Blocking ads and trackers')) : t('off', 'Ad blocking off')) + '</span>' +
+            esc(on ? (s.provider === 'adguard' ? t('onAdguard', 'AdGuard Home') : s.provider === 'pihole' ? t('onPihole', 'Pi-hole') :
+                t('onUnbound', 'Blocking ads and trackers')) : t('off', 'Ad blocking off')) + '</span>' +
             (on && s.provider === 'unbound' ? '<small>' + esc(levelName(s.level)) + '</small>' : ''));
         var link = q('agh-link');
-        link.hidden = s.provider !== 'adguard' || !s.agh_url;
+        link.hidden = !isExt(s.provider) || !s.agh_url;
         if (!link.hidden) {
-            link.href = s.agh_url;
+            link.href = s.provider === 'pihole' && !/\/admin\/?$/.test(s.agh_url) ? s.agh_url.replace(/\/$/, '') + '/admin/' : s.agh_url;
+            var lt = link.querySelector('span');
+            if (lt) {
+                lt.textContent = 'Open ' + EXT[s.provider];
+            }
         }
         q('dash').hidden = !on;
         renderSetup();
@@ -527,12 +539,19 @@
         return l;
     }
 
-    function aghFields(s) {
-        return '<form class="upv-agh" data-upv-form="agh">' +
-            '<label class="ush-field"><span>Address</span><input class="form-control" name="agh_url" placeholder="http://192.168.1.5:3000" value="' + esc(s.agh_url) + '"></label>' +
-            '<div class="upv-two"><label class="ush-field"><span>User name</span><input class="form-control" name="agh_user" autocomplete="off" value="' + esc(s.agh_user) + '"></label>' +
-            '<label class="ush-field"><span>Password</span><input class="form-control" type="password" name="agh_pass" autocomplete="new-password" placeholder="' +
-            (s.agh_pass ? '•••••••• saved' : '') + '"></label></div>' +
+    /* the address and login of AdGuard Home or Pi-hole (kind); the same three settings hold either */
+    function aghFields(s, kind) {
+        kind = kind || (s.provider === 'pihole' ? 'pihole' : 'adguard');
+        var ph = kind === 'pihole';
+        var saved = s.provider === kind;
+        return '<form class="upv-agh" data-upv-form="agh" data-upv-kind="' + kind + '">' +
+            '<label class="ush-field"><span>Address</span><input class="form-control" name="agh_url" placeholder="' +
+            (ph ? 'http://192.168.1.10' : 'http://192.168.1.5:3000') + '" value="' + esc(saved || !isExt(s.provider) ? s.agh_url : '') + '"></label>' +
+            '<div class="upv-two">' + (ph ? '' : '<label class="ush-field"><span>User name</span><input class="form-control" name="agh_user" autocomplete="off" value="' +
+                esc(saved ? s.agh_user : '') + '"></label>') +
+            '<label class="ush-field"><span>' + (ph ? 'Password or app password' : 'Password') + '</span><input class="form-control" type="password" name="agh_pass" autocomplete="new-password" placeholder="' +
+            (s.agh_pass && saved ? '•••••••• saved' : '') + '"></label></div>' +
+            (ph ? '<p class="upv-note">Pi-hole 6 or later. An app password (Pi-hole: Settings → Web interface / API) is best: it works even with two-factor sign-in.</p>' : '') +
             '<div class="ush-row"><button type="submit" class="btn btn-primary btn-sm">Save and connect</button>' +
             '<span class="ush-msg" data-upv="agh-msg"></span></div></form>';
     }
@@ -553,7 +572,9 @@
             (unboundOff ? '<p class="ush-err">Unbound DNS is switched off on this firewall: turn it on under Services: Unbound DNS first.</p>' : '') +
             '<button type="button" class="btn btn-primary btn-sm" data-upv-provider="unbound"' + (unboundOff ? ' disabled' : '') + '>Turn on</button></div>' +
             '<div class="upv-choice"><b><i class="fa fa-server"></i> AdGuard Home</b>' +
-            '<p>Already run AdGuard Home on another machine? Connect it: its numbers, query log and allow / block show up here.</p>' + aghFields(s) + '</div>' +
+            '<p>Already run AdGuard Home on another machine? Connect it: its numbers, query log and allow / block show up here.</p>' + aghFields(s, 'adguard') + '</div>' +
+            '<div class="upv-choice"><b><i class="fa fa-circle-nodes"></i> Pi-hole</b>' +
+            '<p>Already run Pi-hole (6 or later)? Connect it: its numbers, query log, allow / block and blocked services show up here.</p>' + aghFields(s, 'pihole') + '</div>' +
             '</div><div class="ush-msg" data-upv="setup-msg"></div></div>');
     }
 
@@ -574,7 +595,7 @@
     function syncProtection() {
         var d = S.sum;
         var el = root.querySelector('[data-upv-set="protection"]');
-        if (!el || !d || d.provider !== 'adguard' || document.activeElement === el) {
+        if (!el || !d || !isExt(d.provider) || document.activeElement === el) {
             return;
         }
         el.checked = !!d.protection;
@@ -616,10 +637,12 @@
             stat('fa-arrow-right-arrow-left', t('queries', 'DNS queries'), num(d.total), period, 'is-in') +
             stat('fa-ban', t('blocked', 'Blocked'), num(d.blocked), d.pct + '% of all queries', 'is-out') +
             (d.provider === 'unbound' ? stat('fa-list-check', t('listed', 'Domains on block lists'), num(d.listed), levelName(s.level), 'is-list') :
-                stat('fa-gauge-high', t('speed', 'Average answer'), d.ms + ' ms', d.protection ? 'filtering on' : 'filtering OFF', d.protection ? 'is-list' : 'is-alert')) +
+                d.provider === 'pihole' ? stat('fa-list-check', t('listed', 'Domains on block lists'), num(d.listed || 0), d.protection ? t('blockingOn', 'blocking on') : t('blockingOff', 'blocking OFF'),
+                    d.protection ? 'is-list' : 'is-alert') :
+                stat('fa-gauge-high', t('speed', 'Average answer'), d.ms == null ? '–' : d.ms + ' ms', d.protection ? 'filtering on' : 'filtering OFF', d.protection ? 'is-list' : 'is-alert')) +
             stat('fa-laptop', t('topClient', 'Busiest device'), top ? (top.name || S.names[top.client] || top.client) : '–',
                 top ? num(top.count) + ' queries' : '', 'is-clear'));
-        setHtml(q('sub'), d.provider === 'adguard' ? 'AdGuard Home ' + esc(d.version || '') : 'Unbound DNS · updated every ' + (POLL_MS / 1000) + ' s');
+        setHtml(q('sub'), isExt(d.provider) ? EXT[d.provider] + ' ' + esc(d.version || '') : 'Unbound DNS · updated every ' + (POLL_MS / 1000) + ' s');
         // chart
         var ser = d.series || [];
         var max = Math.max.apply(null, ser.map(function (x) { return x.total; }).concat([1]));
@@ -669,7 +692,7 @@
             return actBtn(r.domain, 'allow', true);
         }
         var name = (r.name || S.names[r.ip] || r.ip || 'this device');
-        var items = [['', 'For every device'], ['dev:' + r.mac, 'Only for ' + name]].concat((r.profiles || []).map(function (p) {
+        var items = [['', 'For every device']].concat(S.settings.provider === 'pihole' ? [] : [['dev:' + r.mac, 'Only for ' + name]]).concat((r.profiles || []).map(function (p) {
             return ['prof:' + p.uuid, 'For the ' + p.name + ' profile'];
         }));
         var open = S.menu === key;
@@ -774,9 +797,11 @@
         var s = S.settings;
         var catalog = (S.info && S.info.services) || [];
         var on = s.services || [];
-        var html = '<ul class="ush-feeds"><li class="ush-feed' + (s.safesearch ? ' is-on' : '') + '">' + sw('safesearch', s.safesearch) +
+        var ph = s.provider === 'pihole';
+        var html = '<ul class="ush-feeds"><li class="ush-feed' + (s.safesearch && !ph ? ' is-on' : '') + '">' + sw('safesearch', s.safesearch && !ph, ph) +
             '<span class="ush-feed-body"><span class="ush-feed-name"><i class="fa fa-magnifying-glass"></i> Safe Search</span><small>' +
             esc(s.provider === 'adguard' ? 'Google, Bing, DuckDuckGo and YouTube show family-safe results (set in AdGuard Home).' :
+                ph ? 'Pi-hole has no Safe Search of its own: the built-in blocking and AdGuard Home have one.' :
                 'Google, Bing, DuckDuckGo and YouTube show family-safe results, for every device.') + '</small></span></li></ul>';
         if (s.provider === 'unbound' && S.info && S.info.safesearch_core && !s.safesearch) {
             html += '<p class="upv-note">Safe Search is already on in Unbound\'s own settings.</p>';
@@ -794,6 +819,8 @@
         }).join('');
         if (s.provider === 'adguard') {
             html += '<p class="upv-note">Set in AdGuard Home\'s Blocked services; ones you picked there yourself stay as they are.</p>';
+        } else if (ph) {
+            html += '<p class="upv-note">Added to Pi-hole as wildcard rules in its default group (comment “UniSense service: …”); your own rules there stay as they are.</p>';
         }
         setHtml(q('services'), html + '<div class="ush-msg" data-upv="svc-msg"></div>');
     }
@@ -807,11 +834,11 @@
         var s = S.settings;
         var info = S.info || { extras: [] };
         var html = '<div class="upv-provider"><span>Provider</span><span class="ush-seg">' +
-            [['unbound', 'Built in'], ['adguard', 'AdGuard Home'], ['off', 'Off']].map(function (p) {
+            [['unbound', 'Built in'], ['adguard', 'AdGuard Home'], ['pihole', 'Pi-hole'], ['off', 'Off']].map(function (p) {
                 return '<button type="button" data-upv-provider="' + p[0] + '"' + (s.provider === p[0] ? ' class="is-active"' : '') + '>' + p[1] + '</button>';
             }).join('') + '</span></div>';
-        if (S.aghForm && s.provider !== 'adguard') {
-            html += '<p class="upv-note">Enter your AdGuard Home server. Blocking moves there when you save; until then nothing changes.</p>' + aghFields(s);
+        if (S.aghForm && s.provider !== S.aghForm) {
+            html += '<p class="upv-note">Enter your ' + EXT[S.aghForm] + ' server. Blocking moves there when you save; until then nothing changes.</p>' + aghFields(s, S.aghForm);
         }
         if (s.provider === 'unbound') {
             html += '<div class="upv-levels">' + LEVELS.map(function (l) {
@@ -828,14 +855,16 @@
                 esc(t('gaming', 'Logins, stores, matchmaking, anti-cheat and voice are never blocked.')) + '</small></span></li></ul>' +
                 '<p class="upv-note">Shown in <i>Services: Unbound DNS: Blocklist</i> as the policy “UniSense Privacy”' +
                 (S.info && S.info.policies > 1 ? '; your other policies there keep working.' : '.') + ' Lists are downloaded and refreshed by Unbound.</p>';
-        } else if (s.provider === 'adguard') {
+        } else if (isExt(s.provider)) {
             var d = S.sum || {};
-            html += aghFields(s) +
+            html += (S.aghForm && S.aghForm !== s.provider ? '' : aghFields(s)) +
                 '<ul class="ush-feeds"><li class="ush-feed' + (d.protection ? ' is-on' : '') + '">' + sw('protection', !!d.protection, !d.ok) +
-                '<span class="ush-feed-body"><span class="ush-feed-name">Filtering</span><small>Switch AdGuard Home\'s blocking on or off.</small></span></li></ul>' +
+                '<span class="ush-feed-body"><span class="ush-feed-name">' + (s.provider === 'pihole' ? 'Blocking' : 'Filtering') + '</span><small>Switch ' +
+                EXT[s.provider] + '\'s blocking on or off.</small></span></li></ul>' +
                 '<div class="ush-row"><button type="button" class="btn btn-default btn-sm" data-upv-action="gaming"><i class="fa fa-gamepad"></i> Add the gaming-safe allow rules</button>' +
                 '<span class="ush-msg" data-upv="gaming-msg"></span></div>' +
-                '<p class="upv-note">Block lists are chosen in AdGuard Home itself.</p>';
+                '<p class="upv-note">Block lists are chosen in ' + EXT[s.provider] + ' itself.' +
+                (s.provider === 'pihole' ? ' Profiles become Pi-hole groups (“UniSense profile: …”) with their devices as clients: their blocked services and allows apply there; stricter browsing needs the built-in blocking or AdGuard Home.' : '') + '</p>';
         }
         setHtml(q('settings'), html + '<div class="ush-msg" data-upv="settings-msg"></div>');
     }
@@ -848,7 +877,8 @@
                     '<button type="button" class="ush-chip-x" data-upv-domain="' + esc(dmn) + '" data-upv-act="remove" aria-label="Remove ' + esc(dmn) + '"><i class="fa fa-xmark"></i></button></span>';
             }).join('');
         };
-        var aghNote = s.provider === 'adguard' ? '<p class="upv-note">With AdGuard Home, allow and block go into its own custom rules.</p>' : '';
+        var aghNote = s.provider === 'adguard' ? '<p class="upv-note">With AdGuard Home, allow and block go into its own custom rules.</p>' :
+            s.provider === 'pihole' ? '<p class="upv-note">With Pi-hole, allow and block go into its domain lists, as wildcards (the domain and its subdomains, comment “UniSense”).</p>' : '';
         var names = s.allow_for_names || {};
         var scoped = (s.allow_for || []).map(function (item) {
             var p = item.split('|');
@@ -938,8 +968,12 @@
                 S.settings = r.settings;
                 render();
                 var missing = (r.adguard && r.adguard.unknown) || [];
-                if (r.adguard && r.adguard.ok === false) {
-                    msg(where, 'Saved, but AdGuard Home did not take it: ' + errText(r.adguard), 'is-error');
+                if (r.left && r.left.ok === false) {
+                    /* the provider it moved off could not be reached: what UniSense put there is still there */
+                    msg(where, 'Saved, but ' + (EXT[r.left.left] || EXT[r.left.from] || 'the provider you left') +
+                        ' could not be cleaned: ' + errText(r.left) + '. Remove the entries named UniSense there yourself, or switch back and off again once it is reachable.', 'is-error');
+                } else if (r.adguard && r.adguard.ok === false) {
+                    msg(where, 'Saved, but ' + (EXT[S.settings.provider] || 'it') + ' did not take it: ' + errText(r.adguard), 'is-error');
                 } else if (missing.length) {
                     msg(where, 'Saved. This AdGuard Home version does not know ' + missing.map(svcName).join(', ') + ': update AdGuard Home to block it.', 'is-error');
                 } else {
@@ -960,7 +994,8 @@
     }
 
     function saveAgh(form) {
-        var body = { provider: 'adguard', agh_url: form.agh_url.value.trim(), agh_user: form.agh_user.value.trim() };
+        var kind = form.getAttribute('data-upv-kind') || 'adguard';
+        var body = { provider: kind, agh_url: form.agh_url.value.trim(), agh_user: form.agh_user ? form.agh_user.value.trim() : '' };
         if (form.agh_pass.value) {
             body.agh_pass = form.agh_pass.value;
         }
@@ -971,7 +1006,14 @@
             }
             S.aghForm = false;
             fetchJson(API + 'test', 20000).then(function (r) {
-                msg('agh-msg', r && r.ok ? 'Connected to AdGuard Home ' + (r.version || '') + '.' : (r && r.error) || 'Could not connect.', r && r.ok ? 'is-ok' : 'is-error');
+                var m = root.querySelector('[data-upv-kind="' + kind + '"] [data-upv="agh-msg"]');
+                var text = r && r.ok ? 'Connected to ' + EXT[kind] + ' ' + (r.version || '') + '.' : (r && r.error) || 'Could not connect.';
+                if (m) {
+                    m.textContent = text;
+                    m.className = 'ush-msg ' + (r && r.ok ? 'is-ok' : 'is-error');
+                } else {
+                    msg('agh-msg', text, r && r.ok ? 'is-ok' : 'is-error');
+                }
                 loadData();
             });
         });
@@ -1011,6 +1053,10 @@
                 if (r.settings) {
                     S.settings = r.settings;
                     renderRules();
+                }
+                if (r.note) {
+                    msg('rules-msg', dmn + ': ' + r.note, /lets .* through/.test(r.note) ? 'is-error' : 'is-ok');
+                    return true;
                 }
                 msg('rules-msg', dmn + (act === 'allow' ? ' allowed.' : act === 'block' ? ' blocked.' : ' removed.') +
                     (S.settings.provider === 'unbound' ? ' Unbound picks it up in a few seconds.' : ''), 'is-ok');
@@ -1096,11 +1142,11 @@
         var p = c('[data-upv-provider]');
         if (p) {
             var prov = p.getAttribute('data-upv-provider');
-            if (prov === 'adguard' && S.settings.provider !== 'adguard' && !S.settings.agh_url) {
-                // nothing to connect to yet: ask for it first instead of switching the blocking off
-                S.aghForm = true;
+            if (isExt(prov) && S.settings.provider !== prov) {
+                // connect first (its address and login), instead of switching the blocking to nowhere
+                S.aghForm = prov;
                 renderSettings();
-                var f = root.querySelector('[data-upv-form="agh"]');
+                var f = root.querySelector('[data-upv-form="agh"][data-upv-kind="' + prov + '"]');
                 if (f) {
                     f.agh_url.focus();
                 }

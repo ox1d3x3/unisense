@@ -93,9 +93,20 @@ r6 = P.agh_profiles(P.settings(), {U1: {'name': 'Kids', 'ips': ['127.0.0.1'], 's
 rq = q('img.roblox.com')
 t('a device allow ($client=address) beats its profile\'s blocked service', rq[0] in ('NotFilteredAllowList', 'NotFilteredWhiteList'), (a.rules(), rq))
 
+cfg('adguard', '')
+a.call('/control/clients/add', {'name': 'Kids tablet (mine)', 'ids': [MK], 'use_global_settings': True, 'use_global_blocked_services': True,
+                                'blocked_services': [], 'upstreams': [], 'tags': [], 'ignore_querylog': False, 'ignore_statistics': False})
+a.call('/control/clients/add', {'name': 'Home network (mine)', 'ids': ['10.9.0.0/16'], 'use_global_settings': True, 'use_global_blocked_services': True,
+                                'blocked_services': [], 'upstreams': [], 'tags': [], 'ignore_querylog': False, 'ignore_statistics': False})
+r7 = P.agh_profiles(P.settings(), {U1: {'name': 'Kids', 'ips': ['127.0.0.1', '10.9.9.2'], 'strict': False, 'svc': ['roblox']}})
+cl = {c['name']: c for c in a.call('/control/clients')['clients']}
+t('your client for the device itself (by MAC) keeps it; one for a whole network does not stop the profile',
+  r7['ok'] and '127.0.0.1' in r7['conflicts'] and cl.get('UniSense profile: Kids', {}).get('ids') == ['10.9.9.2'], (r7, cl.get('UniSense profile: Kids')))
+for n in ('Kids tablet (mine)', 'Home network (mine)'):
+    a.call('/control/clients/delete', {'name': n})
 cfg('unbound', 'prof:%s|roblox.com' % U1)
 import subprocess
-pr = subprocess.run([sys.executable, os.path.join(SCRIPTS, 'privacy.py'), 'profiles'], input='{}',
+pr = subprocess.run([sys.executable, os.path.join(SCRIPTS, 'privacy.py'), 'leave', 'adguard'], input='',
                     capture_output=True, text=True, env=dict(os.environ))
 cl = [c['name'] for c in a.call('/control/clients')['clients']]
 t('Privacy moved to Unbound: UniSense clients and rules gone (an allow for a profile does not bring one back), yours stays',

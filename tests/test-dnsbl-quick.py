@@ -51,6 +51,21 @@ def core_files(core, dest):
     return bool(names)
 
 
+def core_tree(core, rel, dest):
+    """a folder of core (with its subfolders), from a checkout or from its git HEAD"""
+    src = Path(core) / rel
+    if src.is_dir() and any(src.glob('*.py')):
+        shutil.copytree(src, dest)
+        return True
+    r = subprocess.run(['git', '-C', core, 'ls-tree', '-r', '--name-only', 'HEAD', rel + '/'], capture_output=True, text=True)
+    names = [n for n in r.stdout.split() if n.endswith('.py')]
+    for n in names:
+        f = dest / Path(n).relative_to(rel)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(subprocess.run(['git', '-C', core, 'show', 'HEAD:' + n], capture_output=True, text=True).stdout)
+    return bool(names)
+
+
 RUNNER = r'''
 import builtins, os, sys, types
 T = sys.argv[1]
@@ -219,6 +234,41 @@ def main():
     rc, out = quick(T, {PRIO[1]: 'tiktok.com,tiktokv.com,roblox.com'})
     took = time.time() - t0
     t('600,000 names: edited in %.1f s (a full rebuild reads every list again)' % took, rc == 0 and took < 30, out)
+    print('allows for one device or profile (1.41), through core\'s own matcher')
+    M = T / 'match'
+    if core_tree(core, 'src/opnsense/scripts/unbound-dnsbl', M):
+        def pol(uuid, descr, nets, codes, allows):
+            return ('[blocklist_%s]\ndescription=%s\nrcode=NOERROR\naddress=0.0.0.0\nsource_nets=%s\ncache_ttl=72000\n' % (uuid, descr, nets) +
+                    ''.join('blocklists.%s=%s\n' % (c, lists[c]) for c in codes) +
+                    'excludes.default=.*localhost$\nexcludes.patterns=%s\nincludes.patterns=\nincludes.wildcards=\n\n' %
+                    ','.join('^(.+\\.)?%s$' % a.replace('.', '\\.') for a in allows))
+        # as Privacy.php writes them: the device with its own allow has its own copy of its profile's policy,
+        # and the profile's policy leaves it out; a device in no profile has a copy of the home one
+        text = (pol(PRIO[0], 'UniSense Privacy', '', ['hgz003'], []) +
+                pol(PRIO[1], 'UniSense profile: Kids', '10.10.0.51', ['hgz003', 'oisd2'], ['typed.example.org']) +
+                pol(PRIO[2], 'UniSense device: aa:aa:aa:aa:aa:50', '10.10.0.50', ['hgz003', 'oisd2'], ['typed.example.org', 'roblox.com']) +
+                pol(PRIO[3], 'UniSense device: aa:aa:aa:aa:aa:60', '10.10.0.60', ['hgz003'], ['reddit.com']))
+        build(T, text)
+
+        def verdict(src, dmn):
+            r = subprocess.run([sys.executable, str(M / 'dnsbl_match.py'), '--src', src, '--domain', dmn, '--dnsbl_path',
+                                str(T / 'data' / 'dnsbl.json')], capture_output=True, text=True, cwd=M, timeout=120)
+            try:
+                v = json.loads(r.stdout)
+                v = v if 'action' in v else v[dmn]    # 25.7 and 26.1 answer for one domain, 26.7 per domain
+            except (ValueError, KeyError):
+                return 'error: ' + (r.stdout + r.stderr)[-300:]
+            return v['action'] + ((' ' + v['policy'].get('description', '')) if v['action'] == 'Block' else '')
+        got = {k: verdict(*k) for k in [('10.10.0.50', 'www.roblox.com'), ('10.10.0.51', 'www.roblox.com'), ('10.10.0.50', 'www.tiktok.com'),
+                                         ('10.10.0.60', 'reddit.com'), ('10.10.0.61', 'reddit.com')]}
+        t('the device with its own allow gets Roblox; its profile sibling does not', got[('10.10.0.50', 'www.roblox.com')] == 'Pass' and
+          got[('10.10.0.51', 'www.roblox.com')] == 'Block UniSense profile: Kids', got)
+        t('…and everything else stays blocked for it, by its own policy', got[('10.10.0.50', 'www.tiktok.com')] ==
+          'Block UniSense device: aa:aa:aa:aa:aa:50', got)
+        t('a device in no profile: allowed for it only, the home policy still blocks the rest',
+          got[('10.10.0.60', 'reddit.com')] == 'Pass' and got[('10.10.0.61', 'reddit.com')] == 'Block UniSense Privacy', got)
+    else:
+        print('  (core\'s matcher is not in this checkout: skipped)')
     shutil.rmtree(T, ignore_errors=True)
     print('\n%d passed, %d failed' % (PASS, FAIL))
     return 1 if FAIL else 0

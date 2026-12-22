@@ -499,7 +499,7 @@ def privacy_changed(domains, action):
     if not domains:
         return
     try:
-        if privacy_provider() == 'adguard':
+        if privacy_provider() in ('adguard', 'pihole'):
             for d in domains:
                 subprocess.run([sys.executable, PRIVACY_PY, 'rule', action, d], capture_output=True, timeout=60)
         else:
@@ -2055,10 +2055,10 @@ def checkup_checks(root, cfg):
                 dnsbl = True
         if text(ub, 'dnsbl/enabled') == '1':
             dnsbl = True
-    agh = text(root.find('OPNsense/unisense/privacy') if root is not None else None, 'provider') == 'adguard'
-    if agh:
-        add('dnsbl', True, 'DNS blocklist for malware domains', 'AdGuard Home blocks ads, trackers and malware domains (Lobby: Privacy).',
-            '/ui/unisense/privacy')
+    ext = text(root.find('OPNsense/unisense/privacy') if root is not None else None, 'provider')
+    if ext in ('adguard', 'pihole'):
+        add('dnsbl', True, 'DNS blocklist for malware domains', '%s blocks ads, trackers and malware domains (Lobby: Privacy).' %
+            ('AdGuard Home' if ext == 'adguard' else 'Pi-hole'), '/ui/unisense/privacy')
     else:
         add('dnsbl', dnsbl or not unbound_on, 'DNS blocklist for malware domains',
             'Unbound blocks known malware and tracking domains.' if dnsbl else

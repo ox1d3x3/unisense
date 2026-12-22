@@ -754,6 +754,13 @@ def run(work, url):
     P.agh_profiles(P.settings(), {})
     t('allows taken away: the block and the client go, your rules stay', st['rules'] == ['||old.example^'] and
       not [c for c in st['clients'] if c['name'].startswith('UniSense')], (st['rules'], st['clients']))
+    st['clients'].append({'name': 'Tablet (mine)', 'ids': [M.upper().replace(':', '-')], 'use_global_settings': True})
+    st['clients'].append({'name': 'Whole LAN (mine)', 'ids': ['10.10.0.0/24'], 'use_global_settings': True})
+    r = P.agh_profiles(P.settings(), {U: {'name': 'Kids', 'ips': ['10.10.0.50', '2403:5800::50', '10.10.0.51'], 'strict': False, 'svc': ['tiktok']}})
+    kids = [c for c in st['clients'] if c['name'] == 'UniSense profile: Kids']
+    t('your client for a device by its MAC keeps that device; one for a whole network does not stop the profile (1.42)',
+      sorted(r['conflicts']) == ['10.10.0.50', '2403:5800::50'] and kids and kids[0]['ids'] == ['10.10.0.51'], (r, kids))
+    st['clients'] = []
     cfgp.write_text(scoped_cfg('unbound', 'dev:%s|gigabyte.com,prof:%s|roblox.com' % (M, U)))
     w = P.Why(P.settings())
     t('Unbound: why it was let through, for this device or the profile',

@@ -711,6 +711,8 @@ out="$(pv set provider adguard agh_url http://192.168.1.5:3000) / $("$PHP" "$SET
 t "AdGuard Home settings applied" 'printf "%s" "$out" | grep -q "^saved / filter"' show
 pf="$(pv pf)"
 t "AdGuard Home: DNS-over-TLS allowed only to that server" 'printf "%s" "$pf" | grep -q "192.168.1.5" && { [ "$(pv nat)" = n/a ] || [ "$(pv nat)" = none ]; }' show
+out="$(pv set provider pihole agh_url http://192.168.1.10/admin) / $("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")" || true
+t "Pi-hole (1.42): settings saved (an address ending in /admin), like AdGuard Home: no Unbound policy of its own" 'printf "%s" "$out" | grep -q "^saved / " && printf "%s" "$(pv policy)" | grep -q "\"enabled\":\"0\"" && printf "%s" "$(pv pf)" | grep -q "192.168.1.10"' show
 pv set provider unbound >/dev/null
 "$PHP" "$SETUPPRIV" sync >/dev/null 2>&1 || true
 
@@ -993,6 +995,29 @@ out="$(grep -iE "(warning|notice|deprecated|fatal).*unisense" "$S/priv.err" || t
 t "List health: names as Unbound shows them; your own list by its address" 'grep -qE "^lists .*PRO.* \| https://lists.example/mine.txt$" "$S/papi.out" && grep -q "unisense privacy lists" "$S/configd.log"' show
 t "Unbound Safe Search state offered; no PHP warnings from Privacy" 'grep -q "^core-safe true$" "$S/papi.out" && ! grep -qiE "(warning|notice|deprecated|fatal).*unisense" "$S/priv.err"' show
 t "a blocked service: saved, catalogue offered, just its names cleared from the cache" 'grep -q "^saved tiktok true$" "$S/papi.out" && grep -q "\"services\":15" "$S/papi.out" && grep -qE "unisense privacy apply .?dnsbl,stats,flush:tiktok.com,flush:tiktokv.com" "$S/configd.log"' show
+
+cat > "$S/papi2.php" <<'PHP'
+<?php
+ini_set('display_errors', 'stderr');
+require_once('script/load_phalcon.php');
+$c = new \OPNsense\Unisense\Api\PrivacyController();
+$change = new ReflectionMethod($c, 'change');
+$change->setAccessible(true);
+$r = $change->invoke($c, function ($s) { $s['provider'] = 'pihole'; $s['agh_url'] = 'http://192.168.1.10'; return $s; }, 't');
+echo 'ph-move ', $r['result'], ' ', isset($r['adguard']) ? 'synced' : 'not', "\n";
+$r = $change->invoke($c, function ($s) { $s['services'] = ['roblox']; return $s; }, 't');
+echo 'ph-svc ', isset($r['adguard']) ? 'synced' : 'not', "\n";
+$r = $change->invoke($c, function ($s) { $s['level'] = 'strict'; return $s; }, 't');
+echo 'ph-other ', isset($r['adguard']) ? 'synced' : 'not', "\n";
+$r = $change->invoke($c, function ($s) { $s['provider'] = 'adguard'; $s['agh_url'] = 'http://192.168.1.5:3000'; return $s; }, 't');
+echo 'ph-to-agh ', isset($r['left']) ? 'left' : 'not', "\n";
+$r = $change->invoke($c, function ($s) { $s['provider'] = 'unbound'; $s['services'] = []; return $s; }, 't');
+echo 'agh-to-unbound ', isset($r['left']) ? 'left' : 'not', "\n";
+PHP
+: > "$S/configd.log"
+out="$("$PHP" "$S/papi2.php" 2>>"$S/priv.err")" || true
+t "Pi-hole: chosen or services changed -> one sync; other changes none" 'printf "%s" "$out" | grep -q "^ph-move saved synced" && printf "%s" "$out" | grep -q "^ph-svc synced" && printf "%s" "$out" | grep -q "^ph-other not"' show
+t "moving between AdGuard Home and Pi-hole (one address setting): the one left is cleaned first, then AdGuard Home's" 'printf "%s" "$out" | grep -q "^ph-to-agh left" && printf "%s" "$out" | grep -q "^agh-to-unbound left" && grep -nE "unisense privacy leave .?(pihole|adguard)" "$S/configd.log" | sed "s/:.*leave .\?/ /" | tr -d "\"'"'"'" | awk "{print \$2}" | tr "\n" " " | grep -q "^pihole adguard "' show
 
 echo "Privacy query log: why and the live view (real controller)"
 cat > "$S/qlog.php" <<'PHP'
