@@ -40,6 +40,15 @@
  * path needs includes (util.inc, ...) that differ between releases.
  */
 require_once('script/load_phalcon.php');
+if (@include_once(__DIR__ . '/devlog.inc')) {
+    unisense_devlog('settheme');
+} else {
+    /* dev logs are optional: a copy without devlog.inc still runs */
+    function unisense_exit($code)
+    {
+        exit((int)$code);
+    }
+}
 
 use OPNsense\Core\Config;
 
@@ -51,13 +60,13 @@ if ($current === '') {
 
 if (empty($argv[1])) {
     echo $current . PHP_EOL;
-    exit(0);
+    unisense_exit(0);
 }
 
 $theme = $argv[1];
 if (!preg_match('/^[A-Za-z0-9_.-]+$/', $theme) || !is_dir('/usr/local/opnsense/www/themes/' . $theme)) {
     fwrite(STDERR, "theme not found: {$theme}" . PHP_EOL);
-    exit(1);
+    unisense_exit(1);
 }
 
 try {
@@ -66,7 +75,7 @@ try {
     if (trim((string)$root->theme) === $theme) {
         $cnf->unlock();
         echo "unchanged" . PHP_EOL;
-        exit(0);
+        unisense_exit(0);
     }
     $root->theme = $theme;
     $cnf->save(['description' => sprintf('GUI theme set to %s', $theme)]);
@@ -74,6 +83,6 @@ try {
 } catch (Throwable $e) {
     $cnf->unlock();
     fwrite(STDERR, "could not save the configuration: " . $e->getMessage() . PHP_EOL);
-    exit(1);
+    unisense_exit(1);
 }
 echo "ok" . PHP_EOL;

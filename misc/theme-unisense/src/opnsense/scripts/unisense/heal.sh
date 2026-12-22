@@ -26,12 +26,33 @@ CACHE_DIR="${PREFIX}/var/lib/php/tmp"
 SERVICE="${UNISENSE_SERVICE:-/usr/sbin/service}"
 CONFIGCTL="${UNISENSE_CONFIGCTL:-/usr/local/sbin/configctl}"
 
+SAID=""
+
 log() {
 	if [ -z "$PREFIX" ] && command -v logger >/dev/null 2>&1; then
 		logger -t unisense "$*"
 	fi
 	printf 'unisense: %s\n' "$*"
+	SAID="${SAID}$*
+"
 }
+
+# dev logs: when they are on, this run is recorded too (how long, its exit code, what it said)
+DEVLOG_FLAG="${UNISENSE_DB:-${PREFIX}/var/db/unisense}/devlog/on.json"
+if [ -f "$DEVLOG_FLAG" ]; then
+	T0="$(date +%s)"
+	# shellcheck disable=SC2317  # run by the EXIT trap
+	devlog_note() {
+		rc=$?
+		py="${UNISENSE_DEVLOG_PYTHON:-/usr/local/bin/python3}"
+		dl="${UNISENSE_DEVLOG_DIR:-${PREFIX}/usr/local/opnsense/scripts/unisense}/devlog.py"
+		if [ -x "$py" ] && [ -f "$dl" ]; then
+			"$py" "$dl" note heal "$rc" "$(( ($(date +%s) - T0) * 1000 ))" "$SAID" run >/dev/null 2>&1
+		fi
+		exit "$rc"
+	}
+	trap devlog_note EXIT
+fi
 
 damaged() {
 	for f in VERSION build/css/main.css build/js/theme.js build/images/default-logo.svg; do

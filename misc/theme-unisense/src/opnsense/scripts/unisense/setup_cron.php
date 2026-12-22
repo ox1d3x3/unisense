@@ -42,6 +42,15 @@
  * actions_unisense.conf): the cron model validates commands against it.
  */
 require_once('script/load_phalcon.php');
+if (@include_once(__DIR__ . '/devlog.inc')) {
+    unisense_devlog('setup_cron');
+} else {
+    /* dev logs are optional: a copy without devlog.inc still runs */
+    function unisense_exit($code)
+    {
+        exit((int)$code);
+    }
+}
 
 use OPNsense\Core\Config;
 use OPNsense\Cron\Cron;
@@ -95,7 +104,7 @@ try {
         if (!$added) {
             $cnf->unlock();
             echo "exists" . PHP_EOL;
-            exit(0);
+            unisense_exit(0);
         }
         $errors = $mdl->performValidation();
         if (count($errors)) {
@@ -105,7 +114,7 @@ try {
             }
             $cnf->unlock();
             fwrite(STDERR, 'cron job not valid: ' . implode('; ', $msg) . PHP_EOL);
-            exit(1);
+            unisense_exit(1);
         }
         $mdl->serializeToConfig();
         $cnf->save(['description' => 'UniSense: scheduled jobs (IP database, Traffic Map history, Shield lists)']);
@@ -115,7 +124,7 @@ try {
         if (!count($jobs)) {
             $cnf->unlock();
             echo "none" . PHP_EOL;
-            exit(0);
+            unisense_exit(0);
         }
         foreach (array_keys($jobs) as $uuid) {
             $mdl->jobs->job->del($uuid);
@@ -137,5 +146,5 @@ try {
 } catch (Throwable $e) {
     $cnf->unlock();
     fwrite(STDERR, 'could not update the cron jobs: ' . $e->getMessage() . PHP_EOL);
-    exit(1);
+    unisense_exit(1);
 }

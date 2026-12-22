@@ -729,6 +729,11 @@ def cmd_test():
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else 'status'
     if cmd == 'tick':
+        try:                            # keep the query log's Why? index in step with Unbound's blocklist
+            import privacy
+            privacy.refresh_index(only_if_used=True)
+        except Exception:  # noqa: BLE001
+            pass
         return tick()
     if cmd == 'status':
         return cmd_status()

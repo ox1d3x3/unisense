@@ -45,6 +45,15 @@
 /* core notices (e.g. 25.7's Unbound model without an OpenVPN section) belong on stderr */
 ini_set('display_errors', 'stderr');
 require_once('script/load_phalcon.php');
+if (@include_once(__DIR__ . '/devlog.inc')) {
+    unisense_devlog('setup_privacy');
+} else {
+    /* dev logs are optional: a copy without devlog.inc still runs */
+    function unisense_exit($code)
+    {
+        exit((int)$code);
+    }
+}
 
 use OPNsense\Core\Config;
 use OPNsense\Unisense\Privacy;
@@ -71,14 +80,14 @@ try {
         if ($action === 'remove' && (string)$mdl->managed === '') {
             $cnf->unlock();
             echo "none" . PHP_EOL;
-            exit(0);
+            unisense_exit(0);
         }
         $res = $mdl->syncAndSave($action === 'remove', $action === 'remove' ?
             'UniSense: removed the Privacy policy and rules' : 'UniSense Privacy: settings applied');
         $cnf->unlock();
         if (count($res['errors'])) {
             fwrite(STDERR, 'Privacy settings not valid: ' . implode('; ', $res['errors']) . PHP_EOL);
-            exit(1);
+            unisense_exit(1);
         }
         $changed = array_keys(array_filter($res, function ($v, $k) {
             return $k !== 'errors' && $v;
@@ -124,5 +133,5 @@ try {
 } catch (Throwable $e) {
     $cnf->unlock();
     fwrite(STDERR, 'could not update the Privacy settings: ' . $e->getMessage() . PHP_EOL);
-    exit(1);
+    unisense_exit(1);
 }

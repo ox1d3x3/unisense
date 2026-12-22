@@ -181,7 +181,14 @@ all tcp 10.10.0.20:52000 -> 10.20.0.30:445       ESTABLISHED:ESTABLISHED
    age 00:00:40, expires in 23:59:50, 5:5 pkts, {5000 * k}:{300000 * k} bytes, rule 3
    id: 00000000655f4acc creatorid: 9dac8f5a
 """
-    renv = dict(env, UNISENSE_RATES_CACHE=str(work / 'rates.json'))
+    # ARP and NDP, so speeds can be given per device (MAC): its IPv4 and IPv6 traffic together
+    (work / 'arp').write_text('#!/bin/sh\ncat <<EOF\n? (10.10.0.20) at 3c:5a:b4:00:00:20 on igc1 expires in 1199 seconds [ethernet]\n'
+                              '? (10.10.0.21) at 3c:5a:b4:00:00:21 on igc1 expires in 1199 seconds [ethernet]\nEOF\n')
+    (work / 'ndp').write_text('#!/bin/sh\ncat <<EOF\nNeighbor Linklayer Address Netif Expire S Flags\n'
+                              '2403:5800:aaaa::20                   3c:5a:b4:00:00:20   igc1 23h59m58s S\nEOF\n')
+    for f in ('arp', 'ndp'):
+        (work / f).chmod(0o755)
+    renv = dict(env, UNISENSE_RATES_CACHE=str(work / 'rates.json'), UNISENSE_ARP=str(work / 'arp'), UNISENSE_NDP=str(work / 'ndp'))
     sfile.write_text(states(1) + local(1))
     r = run(['rates'], renv)
     first = json.loads(r.stdout or '{}')
@@ -216,6 +223,11 @@ all tcp 1.0.0.2:443 <- 10.10.0.21:41001       ESTABLISHED:ESTABLISHED
     near = lambda a, b: all(abs(x - y) <= max(2, y * 0.03) for x, y in zip(a, b))
     t('rates: [in = download, out = upload] bits/s per device, NAT and both interface states counted once',
       set(rt) == set(exp) and all(near(rt[k], v) for k, v in exp.items()), rt)
+    macs = json.loads(r.stdout or '{}').get('macs', {})
+    t('rates per device (MAC): a PC\'s IPv4 and IPv6 traffic together; an address with no MAC only by address',
+      near(macs.get('3c:5a:b4:00:00:20', [0, 0]), [exp['10.10.0.20'][0] + exp['2403:5800:aaaa::20'][0],
+                                                    exp['10.10.0.20'][1] + exp['2403:5800:aaaa::20'][1]]) and
+      near(macs.get('3c:5a:b4:00:00:21', [0, 0]), exp['10.10.0.21']) and len(macs) == 2, macs)
     t('rates: the firewall\'s own traffic and a quiet connection count for no device',
       '115.64.181.190' not in rt and rt.get('10.10.0.5', [0])[0] < bps(70000) * 1.1)
     t('rates: one quick run (%.2f s)' % took, took < 2.0)

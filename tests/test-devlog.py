@@ -316,6 +316,46 @@ t('a device called "Shield", "Mac" or "LAN": its name is hidden, the log stays r
   out[3]['src'] == 'shield' and out[4]['url'] == '/api/unisense/shield/status' and out[4]['page'] == '/ui/unisense/shield' and
   out[5]['functions'][0]['fn'] == 'shield.py:merge:323', out)
 
+# ---- setup scripts, heal.sh and the cron jobs (1.40)
+print('setup scripts and heal.sh')
+r = ctl('note', 'setup_privacy', '1', '1234', 'Unbound blocklists applied\nwarning: list 3 timed out', 'apply', 'dnsbl,filter')
+recs = [x for x in records() if x.get('src') == 'setup_privacy']
+end = [x for x in recs if x.get('kind') == 'end']
+t('a setup script\'s run: its command, how long, its exit code and what it said',
+  r.get('ok') and end and end[-1].get('cmd') == 'apply' and end[-1].get('ms') == 1234 and end[-1].get('code') == 1 and
+  any(x.get('kind') == 'start' and x.get('args') == ['apply', 'dnsbl,filter'] for x in recs) and
+  [x['text'] for x in recs if x.get('kind') == 'say'] == ['Unbound blocklists applied', 'warning: list 3 timed out'], recs)
+PHP = shutil.which('php')
+if PHP:
+    inc = os.path.join(TOOLS, 'devlog.inc')
+    demo = os.path.join(TMP, 'setup_demo.php')
+    with open(demo, 'w') as f:
+        f.write('<?php\nrequire_once(%r);\nunisense_devlog(\'setup_demo\');\necho "made 3 rules\\n";\n'
+                'if (($argv[1] ?? \'\') === \'fail\') { unisense_exit(2); }\necho "done\\n";\n' % inc)
+    env = dict(os.environ, UNISENSE_DEVLOG_PYTHON=sys.executable)
+    p1 = subprocess.run([PHP, demo, 'sync'], capture_output=True, text=True, env=env, timeout=60)
+    p2 = subprocess.run([PHP, demo, 'fail'], capture_output=True, text=True, env=env, timeout=60)
+    recs = [x for x in records() if x.get('src') == 'setup_demo']
+    ends = {x.get('cmd'): x for x in recs if x.get('kind') == 'end'}
+    t('PHP setup scripts are recorded, their output and exit code unchanged',
+      p1.stdout == 'made 3 rules\ndone\n' and p1.returncode == 0 and p2.stdout == 'made 3 rules\n' and p2.returncode == 2 and
+      ends.get('sync', {}).get('code') == 0 and ends.get('fail', {}).get('code') == 2 and
+      any(x.get('kind') == 'say' and x.get('text') == 'made 3 rules' for x in recs), (p1, p2, recs))
+heal = subprocess.run(['sh', os.path.join(TOOLS, 'heal.sh')], capture_output=True, text=True, timeout=60,
+                      env=dict(os.environ, UNISENSE_PREFIX=os.path.join(TMP, 'noroot'), UNISENSE_DEVLOG_PYTHON=sys.executable,
+                               UNISENSE_DEVLOG_DIR=TOOLS))
+t('heal.sh is recorded too (after updates and at boot)', heal.returncode == 0 and
+  any(x.get('src') == 'heal' and x.get('kind') == 'end' for x in records()), (heal, [x for x in records() if x.get('src') == 'heal']))
+tabs = os.path.join(TMP, 'tabs')
+os.makedirs(tabs)
+with open(os.path.join(tabs, 'nobody'), 'w') as f:
+    f.write('# Origin/Description: UniSense/UniSense: device profiles, new devices and notifications (every minute)\n'
+            "*/1\t*\t*\t*\t*\t/usr/local/sbin/configctl -d -- unisense profiles tick\n"
+            '# Origin/Description: cron/Firmware update check\n0\t1\t*\t*\t*\t/usr/local/sbin/configctl -d -- firmware poll\n')
+with open(os.path.join(tabs, 'root'), 'w') as f:
+    f.write('*/5\t*\t*\t*\t*\t(/usr/local/sbin/configctl -d syslog archive) > /dev/null\n')
+os.environ['UNISENSE_CRON_TABS'] = tabs
+
 # ---- export
 print('export')
 ex1 = ctl('export', '1')
@@ -342,6 +382,8 @@ t('snapshot: versions, settings without secrets, files', snap['unisense'] == '9.
   snap['settings']['shield']['vtkey'] == '***' and
   'SECRETKEY123' not in blob and 'my-private-topic' not in blob and 'me@example.com' not in blob and
   isinstance(snap['unisense_files'], list) and 'hostname' not in snap, snap.get('settings'))
+t('snapshot: UniSense\'s cron jobs, from the cron model\'s crontab', snap.get('cron') ==
+  ['*/1 * * * * /usr/local/sbin/configctl -d -- unisense profiles tick'], snap.get('cron'))
 leaks = [x for x in ('family-alerts-77', 'tk_abcdef', 'pw-smtp', 'mahabub', 'fw@example.net', 'me@example.net', 'admin-x',
                      'pw-agh', 'testing-blocked-website', 'my-bank.example', 'ca-ref-123') if x in blob]
 t('anonymised export: no notification address, SMTP or AdGuard sign-in, CA, or your own sites', not leaks and

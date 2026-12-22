@@ -622,8 +622,10 @@ class Handler(SimpleHTTPRequestHandler):
             if Handler.RATES['fail']:
                 return self._json({'ok': False, 'rates': {}})
             ips = ['192.168.1.20', '192.168.1.10', '192.168.1.31', '192.168.1.42', '192.168.20.15']
-            return self._json({'ok': True, 'interval': 4.0, 'rates': {
-                ip: [random.randint(20000, 90000000), random.randint(10000, 9000000)] for ip in ips if random.random() < 0.6}})
+            rates = {ip: [random.randint(20000, 90000000), random.randint(10000, 9000000)] for ip in ips if random.random() < 0.6}
+            # per MAC: the PS5 also has IPv6 traffic its address alone wouldn't show (tests look for 7 Mbps down)
+            return self._json({'ok': True, 'interval': 4.0, 'rates': rates,
+                               'macs': {'7c:2e:0d:de:ad:01': [7000000, 300000]} if Handler.RATES.get('mac', True) else {}})
         if self.command != 'POST':
             return self._json({'errorMessage': 'POST required'}, 405)
         if name in ('add_device', 'set_device'):

@@ -344,6 +344,7 @@ def run(work, url):
             'config': {'general': {'has_wildcards': True}, K: {'source_nets': ['10.10.0.50/32'], 'pass_regex': ''},
                        H: {'source_nets': [], 'pass_regex': r'^(my-bank\.example)$'}}}))
         os.environ['UNISENSE_DNSBL'] = str(work / 'dnsbl.json')
+        os.environ['UNISENSE_DNSBL_INDEX'] = str(work / 'dnsbl-index')
         importlib.reload(P)
         e = call('explain', 'www.tiktok.com', '10.10.0.50')
         t('explain: the entry that matched (a parent covering its subdomains), the service and the profile',
@@ -358,6 +359,67 @@ def run(work, url):
         e = call('explain', 'my-bank.example', '10.10.0.20')
         t('explain: on a list but let through by the allow rule', e['blocked'] is False and e['why']['kind'] == 'allow', e)
         t('explain: only domain names', call('explain', 'not a domain', '10.10.0.20')['ok'] is False)
+        print('instant Why? (1.40: an index of the blocklist, so a click does not load every name)')
+
+        def indexed(secs=60):
+            end = time.time() + secs
+            while time.time() < end:
+                if P._index_current(P._stamp()):
+                    return True
+                time.sleep(0.1)
+            return False
+        t('the first Why? answers from the list and indexes it in the background', indexed())
+        real_load = P.load_dnsbl
+        P.load_dnsbl = lambda *a: (_ for _ in ()).throw(AssertionError('loaded the whole blocklist'))
+        try:
+            same = (call('explain', 'www.tiktok.com', '10.10.0.50')['entry'] == 'tiktok.com' and
+                    call('explain', 'cdn.example.org', '10.10.0.20')['entry'] == 'example.org' and
+                    call('explain', 'x.ads.example.net', '10.10.0.20')['blocked'] is False and
+                    call('explain', 'my-bank.example', '10.10.0.20')['why']['kind'] == 'allow')
+        except AssertionError as ex:
+            same = ex
+        P.load_dnsbl = real_load
+        t('with the index, Why? gives the same answers without loading the whole list', same is True, same)
+        big = {'data': {'n%06d.example.com' % i: [{'bl': 'hgz003', 'wildcard': i % 2 == 0, 'idx': H}] for i in range(600000)},
+               'config': {'general': {'has_wildcards': True}, H: {'source_nets': [], 'pass_regex': ''}}}
+        big['data']['testing-blocked-website.example'] = [{'bl': 'hgz003', 'wildcard': True, 'idx': H}]
+        (work / 'dnsbl.json').write_text(json.dumps(big))
+        del big
+        t0 = time.time()
+        e = call('explain', 'www.testing-blocked-website.example', '10.10.0.20')
+        first = time.time() - t0
+        t('the minute tick only re-indexes where Why? is used', P.refresh_index(only_if_used=True) in (True, False))
+        t('a new blocklist is indexed again in the background', indexed(120))
+        t0 = time.time()
+        e2 = call('explain', 'cdn.n000124.example.com', '10.10.0.20')
+        e3 = call('explain', 'cdn.n000123.example.com', '10.10.0.20')
+        again = (time.time() - t0) / 2
+        t('a new blocklist is picked up at once; 600,000 names: first Why? %.1f s, then %.3f s each' % (first, again),
+          e['blocked'] and e['entry'] == 'testing-blocked-website.example' and e2['blocked'] and not e3['blocked']
+          and again < 0.25, (e, e2, e3))
+        t('the index is cleaned up: one copy on disk', len([x for x in os.listdir(work) if x.startswith('dnsbl-index')]) == 1,
+          os.listdir(work))
+        os.environ['UNISENSE_DNSBL_INDEX'] = str(work / 'unused-index')
+        importlib.reload(P)
+        t('no index is made by the tick where Why? was never used', P.refresh_index(only_if_used=True) is False
+          and not (work / 'unused-index').exists())
+        os.environ['UNISENSE_DNSBL_INDEX'] = str(work / 'dnsbl-index')
+        importlib.reload(P)
+        t('one builder at a time; a current index is left alone', P.build_index() is False)
+        os.utime(P._used_marker(), (time.time() - 2 * 86400,) * 2)
+        os.utime(work / 'dnsbl.json', None)
+        t('a day after the last Why?, the tick stops rebuilding it (the list changes with every profile sync)',
+          P.refresh_index(only_if_used=True) is False)
+        os.utime(P._used_marker(), None)
+        P.build_index(force=True)
+        sh = work / 'dnsbl-index' / ('%02x.json' % P._shard('n000124.example.com'))
+        sh.write_text('')
+        e = call('explain', 'cdn.n000124.example.com', '10.10.0.20')
+        t('a damaged index file (a power cut): Why? reads the list instead of saying "not blocked"', e['blocked'], e)
+        end = time.time() + 120
+        while time.time() < end and not (sh.exists() and sh.stat().st_size > 2):
+            time.sleep(0.2)
+        t('…and the index is made again', sh.exists() and sh.stat().st_size > 2)
         print('summary straight from the database (1.38: no pandas, one run)')
         (work / 'dnsbl.size').write_text('123456\n')
         os.environ['UNISENSE_DNSBL_SIZE'] = str(work / 'dnsbl.size')

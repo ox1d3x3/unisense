@@ -38,6 +38,7 @@
     devlog.py export_start A  the same in the background, for the page (see status job)
     devlog.py fetch NAME [OFF] JSON with up to 4 MB of an export from OFF (base64), for the API
     devlog.py client B64      store the web pages' events (base64url JSON list, from the API)
+    devlog.py note SRC CODE MS TEXT [ARGS…]  record a run of a PHP setup script or heal.sh (see devlog.inc)
     devlog.py summary [FILE]  plain-text digest of a log or an exported archive
 
     Copyright (c) 2026 Ox1d3x3 — BSD 2-Clause (see LICENSE)
@@ -667,6 +668,33 @@ def watch(src, argv=None):
     return True
 
 
+def note(src, code, ms, text='', args=None):
+    """a run of a tool that is not Python (the PHP setup scripts, heal.sh), told afterwards: what it was asked,
+    how long it took, its exit code and what it printed"""
+    if not enabled():
+        return {'ok': True, 'recorded': False}
+    args = [str(a) for a in (args or [])]
+    _ctx.update(src=str(src)[:40], cmd=args[0] if args else '', quiet=False, routine=False, long=False)
+    try:
+        ms = round(float(ms), 1)
+    except ValueError:
+        ms = None
+    try:
+        code = int(code)
+    except ValueError:
+        code = str(code)[:40]
+    event('start', args=[scrub_text(a, 200) for a in args[:6]])
+    if _buf and ms is not None:
+        _buf[-1]['t'] = round(time.time() - ms / 1000, 3)
+    for line in [x.strip() for x in str(text or '').splitlines() if x.strip()][-40:]:
+        event('say', text=line[:1000])
+    if code not in (0, None):
+        _ctx['interesting'] = True
+    event('end', ms=ms, code=code)
+    flush(final=True)
+    return {'ok': True, 'recorded': True}
+
+
 # --------------------------------------------------------------- status and control
 def _size(path):
     try:
@@ -1060,11 +1088,16 @@ def snapshot():
         snap['hostname'] = (root.findtext('system/hostname') or '').strip()
     except Exception:  # noqa: BLE001
         pass
-    try:
-        with open('/var/cron/tabs/root') as f:
-            snap['cron'] = [line.strip() for line in f if 'unisense' in line]
-    except OSError:
-        pass
+    # the cron model's jobs (UniSense's are there) go to the "nobody" tab; the legacy ones to "root"
+    tabs = os.environ.get('UNISENSE_CRON_TABS', '/var/cron/tabs')
+    snap['cron'] = []
+    for tab in ('nobody', 'root'):
+        try:
+            with open(os.path.join(tabs, tab)) as f:
+                snap['cron'] += [' '.join(line.split()) for line in f
+                                 if 'unisense' in line.lower() and not line.lstrip().startswith('#')]
+        except OSError:
+            pass
     tables = _run(['pfctl', '-vvsTables'], timeout=10)
     if tables:
         keep, take = [], False
@@ -1612,6 +1645,9 @@ def main(argv):
             out = export(anon=(arg != '0'))
         except Exception as e:  # noqa: BLE001
             out = {'ok': False, 'error': 'could not build the export: %s' % e}
+    elif cmd == 'note':
+        out = note(arg, argv[3] if len(argv) > 3 else 0, argv[4] if len(argv) > 4 else 0,
+                   argv[5] if len(argv) > 5 else '', argv[6:])
     elif cmd == 'summary':
         sys.stdout.write(summarize(read_any(arg) if arg else _Reader().events()))
         return 0

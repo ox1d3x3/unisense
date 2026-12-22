@@ -558,6 +558,8 @@ def main():
         rates_hook({'reset': 1}); pg.wait_for_timeout(9000)
         rh = rates_hook({})
         check(rh['calls'] >= 2 and rh['top'] == 0, f'live speeds come from UniSense\'s pf reader; core\'s sampler is not called ({rh})')
+        ps5_rate = pg.inner_text('.usn-tile[data-mac="7c:2e:0d:de:ad:01"] .usn-tile-rate')
+        check('7.0M' in ps5_rate and '300K' in ps5_rate, f'a device\'s speed is per device (its IPv6 traffic too), not only its IPv4 address ({ps5_rate!r})')
         rates_hook({'fail': True, 'reset': 1}); pg.wait_for_timeout(15000)
         shown = True
         try:     # the mock's traffic is random: wait for a reading with some

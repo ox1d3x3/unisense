@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 TREE=misc/theme-unisense/src/opnsense
 fail=0
-find "$TREE" -name '*.php' > /tmp/unisense-php.txt
+find "$TREE" \( -name '*.php' -o -name '*.inc' \) > /tmp/unisense-php.txt
 while IFS= read -r f; do
 	php -l "$f" >/dev/null || { echo "✗ php syntax: $f"; fail=1; }
 done < /tmp/unisense-php.txt

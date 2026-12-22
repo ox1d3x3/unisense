@@ -35,6 +35,15 @@ or email.
 Plugin Changelog
 ================
 
+1.40.0
+
+* Network Map: live speeds per device (MAC), so a device's IPv6 traffic
+  counts as well as its IPv4
+* Privacy: the query log's Why? answers instantly (an index of Unbound's
+  blocklist instead of reading every name on each click)
+* Dev logs: the PHP setup scripts and the self-repair hook are recorded;
+  the snapshot lists UniSense's cron jobs
+
 1.39.0
 
 * Network Map: live speeds from pf's connection counters (much lighter

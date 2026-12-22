@@ -641,6 +641,14 @@
             if (!d.interval) {
                 return null;
             }
+            var byMac = {};
+            Object.keys(d.macs || {}).forEach(function (m) {
+                var v = d.macs[m], mm = normMac(m);
+                if (mm && Array.isArray(v)) {
+                    byMac[mm] = { in: +v[0] || 0, out: +v[1] || 0 };
+                }
+            });
+            S.macRates = byMac;
             var rates = {};
             Object.keys(d.rates).forEach(function (ip) {
                 var v = d.rates[ip];
@@ -653,6 +661,7 @@
     }
 
     function coreRates(ids) {
+        S.macRates = null;               // core's sampler answers per address only
         return fetchJson('/api/diagnostics/traffic/top/' + ids.map(encodeURIComponent).join(','), 30000).then(function (data) {
             var rates = {};
             if (data && typeof data === 'object') {
@@ -684,6 +693,10 @@
     }
 
     function deviceRate(d) {
+        var m = S.macRates && S.macRates[d.mac];
+        if (m) {                         // per device: its IPv4 and IPv6 traffic together
+            return { in: m.in, out: m.out };
+        }
         var r = { in: 0, out: 0 };
         d.ips.forEach(function (ip) {
             var x = S.rates[ip];
@@ -861,6 +874,7 @@
                 clearTimeout(trafficTimer);
                 trafficTimer = null;
                 S.rates = {};
+                S.macRates = null;
             }
             updateRates();
         });

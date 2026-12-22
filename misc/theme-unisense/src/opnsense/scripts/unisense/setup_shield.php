@@ -41,6 +41,15 @@
  *   configctl template reload OPNsense/Filter && configctl filter reload
  */
 require_once('script/load_phalcon.php');
+if (@include_once(__DIR__ . '/devlog.inc')) {
+    unisense_devlog('setup_shield');
+} else {
+    /* dev logs are optional: a copy without devlog.inc still runs */
+    function unisense_exit($code)
+    {
+        exit((int)$code);
+    }
+}
 
 use OPNsense\Core\Config;
 use OPNsense\Firewall\Alias;
@@ -64,7 +73,7 @@ try {
             if (!$found) {
                 $cnf->unlock();
                 echo "none" . PHP_EOL;
-                exit(0);
+                unisense_exit(0);
             }
         }
         $res = $mdl->syncAndSave($action === 'remove', $action === 'remove' ?
@@ -72,7 +81,7 @@ try {
         $cnf->unlock();
         if (count($res['errors'])) {
             fwrite(STDERR, 'Shield rules not valid: ' . implode('; ', $res['errors']) . PHP_EOL);
-            exit(1);
+            unisense_exit(1);
         }
         echo ($res['changed'] ? 'changed' : ($action === 'remove' ? 'none' : 'unchanged')) . PHP_EOL;
     } else {
@@ -98,5 +107,5 @@ try {
 } catch (Throwable $e) {
     $cnf->unlock();
     fwrite(STDERR, 'could not update the Shield rules: ' . $e->getMessage() . PHP_EOL);
-    exit(1);
+    unisense_exit(1);
 }

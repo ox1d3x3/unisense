@@ -24,6 +24,7 @@
     Copyright (c) 2026 Ox1d3x3 — BSD 2-Clause (see LICENSE)
 """
 import base64
+import fcntl
 import ipaddress
 import json
 import os
@@ -35,6 +36,7 @@ import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+import zlib
 
 CONFIG_XML = os.environ.get('UNISENSE_CONFIG_XML', '/conf/config.xml')
 STATS = os.environ.get('UNISENSE_UNBOUND_STATS', '/usr/local/opnsense/scripts/unbound/stats.py')
@@ -45,6 +47,9 @@ DNSCLIENTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dnsclient
 LISTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lists.py')
 QUERYLOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'querylog.py')
 DNSBL_JSON = os.environ.get('UNISENSE_DNSBL', '/var/unbound/data/dnsbl.json')
+DNSBL_INDEX = os.environ.get('UNISENSE_DNSBL_INDEX', '/var/db/unisense/privacy/dnsbl-index')
+INDEX_SHARDS = 256                 # Why? reads 1-5 small files instead of every name on the blocklist
+USED_FOR = 86400                   # the minute tick keeps the index current for a day after the last Why?
 CLIENTS_CACHE = os.environ.get('UNISENSE_DNS_CLIENTS', '/var/db/unisense/privacy/clients.json')
 PROFILES_STATE = os.environ.get('UNISENSE_PROFILES_STATE', '/var/db/unisense/profiles/state.json')
 CLIENTS_TTL = 300                  # per-device counts: at most one database query every 5 minutes
@@ -336,6 +341,169 @@ def load_dnsbl(path=None):
         return fastjson.load(f)
 
 
+def _shard(name):
+    return zlib.crc32(name.encode()) % INDEX_SHARDS
+
+
+def _stamp():
+    st = os.stat(DNSBL_JSON)
+    return [st.st_mtime_ns, st.st_size]
+
+
+def _index_current(stamp):
+    try:
+        with open(os.path.join(DNSBL_INDEX, 'stamp.json')) as f:
+            meta = json.load(f)
+        return meta.get('stamp') == stamp and meta.get('shards') == INDEX_SHARDS
+    except (OSError, ValueError):
+        return False
+
+
+def build_index(force=False):
+    """split the compiled blocklist by name into INDEX_SHARDS files, once per change of the list; one builder
+    at a time (it holds the whole list in memory), written beside the old copy and swapped in, so a reader
+    never sees half of one"""
+    parent = os.path.dirname(DNSBL_INDEX)
+    base = os.path.basename(DNSBL_INDEX)
+    try:
+        os.makedirs(parent, exist_ok=True)
+        lockf = open(os.path.join(parent, '.%s.lock' % base), 'w')
+    except OSError:
+        return False
+    try:
+        try:
+            fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False                        # another one is building it
+        stamp = _stamp()
+        if not force and _index_current(stamp):
+            return False
+        bl = load_dnsbl()
+        _write_index(stamp, bl.get('data') or {}, bl.get('config') or {}, parent, base)
+        return True
+    except (OSError, ValueError):
+        return False
+    finally:
+        lockf.close()
+
+
+def _write_index(stamp, data, config, parent, base):
+    try:
+        for x in os.listdir(parent):           # leftovers of a build that was cut short
+            if x.startswith(base + '.'):
+                q = os.path.join(parent, x)
+                if time.time() - os.path.getmtime(q) > 600:
+                    _rmtree(q)
+        tmp = '%s.new.%d' % (DNSBL_INDEX, os.getpid())
+        os.makedirs(tmp)
+        shards = [{} for _ in range(INDEX_SHARDS)]
+        for name, metas in data.items():
+            shards[_shard(name)][name] = metas
+        for i, sh in enumerate(shards):
+            with open(os.path.join(tmp, '%02x.json' % i), 'w') as f:
+                json.dump(sh, f, separators=(',', ':'))
+        del shards
+        with open(os.path.join(tmp, 'config.json'), 'w') as f:
+            json.dump(config, f, separators=(',', ':'))
+        with open(os.path.join(tmp, 'stamp.json'), 'w') as f:
+            json.dump({'stamp': stamp, 'shards': INDEX_SHARDS}, f)
+        old = '%s.old.%d' % (DNSBL_INDEX, os.getpid())
+        if os.path.isdir(DNSBL_INDEX):
+            os.rename(DNSBL_INDEX, old)
+        try:
+            os.rename(tmp, DNSBL_INDEX)
+        except OSError:                         # another Why? swapped its copy in first
+            _rmtree(tmp)
+        _rmtree(old)
+    except OSError:
+        _rmtree('%s.new.%d' % (DNSBL_INDEX, os.getpid()))
+
+
+def _rmtree(path):
+    if not os.path.isdir(path):
+        return
+    for x in os.listdir(path):
+        try:
+            os.unlink(os.path.join(path, x))
+        except OSError:
+            pass
+    try:
+        os.rmdir(path)
+    except OSError:
+        pass
+
+
+def dnsbl_lookup():
+    """(the blocklist's policies, lookup(name) -> its entries), from the index when it matches the list"""
+    stamp = _stamp()
+    config = None
+    if _index_current(stamp):
+        try:
+            with open(os.path.join(DNSBL_INDEX, 'config.json')) as f:
+                config = json.load(f)
+        except (OSError, ValueError):
+            config = None
+    if config is None:
+        # the list is new: answer from it as before, and index it in the background for the next clicks
+        refresh_index()
+        bl = load_dnsbl()
+        data = bl.get('data') or {}
+        return bl.get('config') or {}, lambda name: data.get(name) or []
+    cache = {}
+
+    def lookup(name):
+        i = _shard(name)
+        if i not in cache:
+            try:
+                with open(os.path.join(DNSBL_INDEX, '%02x.json' % i)) as f:
+                    cache[i] = json.load(f)
+                if not isinstance(cache[i], dict):
+                    raise ValueError('not an index file')
+            except (OSError, ValueError):
+                # a copy being swapped, or cut short by a power cut: never guess "not blocked", read the list
+                if 'all' not in cache:
+                    cache['all'] = load_dnsbl().get('data') or {}
+                    refresh_index(force=True)
+                return cache['all'].get(name) or []
+        return cache[i].get(name) or []
+    return config, lookup
+
+
+def _used_marker():
+    return os.path.join(os.path.dirname(DNSBL_INDEX), '.%s.used' % os.path.basename(DNSBL_INDEX))
+
+
+def mark_used():
+    try:
+        os.makedirs(os.path.dirname(DNSBL_INDEX), exist_ok=True)
+        with open(_used_marker(), 'a'):
+            pass
+        os.utime(_used_marker(), None)
+    except OSError:
+        pass
+
+
+def refresh_index(only_if_used=False, force=False):
+    """index the blocklist in a process of its own when it changed (only_if_used: from the minute tick, only
+    where Why? was used in the last day, so the first click after Unbound reloads its lists is instant too;
+    the list changes with every profile sync, and an index nobody reads is not worth rebuilding)"""
+    try:
+        if only_if_used:
+            try:
+                if time.time() - os.path.getmtime(_used_marker()) > USED_FOR:
+                    return False
+            except OSError:
+                return False
+        if not force and _index_current(_stamp()):
+            return False
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), 'dnsbl-index'] + (['force'] if force else []),
+                         stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def in_nets(client, nets):
     if not nets:
         return True
@@ -360,16 +528,15 @@ def unbound_explain(domain, client, cfg=None):
         return {'ok': False, 'error': 'not a domain name'}
     cfg = cfg or settings()
     why = Why(cfg)
+    mark_used()
     try:
-        bl = load_dnsbl()
+        config, lookup = dnsbl_lookup()
     except (OSError, ValueError):
         return {'ok': False, 'error': 'Unbound has no compiled blocklist yet'}
-    data = bl.get('data') or {}
-    config = bl.get('config') or {}
     wild = (config.get('general') or {}).get('has_wildcards', True)
     sub = domain
     while sub:
-        for meta in data.get(sub) or []:
+        for meta in lookup(sub):
             if sub != domain and not meta.get('wildcard'):
                 continue
             pol = config.get(str(meta.get('idx'))) or {}
@@ -696,6 +863,8 @@ def agh_sync(cfg, drop=(), safe='keep', a=None):
 # ------------------------------------------------------------------ main
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else 'summary'
+    if cmd == 'dnsbl-index':
+        return out({'ok': True, 'built': build_index(len(argv) > 2 and argv[2] == 'force')})
     cfg = settings()
     prov = cfg['provider']
     try:

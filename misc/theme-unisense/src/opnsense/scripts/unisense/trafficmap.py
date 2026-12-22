@@ -625,7 +625,7 @@ def cmd_rates():
         if 0 < dt <= 0.5 and now - prev.get('rts', 0) < 30:
             # two pages a moment apart: too short to measure; the last speeds, and the counters kept
             print(json.dumps({'ok': True, 'ts': int(now), 'interval': round(now - prev['rts'] + prev.get('iv', 0), 2),
-                              'rates': last}, separators=(',', ':')))
+                              'rates': last, 'macs': prev.get('m', {})}, separators=(',', ':')))
             return 0
         rates = {}
         if 0.5 < dt < 120:
@@ -650,13 +650,25 @@ def cmd_rates():
                     r[0] += d0
                     r[1] += d1
         rates = {a: [round(v[0]), round(v[1])] for a, v in rates.items()}
+        # per device (MAC) too: its IPv4 and IPv6 addresses together. ARP/NDP read at most every 30 s
+        nb, nbts = prev.get('nb'), prev.get('nbts', 0)
+        if rates and (not isinstance(nb, dict) or not 0 <= now - nbts < 30):
+            nb, nbts = neighbours(), now
+        macs = {}
+        for a, v in rates.items():
+            m = (nb or {}).get(a.lower())
+            if m:
+                x = macs.setdefault(m, [0, 0])
+                x[0] += v[0]
+                x[1] += v[1]
         try:
             write_atomic(RATES_CACHE, json.dumps({'ts': now, 'c': {k: v[:2] for k, v in conns.items()},
-                                                  'r': rates, 'rts': now, 'iv': round(dt, 2) if 0.5 < dt < 120 else 0}))
+                                                  'r': rates, 'm': macs, 'rts': now, 'nb': nb or {}, 'nbts': nbts,
+                                                  'iv': round(dt, 2) if 0.5 < dt < 120 else 0}))
         except OSError:
             pass
-    print(json.dumps({'ok': True, 'ts': int(now), 'interval': round(dt, 2) if 0.5 < dt < 120 else 0, 'rates': rates},
-                     separators=(',', ':')))
+    print(json.dumps({'ok': True, 'ts': int(now), 'interval': round(dt, 2) if 0.5 < dt < 120 else 0, 'rates': rates,
+                      'macs': macs}, separators=(',', ':')))
     return 0
 
 
@@ -664,8 +676,8 @@ def cmd_rates():
 def neighbours():
     """LAN address -> MAC, from the ARP and NDP tables"""
     out = {}
-    for cmd, rx in ((['/usr/sbin/arp', '-an'], r'\(([0-9.]+)\) at ([0-9a-f:]{17})'),
-                    (['/usr/sbin/ndp', '-an'], r'^([0-9a-f:]+)(?:%\S+)?\s+([0-9a-f:]{17})\s')):
+    for cmd, rx in (([os.environ.get('UNISENSE_ARP', '/usr/sbin/arp'), '-an'], r'\(([0-9.]+)\) at ([0-9a-f:]{17})'),
+                    ([os.environ.get('UNISENSE_NDP', '/usr/sbin/ndp'), '-an'], r'^([0-9a-f:]+)(?:%\S+)?\s+([0-9a-f:]{17})\s')):
         try:
             text = subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout
         except (OSError, subprocess.SubprocessError):

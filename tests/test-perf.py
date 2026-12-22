@@ -168,6 +168,20 @@ def main():
         secs, mb, out = measure("import trafficmap as tm\ntm.cmd_rates()", renv)
         budget('%dk connections: live speeds per device' % (n // 1000), secs, mb, max_s / 2, max_mb, out)
 
+    print('instant Why? (1.40): indexing a 600,000-name blocklist, in the background after each list change')
+    # written by a child: a big dict in this process would count in every later child's peak memory
+    subprocess.run([sys.executable, '-c', "import json, sys\nbl = {'data': {'n%06d.example.com' % i: [{'bl': 'hgz003', "
+                    "'wildcard': i % 2 == 0, 'idx': 'u1'}] for i in range(600000)}, 'config': {'general': {'has_wildcards': True}, "
+                    "'u1': {'source_nets': [], 'pass_regex': ''}}}\nopen(sys.argv[1], 'w').write(json.dumps(bl))",
+                    str(work / 'dnsbl.json')], check=True, timeout=300)
+    xenv = {'UNISENSE_DNSBL': str(work / 'dnsbl.json'), 'UNISENSE_DNSBL_INDEX': str(work / 'why' / 'dnsbl-index')}
+    secs, mb, out = measure("import privacy as P\nP.load_dnsbl()", xenv)
+    budget('the whole list, as every Why? click read it before 1.40', secs, mb, 10, 1200, out)
+    secs, mb, out = measure("import privacy as P\nassert P.build_index()", xenv)
+    budget('building the index (once per list change)', secs, mb, 20, 1200, out)
+    secs, mb, out = measure("import privacy as P\nc, look = P.dnsbl_lookup()\nassert look('n000124.example.com')", xenv)
+    budget('a Why? click with the index', secs, mb, 1, 150, out)
+
     print('Shield: reading a busy minute of the firewall log (every minute)')
     spec = importlib.util.spec_from_file_location('tst', str(ROOT / 'tests/test-shield.py'))
     tst = importlib.util.module_from_spec(spec)

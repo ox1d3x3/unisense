@@ -144,7 +144,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - A live topology you can drag and zoom: Internet (a drawn gateway with live status lights) → the firewall (drawn as a fanless box with a socket for each of its ports) → its devices, left to right, every device with its own wire; devices of several networks come in groups under small headings, or in one list with the network on each card (*Group by network*); phones get a vertical tree
 - Tell it what a device connects through (an access point, a switch) and it hangs off that one; wires show **cable**, **Wi-Fi** or **through the network**; fold an access point's devices away with its dot
 - Every device that is online (ARP) or has a DHCP lease (Kea, Dnsmasq or ISC), grouped by network, with vendor and hostname
-- Live per-device download/upload rates (from pf's connection counters, including traffic between your own networks), network totals, search, per-network filters, hide offline devices
+- Live per-device download/upload rates (from pf's connection counters, per device: its IPv4 and IPv6 traffic together, including traffic between your own networks), network totals, search, per-network filters, hide offline devices
 - **Same name, two devices:** when two devices give the same hostname (a computer's Wi-Fi and Ethernet), each panel says so, with a link to the other. Only a hint: nothing is merged
 - **Arrange**: move devices on the map yourself. Drag a device, or focus it and use the arrow keys (Shift moves further). A switch or access point brings the devices connected through it, and the firewall stays where it is. **Done** saves the layout on the firewall in one go, and **Reset layout** puts the map back to automatic. Big screens only; phones keep their list
 - **Forget this device** in an offline device's panel: a one-time visitor (a guest's phone) leaves the map, with its name and icon, after a yes, and with **Undo** right after. If it ever connects again it comes back as a new device, even if that happens while nobody has the map open. A device that is blocked, quarantined or in a profile can't be forgotten until it is taken out of that
@@ -447,7 +447,7 @@ Access is a separate privilege, **Lobby: Shield**. Uninstalling UniSense removes
 - *Gaming-safe: never blocked*;
 - *Answered by the firewall* (Safe Search or a host override).
 
-Blocked lines also say for whom: *every device*, or *Kids profile*. Click the domain to check it again right now for that device: you get the exact entry in Unbound's blocklist that matched (*tiktok.com, which covers all of its subdomains*), and what to change to let it through. Reasons come from what Unbound recorded for each lookup (its policy and list). The live view reads only the new rows from Unbound's own database, so it stays light. With AdGuard Home, the reasons come from AdGuard Home's own log.
+Blocked lines also say for whom: *every device*, or *Kids profile*. Click the domain to check it again right now for that device: you get the exact entry in Unbound's blocklist that matched (*tiktok.com, which covers all of its subdomains*), and what to change to let it through. The answer is instant: UniSense keeps an index of Unbound's blocklist, split by name into small files, so a click reads one or two of them instead of every name on the list. After the list changes, the first click reads the whole list as before (a second or two) while the index is rebuilt in the background; for a day after you last used it, the every-minute job keeps it current. Reasons come from what Unbound recorded for each lookup (its policy and list). The live view reads only the new rows from Unbound's own database, so it stays light. With AdGuard Home, the reasons come from AdGuard Home's own log.
 
 **Stop devices going around it.** Some devices use their own DNS. Choose the interfaces (LAN, IoT, Guest …), then:
 - *Send all plain DNS to this firewall* (built in, OPNsense 26.1+): a port forward answers hard-coded 8.8.8.8 / 1.1.1.1 queries from the firewall, so blocking still applies;
@@ -475,9 +475,10 @@ Privacy now lives in Shield; the separate **Lobby: Privacy** privilege still cov
 - The commands each tool ran (pfctl, configctl …) and its web requests (list downloads, update checks, AbuseIPDB / VirusTotal, ntfy, email), with exit codes and timings.
 - Where the time goes inside each tool, function by function (sampled every 5 ms, so recording costs about 1 %).
 - From the web pages: script errors, and API calls that failed, answered with an error or took over 2 seconds.
-- In the export: versions, hardware, disk space, UniSense settings (secrets removed), file sizes, the UniSense firewall tables, and recent UniSense lines from configd's log.
+- The PHP setup scripts (Privacy and Shield setup, cron jobs, the theme) and the self-repair hook that runs after firmware updates and at boot: what they were asked, how long, their exit code and what they printed.
+- In the export: versions, hardware, disk space, UniSense settings (secrets removed), UniSense's cron jobs, file sizes, the UniSense firewall tables, and recent UniSense lines from configd's log.
 
-The every-minute jobs and the pages' frequent polls only keep a one-line timing when they went fine and fast, and keep everything when they were slow, printed a warning, went online (an update check, a list download, a notification) or failed. The PHP setup scripts and the self-repair hook are not recorded.
+The every-minute jobs and the pages' frequent polls only keep a one-line timing when they went fine and fast, and keep everything when they were slow, printed a warning, went online (an update check, a list download, a notification) or failed.
 
 **Privacy**
 - Passwords, API keys, tokens, notification topics, the path of your ntfy address, the mail sign-in and sender/recipient, and email addresses are masked before anything is written.
