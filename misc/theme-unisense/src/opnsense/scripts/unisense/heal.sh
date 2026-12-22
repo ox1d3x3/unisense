@@ -41,7 +41,7 @@ log() {
 DEVLOG_FLAG="${UNISENSE_DB:-${PREFIX}/var/db/unisense}/devlog/on.json"
 if [ -f "$DEVLOG_FLAG" ]; then
 	T0="$(date +%s)"
-	# shellcheck disable=SC2317  # run by the EXIT trap
+	# shellcheck disable=SC2317,SC2329  # run by the EXIT trap
 	devlog_note() {
 		rc=$?
 		py="${UNISENSE_DEVLOG_PYTHON:-/usr/local/bin/python3}"
