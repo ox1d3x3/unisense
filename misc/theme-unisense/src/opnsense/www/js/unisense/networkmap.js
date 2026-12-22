@@ -819,6 +819,8 @@
             '    <label class="usn-switch"><input type="checkbox" data-usn="live"> <span>' + esc(t('live', 'Live traffic')) + '</span></label>' +
             '    <label class="usn-switch" title="' + esc(t('groupHint', 'Off: one list, with each device\'s network on its card')) + '"><input type="checkbox" data-usn="group"> <span>' +
             esc(t('group', 'Group by network')) + '</span></label>' +
+            '    <button type="button" class="btn btn-default btn-sm usn-arrange-undo" data-usn="arrange-undo" hidden title="' +
+            esc(t('undoMoveHint', 'Undo the last move (Ctrl+Z)')) + '"><i class="fa fa-arrow-rotate-left"></i> ' + esc(t('undoMove', 'Undo')) + '</button>' +
             '    <button type="button" class="btn btn-default btn-sm usn-arrange-reset" data-usn="arrange-reset" hidden>' +
             '<i class="fa fa-rotate-left"></i> ' + esc(t('resetLayout', 'Reset layout')) + '</button>' +
             '    <button type="button" class="btn btn-default btn-sm usn-arrange-btn" data-usn="arrange" aria-pressed="false" title="' +
@@ -884,10 +886,19 @@
         root.querySelector('[data-usn="arrange"]').addEventListener('click', function () {
             setArrange(!S.arrange);
         });
+        root.querySelector('[data-usn="arrange-undo"]').addEventListener('click', undoMove);
+        document.addEventListener('keydown', function (e) {
+            if (S.arrange && !S.mobile && (e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z') &&
+                    !(e.target.closest && e.target.closest('input, textarea, select'))) {
+                e.preventDefault();
+                undoMove();
+            }
+        });
         root.querySelector('[data-usn="arrange-reset"]').addEventListener('click', function () {
             if (!Object.keys(S.pins).length) {
                 return;
             }
+            pushUndo();
             S.pins = {};
             S.pinsDirty = true;
             renderMap();
@@ -1818,7 +1829,8 @@
             n.x = Math.max(n.x, minX(p));
             n.y = Math.max(PAD, n.y);
         });
-        /* 2: a device that was not moved never sits on one that was (it and its devices go down) */
+        /* 2: a device that was not moved never sits on one that was: it goes to the nearest free row,
+           down or up (never above what it connects through), and its devices go with it */
         var placed = nodes.filter(function (n) { return n.kind === 'dev' && n.moved; });
         var done = [];                         // devices not moved, already in their final place
         var clash = function (n, o) {
@@ -1833,11 +1845,22 @@
             }
             var down = n.parent && n.parent.down ? n.parent.down : 0;
             n.y += down;
-            if (!n.moved) {
-                for (var i = 0; i < 200 && hits(n); i++) {
-                    n.y += ROW;
-                    down += ROW;
+            if (!n.moved && hits(n)) {
+                var y0 = n.y;
+                var top = Math.max(PAD, n.parent ? n.parent.y : PAD);
+                for (var i = 1; i < 400; i++) {
+                    var dy = (i % 2 ? (i + 1) / 2 : -i / 2) * ROW;   // +1, -1, +2, -2 … rows
+                    if (y0 + dy < top) {
+                        continue;
+                    }
+                    n.y = y0 + dy;
+                    if (!hits(n)) {
+                        break;
+                    }
                 }
+                down += n.y - y0;
+            }
+            if (!n.moved) {
                 done.push(n);
             }
             n.down = down;
@@ -2534,6 +2557,20 @@
 
     /* phones: Internet, the firewall, then each device as a full-width card, indented under
        what it connects through, with a line down the left */
+    /* phones: the box's sockets are too small to tap, so they get a row of buttons of their own */
+    function mobilePorts() {
+        if (!S.ports || !S.ports.length) {
+            return '';
+        }
+        var wan = wanPort();
+        return '<div class="usn-mports" role="group" aria-label="' + esc(t('ports', 'Ports')) + '">' + S.ports.map(function (p) {
+            var sc = p === wan ? 'slate' : socketColor(p);
+            return '<button type="button" class="usn-mport' + (p.up ? ' is-up' : '') + (p === wan ? ' is-wan' : '') + '" data-usn-port="' + esc(p.name) + '"' +
+                (sc ? ' style="--usn-sock:' + CABLE_COLORS[sc] + '"' : '') + ' title="' + esc(portTitle(p)) + '"><i aria-hidden="true"></i>' +
+                esc(p.label) + (p === wan ? ' <small>WAN</small>' : '') + '</button>';
+        }).join('') + '</div>';
+    }
+
     function mobileHtml(top) {
         var fw = top.kids[0];
         var branch = function (n) {
@@ -2542,7 +2579,7 @@
                 (n.kids.length && !shut ? '<div class="usn-mkids">' + n.kids.map(branch).join('') + '</div>' : '') + '</div>';
         };
         var html = '<div class="usn-mlist">' + nodeHtml(top, '') + '<div class="usn-mkids usn-mroot"><div class="usn-mb is-cable">' + nodeHtml(fw, '') +
-            '<div class="usn-mkids">';
+            mobilePorts() + '<div class="usn-mkids">';
         fw.groups.forEach(function (g) {
             if (fw.groups.length > 1) {
                 html += headHtml({ g: g }, '');
@@ -2743,6 +2780,11 @@
         b.querySelector('span').textContent = S.arrange ? t('arrangeDone', 'Done') : t('arrange', 'Arrange');
         r.hidden = !S.arrange || S.mobile;
         r.disabled = !Object.keys(S.pins).length;
+        var u = root.querySelector('[data-usn="arrange-undo"]');
+        if (u) {
+            u.hidden = !S.arrange || S.mobile;
+            u.disabled = !(S.undo && S.undo.length);
+        }
         c.classList.toggle('is-arranging', S.arrange && !S.mobile);
     }
 
@@ -2752,6 +2794,8 @@
         }
         if (on) {
             S.arrange = true;
+            S.undo = [];
+            S.keyRun = null;
             arrangeUi();
             toast(t('arrangeOn', 'Drag devices to move them (a switch or access point brings its devices). Arrow keys move the one in focus. Done saves.'), 'info');
             return;
@@ -2870,10 +2914,54 @@
         var step = far ? 5 * GRID : GRID;
         var dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0;
         var dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;
+        /* a run of key presses on one device is one step to undo */
+        var now = Date.now();
+        if (!S.keyRun || S.keyRun.mac !== mac || now - S.keyRun.t > 800) {
+            pushUndo();
+        }
+        S.keyRun = { mac: mac, t: now };
         S.pins[mac] = pinAt(n, n.x + dx, n.y + dy);
         S.pinsDirty = true;
         renderMap();
         arrangeUi();
+    }
+
+    /* Arrange keeps the layout before each move, so the last ones can be taken back one by one */
+    function pushUndo() {
+        S.undo = S.undo || [];
+        S.undo.push(JSON.stringify(S.pins));
+        if (S.undo.length > 50) {
+            S.undo.shift();
+        }
+    }
+
+    function undoMove() {
+        if (!S.arrange || !S.undo || !S.undo.length) {
+            return;
+        }
+        S.pins = JSON.parse(S.undo.pop());
+        S.keyRun = null;
+        S.pinsDirty = true;
+        renderMap();
+        arrangeUi();
+    }
+
+    function wheelHint() {
+        var c = canvasEl();
+        var h = c && c.querySelector('.usn-wheel-hint');
+        if (!c) {
+            return;
+        }
+        if (!h) {
+            h = document.createElement('div');
+            h.className = 'usn-wheel-hint';
+            h.setAttribute('aria-hidden', 'true');
+            h.textContent = t('wheelHint', 'Click the map, or hold Ctrl (⌘ on a Mac), to zoom with the wheel');
+            c.appendChild(h);
+        }
+        h.classList.add('is-on');
+        clearTimeout(S.wheelHintT);
+        S.wheelHintT = setTimeout(function () { h.classList.remove('is-on'); }, 1400);
     }
 
     function bindCanvas() {
@@ -2962,6 +3050,9 @@
                     cancelAnimationFrame(dragRaf);
                     dragRaf = 0;
                 }
+                if (JSON.stringify(S.pins[S.drag.mac] || null) !== JSON.stringify(S.drag.pin)) {
+                    pushUndo();
+                }
                 S.pins[S.drag.mac] = S.drag.pin;
                 S.drag = null;
                 S.pinsDirty = true;
@@ -2980,8 +3071,17 @@
         };
         c.addEventListener('pointerup', end);
         c.addEventListener('pointercancel', end);
+        /* the wheel zooms the map, except while the page itself scrolls and the map was not clicked:
+           then the page scrolls, and a hint says how to zoom */
+        c.addEventListener('pointerdown', function () { S.mapActive = true; });
+        c.addEventListener('pointerleave', function () { S.mapActive = false; });
         c.addEventListener('wheel', function (e) {
             if (!S.view || S.mobile) {
+                return;
+            }
+            var de = document.documentElement;
+            if (!e.ctrlKey && !e.metaKey && !S.mapActive && de.scrollHeight > window.innerHeight + 2) {
+                wheelHint();
                 return;
             }
             e.preventDefault();

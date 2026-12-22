@@ -46,7 +46,7 @@ class Profiles extends BaseModel
      * [name, macs, strict, services: the ones blocked right now]. What is blocked right now
      * is worked out by profiles.py every minute (its schedule), and read here.
      */
-    public function policyProfiles()
+    public function policyProfiles($withAllows = [])
     {
         $now = self::state()['svc_active'] ?? [];
         $res = [];
@@ -54,7 +54,8 @@ class Profiles extends BaseModel
             $macs = array_values(array_filter(explode(',', (string)$p->devices), 'strlen'));
             $services = array_values(array_filter(explode(',', (string)$p->services), 'strlen'));
             $strict = (string)$p->strict === '1';
-            if (count($macs) && ($strict || count($services))) {
+            /* a profile with allows of its own (Privacy) needs its policy too */
+            if (count($macs) && ($strict || count($services) || in_array($uuid, $withAllows))) {
                 $active = (string)$p->svc_hours === '1' ? array_values(array_intersect($services, (array)($now[$uuid] ?? []))) : $services;
                 $res[$uuid] = ['name' => (string)$p->name, 'macs' => $macs, 'strict' => $strict, 'services' => $active];
             }

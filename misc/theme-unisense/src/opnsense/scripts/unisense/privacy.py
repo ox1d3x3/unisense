@@ -14,6 +14,7 @@
     privacy.py lists [force]        the blocklists' health: size, own domains, overlap, last download
     privacy.py sync DROP SAFE       AdGuard Home: blocked services (DROP: ids switched off, or -)
                                     and Safe Search (on, off or keep)
+    privacy.py profiles < JSON      AdGuard Home: a persistent client per profile (blocked services, stricter browsing)
 
     One shape for both providers, so the page does not care which one runs:
       - built in: OPNsense's own Unbound statistics (scripts/unbound/stats.py,
@@ -121,7 +122,23 @@ def settings():
             'user': text('agh_user'), 'password': text('agh_pass'),
             'services': [x for x in text('services').split(',') if x in SERVICE_BY_ID],
             'safesearch': text('safesearch') == '1', 'gaming': text('gaming', '1') == '1',
-            'allow': domains(text('allow')), 'block': domains(text('block')), 'root': root}
+            'allow': domains(text('allow')), 'block': domains(text('block')), 'root': root,
+            'allow_for': allow_for(text('allow_for'))}
+
+
+ALLOW_FOR = re.compile(r'^(dev:[0-9a-f]{2}(:[0-9a-f]{2}){5}|prof:[0-9a-f-]{36})\|([a-z0-9*_.-]+)$')
+
+
+def allow_for(value):
+    """the allows for one device or one profile: {'dev:<mac>' or 'prof:<uuid>': [domains]}"""
+    res = {}
+    for x in (value or '').split(','):
+        m = ALLOW_FOR.match(x.strip().lower())
+        if m:
+            res.setdefault(m.group(1), [])
+            if m.group(3).rstrip('.') not in res[m.group(1)]:
+                res[m.group(1)].append(m.group(3).rstrip('.'))
+    return res
 
 
 def domains(value):
@@ -234,6 +251,7 @@ def match_entry(domain, entries):
 class Why:
     """turns what Unbound recorded for a lookup (its policy and list) into plain words"""
     PROFILE = re.compile(r'^UniSense profile: (.*?)( \(IPv6\))?$')
+    DEVICE = re.compile(r'^UniSense device: (.*?)( \(IPv6\))?$')
 
     def __init__(self, cfg):
         root = cfg.get('root')
@@ -243,13 +261,23 @@ class Why:
         self.gaming = set(GAMING) if cfg.get('gaming', True) else set()
         self.home_services = list(cfg.get('services') or [])
         self.policies = {}
+        self.policy_wild = {}
         self.profiles = {}
+        self.mac_profiles = {}
         if root is not None:
             for b in root.findall('OPNsense/unboundplus/dnsbl/blocklist'):
                 self.policies[b.get('uuid', '')] = (b.findtext('description') or '').strip()
+                self.policy_wild[b.get('uuid', '')] = {x.strip().lower().lstrip('*.').rstrip('.') for x in
+                                                       re.split(r'[\s,]+', b.findtext('wildcards') or '') if x.strip()}
             for p in root.findall('OPNsense/unisense/profiles/profiles/profile'):
                 name = (p.findtext('name') or '').strip()
                 self.profiles[name] = [x for x in (p.findtext('services') or '').split(',') if x in SERVICE_BY_ID]
+                for mac in (p.findtext('devices') or '').lower().split(','):
+                    if mac:
+                        self.mac_profiles.setdefault(mac, []).append((p.get('uuid', ''), name))
+        # the allows for one device or one profile, and whose address is whose (profiles.py, every minute)
+        self.allow_for = cfg.get('allow_for') or {}
+        self.ip_mac = ip_macs()
         self.svc_domains = {}
         for svc in SERVICES:
             for d in svc['domains']:
@@ -263,6 +291,8 @@ class Why:
         m = self.PROFILE.match(desc)
         if m:
             return 'profile', '%s profile' % m.group(1)
+        if self.DEVICE.match(desc):
+            return 'device', 'this device'
         if desc:
             return 'policy', 'Unbound policy "%s"' % desc
         return 'policy', ''
@@ -281,14 +311,29 @@ class Why:
             if hit:
                 return dict(res, kind='service', why='Blocked service: %s' % self.svc_domains[hit]['name'], rule=hit,
                             service=self.svc_domains[hit]['id'])
+            if kind == 'policy':
+                # your own Unbound policy: the entry of its own domain list that matched
+                hit = match_entry(domain, self.policy_wild.get(uuid or '', set()))
+                if hit:
+                    return dict(res, kind='custom', why='On the domain list of %s' % scope, rule=hit)
             return dict(res, kind='custom', why='Blocked by a rule of %s' % (scope or 'a blocklist policy'))
         name = self.lists.get(bl, bl)
         return dict(res, kind='list', why='On the %s list' % name, list=name)
 
-    def passed(self, domain, source):
+    def passed(self, domain, source, ip=''):
         rule = match_entry(domain, self.allow)
         if rule:
             return {'kind': 'allow', 'why': 'Your allow list', 'rule': rule}
+        mac = self.ip_mac.get((ip or '').lower())
+        if mac:
+            rule = match_entry(domain, set(self.allow_for.get('dev:' + mac) or []))
+            if rule:
+                return {'kind': 'allow', 'why': 'Allowed for this device', 'rule': rule, 'scope': 'this device'}
+            for uuid, name in self.mac_profiles.get(mac, []):
+                rule = match_entry(domain, set(self.allow_for.get('prof:' + uuid) or []))
+                if rule:
+                    return {'kind': 'allow', 'why': 'Allowed for the %s profile' % name, 'rule': rule,
+                            'scope': '%s profile' % name}
         if match_entry(domain, self.gaming):
             return {'kind': 'gaming', 'why': 'Gaming-safe: never blocked'}
         if source == 'Local-data':
@@ -324,8 +369,10 @@ def unbound_log(n, since=0, cfg=None):
     res = []
     for r in rows:
         blocked = r['action'] in ('Block', 'Drop')
-        w = why.blocked(r['domain'], r['blocklist'], r['policy']) if blocked else why.passed(r['domain'], r['source'])
+        w = why.blocked(r['domain'], r['blocklist'], r['policy']) if blocked else why.passed(r['domain'], r['source'], r['ip'])
+        mac = why.ip_mac.get((r['ip'] or '').lower(), '')
         res.append({'t': r['t'], 'client': r['name'] or r['ip'], 'ip': r['ip'] or r['name'], 'name': r['name'],
+                    'mac': mac, 'profiles': [{'uuid': u, 'name': n} for u, n in why.mac_profiles.get(mac, [])],
                     'domain': r['domain'], 'type': r['type'], 'blocked': blocked,
                     'list': w.get('list', '') if blocked else '', 'why': w,
                     'source': r['source'], 'rcode': r['rcode'], 'ms': r['ms']})
@@ -696,6 +743,27 @@ def agh_clients(cfg):
             'clients': {c['client']: {'total': c['count'], 'blocked': None} for c in pairs(s.get('top_clients'), 'client')}}
 
 
+def ip_macs():
+    """{address: mac} for the devices the profile checker sees (ARP and NDP, every minute)"""
+    try:
+        with open(PROFILES_STATE) as f:
+            devs = json.load(f).get('devices') or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    res = {}
+    for mac, d in devs.items() if isinstance(devs, dict) else []:
+        for ip in (d.get('ips') or {}) if isinstance(d, dict) else []:
+            res[str(ip).lower()] = str(mac).lower()
+    return res
+
+
+def mac_ips():
+    res = {}
+    for ip, mac in ip_macs().items():
+        res.setdefault(mac, []).append(ip)
+    return {m: sorted(v) for m, v in res.items()}
+
+
 def by_mac(counts):
     """the counts per device (MAC): all its addresses, IPv6 too, as the profile checker sees them
     every minute (ARP and NDP)"""
@@ -755,6 +823,8 @@ def clients(cfg, ts=None):
 def agh_log(cfg, n, since=0):
     d = AGH(cfg).call('/control/querylog?limit=%d' % n)
     res = []
+    macs = ip_macs()
+    profs = config_profiles(cfg)
     for r in d.get('data') or []:
         q = r.get('question') or {}
         reason = r.get('reason') or ''
@@ -765,9 +835,21 @@ def agh_log(cfg, n, since=0):
             t = 0
         rule = (r.get('rules') or [{}])[0].get('text', '') if r.get('rules') else r.get('rule', '')
         blocked = reason.startswith('Filtered') and 'Allowlist' not in reason
-        res.append({'t': t, 'client': (r.get('client_info') or {}).get('name') or r.get('client', ''),
+        cname = (r.get('client_info') or {}).get('name') or ''
+        why = agh_why(reason, rule, r.get('service_name') or '')
+        mac = macs.get((r.get('client') or '').lower(), '')
+        if why['kind'] == 'allow' and '$client=' in rule:
+            why.update(why='Allowed for this device' if "'" not in rule.split('$client=', 1)[1] else
+                       'Allowed for the %s profile' % rule.split(AGH_PREFIX, 1)[-1].rstrip("'"))
+        if cname.startswith(AGH_PREFIX):
+            # one of UniSense's profile clients: the device keeps its own name, the line says whose profile
+            if blocked:
+                why['scope'] = '%s profile' % cname[len(AGH_PREFIX):]
+            cname = ''
+        res.append({'t': t, 'client': cname or r.get('client', ''), 'mac': mac,
+                    'profiles': [{'uuid': u, 'name': n} for u, (n, ms) in profs.items() if mac and mac in ms],
                     'ip': r.get('client', ''), 'domain': (q.get('name') or '').rstrip('.'), 'type': q.get('type', ''),
-                    'blocked': blocked, 'list': rule, 'why': agh_why(reason, rule, r.get('service_name') or ''),
+                    'blocked': blocked, 'list': rule, 'why': why,
                     'source': reason, 'rcode': r.get('status', ''), 'ms': float(r.get('elapsedMs') or 0)})
     if since:
         res = [x for x in res if x['t'] >= since]
@@ -844,6 +926,12 @@ def agh_sync(cfg, drop=(), safe='keep', a=None):
         if set(new) != ids:
             a.call('/control/blocked_services/set', new)
     res['services'] = sorted(want)
+    try:
+        prof = agh_profiles_from_state(cfg, a)
+        if prof['clients']:
+            res['profiles'] = prof['clients']
+    except NotFound:
+        pass                               # an AdGuard Home without persistent clients
     if safe in ('on', 'off'):
         on = safe == 'on'
         try:
@@ -858,6 +946,168 @@ def agh_sync(cfg, drop=(), safe='keep', a=None):
                 a.call('/control/safesearch/settings', body, method='PUT')
         res['safesearch'] = on
     return res
+
+
+AGH_PREFIX = 'UniSense profile: '
+SAFE_ENGINES = ('bing', 'duckduckgo', 'ecosia', 'google', 'pixabay', 'yandex', 'youtube')
+
+
+def agh_global_services(a):
+    try:
+        return set(a.call('/control/blocked_services/get').get('ids') or [])
+    except NotFound:
+        return set(a.call('/control/blocked_services/list') or [])
+
+
+def agh_profiles(cfg, profiles, a=None, remove=False):
+    """AdGuard Home: one persistent client per profile ("UniSense profile: Kids"), its devices'
+    addresses as ids. Its blocked services: everyone's plus the profile's own in force now (a client
+    with its own list doesn't use the global one). Stricter browsing: AdGuard Home's Parental control,
+    Safe Browsing and Safe Search for those devices. Only UniSense's clients are added, changed or
+    removed; an address one of your own clients already has stays with it (reported). AdGuard Home
+    takes an address in one client only: a device in two profiles goes with the first. remove: take
+    everything UniSense made out (Privacy moved off AdGuard Home)."""
+    a = a or AGH(cfg)
+    res = {'ok': True, 'clients': [], 'conflicts': [], 'unknown': [], 'shared': []}
+    scoped = {} if remove else (cfg.get('allow_for') or {})
+    if remove:
+        profiles = {}
+    profs = config_profiles(cfg)
+    ips_of = mac_ips() if scoped else {}
+    profiles = dict(profiles or {})
+    for key in scoped:
+        # a profile with its own allows needs its client too
+        uuid = key[5:] if key.startswith('prof:') else ''
+        if uuid in profs:
+            p = dict(profiles.get(uuid) or {'name': profs[uuid][0], 'strict': False, 'svc': [],
+                                            'ips': sorted({i for m in profs[uuid][1] for i in ips_of.get(m, [])})})
+            p['allow'] = True
+            profiles[uuid] = p
+    have = a.call('/control/clients').get('clients') or []
+    ours = {c.get('name'): c for c in have if str(c.get('name', '')).startswith(AGH_PREFIX)}
+    taken = {str(i).lower() for c in have if c.get('name') not in ours for i in (c.get('ids') or [])}
+    try:
+        known = {x.get('id') for x in (a.call('/control/blocked_services/all').get('blocked_services') or [])}
+    except NotFound:
+        known = set()
+    glob = agh_global_services(a)
+    want = {}
+    used = set()
+    for uuid, p in sorted((profiles or {}).items()):
+        if not isinstance(p, dict) or str(uuid).startswith('dev:') or not (p.get('strict') or p.get('svc') or p.get('allow')):
+            continue
+        ids = sorted({str(i).lower() for i in (p.get('ips') or [])})
+        res['conflicts'] += [i for i in ids if i in taken]
+        ids = [i for i in ids if i not in taken]
+        res['shared'] += [i for i in ids if i in used]
+        ids = [i for i in ids if i not in used]
+        used.update(ids)
+        if not ids:
+            continue
+        svc = {SERVICE_BY_ID[x]['agh'] for x in (p.get('svc') or []) if x in SERVICE_BY_ID}
+        if known:
+            res['unknown'] += sorted(svc - known)
+            svc &= known
+        name = (AGH_PREFIX + str(p.get('name') or uuid))[:64]
+        want[name] = {'ids': ids, 'strict': bool(p.get('strict')), 'svc': sorted(glob | svc)}
+    strict_on = any(w['strict'] for w in want.values())
+    gl = {}
+    if strict_on:
+        gl['filtering'] = bool(a.call('/control/filtering/status').get('enabled', True))
+    for name in sorted(set(ours) - set(want)):   # first, so a renamed profile's addresses are free again
+        a.call('/control/clients/delete', {'name': name})
+    # then the clients that give addresses up, so another one can take them (a device moved between profiles)
+    for name in sorted(set(ours) & set(want)):
+        cur = ours[name]
+        keep = sorted(set(cur.get('ids') or []) & set(want[name]['ids']))
+        if set(cur.get('ids') or []) - set(keep):
+            if keep:
+                a.call('/control/clients/update', {'name': name, 'data': dict(cur, ids=keep)})
+                ours[name] = dict(cur, ids=keep)
+            else:
+                a.call('/control/clients/delete', {'name': name})
+                del ours[name]
+    for name, w in sorted(want.items()):
+        cur = ours.get(name) or {}
+        body = dict(cur, name=name, ids=w['ids'], use_global_blocked_services=False, blocked_services=w['svc'],
+                    use_global_settings=not w['strict'])
+        body.setdefault('blocked_services_schedule', {'time_zone': 'Local'})
+        for k, v in (('upstreams', []), ('tags', []), ('ignore_querylog', False), ('ignore_statistics', False)):
+            body.setdefault(k, v)
+        if w['strict']:
+            body.update(filtering_enabled=gl['filtering'], parental_enabled=True, safebrowsing_enabled=True,
+                        safesearch_enabled=True, safe_search=dict({k: True for k in SAFE_ENGINES}, enabled=True))
+        else:
+            body.setdefault('filtering_enabled', True)
+        same = cur and sorted(cur.get('ids') or []) == w['ids'] and \
+            sorted(cur.get('blocked_services') or []) == w['svc'] and \
+            cur.get('use_global_blocked_services') is False and cur.get('use_global_settings') == (not w['strict']) and \
+            (not w['strict'] or (cur.get('parental_enabled') and (cur.get('safe_search') or {}).get('enabled',
+                                                                                              cur.get('safesearch_enabled'))))
+        if not cur:
+            a.call('/control/clients/add', body)
+        elif not same:
+            a.call('/control/clients/update', {'name': name, 'data': body})
+        res['clients'].append(name)
+    res['unknown'] = sorted(set(res['unknown']))
+    res['rules'] = agh_scoped_rules(a, scoped, profs, ips_of, want)
+    return res
+
+
+AGH_RULES_START = '! UniSense: allows for one device or one profile (kept up to date by UniSense; edits here are replaced)'
+AGH_RULES_END = '! UniSense: end'
+
+
+def agh_scoped_rules(a, scoped, profs, ips_of, clients):
+    """the allows for one device or one profile, as AdGuard Home rules with a $client modifier, in a block
+    of your custom rules that only UniSense writes (a device's addresses follow it, every minute)"""
+    lines = []
+    for key, doms in sorted(scoped.items()):
+        if key.startswith('prof:'):
+            name = AGH_PREFIX + profs.get(key[5:], ('',))[0]
+            if key[5:] not in profs or name not in clients:
+                continue
+            who = "'%s'" % name.replace('\\', '\\\\').replace("'", "\\'")   # AdGuard Home's escaping
+        else:
+            ips = ips_of.get(key[4:], [])
+            if not ips:
+                continue
+            who = '|'.join(ips)
+        lines += ['@@||%s^$client=%s' % (d, who) for d in doms if DOMAIN.match(d)]
+    rules = a.rules()
+    keep, inside = [], False
+    for r in rules:
+        if r == AGH_RULES_START:
+            inside = True
+        elif r == AGH_RULES_END and inside:
+            inside = False
+        elif not inside:
+            keep.append(r)
+    new = keep + ([AGH_RULES_START] + lines + [AGH_RULES_END] if lines else [])
+    if new != rules:
+        a.set_rules(new)
+    return len(lines)
+
+
+def config_profiles(cfg):
+    """{uuid: (name, [macs])} of the device profiles"""
+    root = cfg.get('root')
+    res = {}
+    for p in root.findall('OPNsense/unisense/profiles/profiles/profile') if root is not None else []:
+        res[p.get('uuid', '').lower()] = ((p.findtext('name') or '').strip(),
+                                          [m for m in (p.findtext('devices') or '').lower().split(',') if m])
+    return res
+
+
+def agh_profiles_from_state(cfg, a=None):
+    """the profiles' clients again from what the profile checker last put in place (after the
+    Privacy page changed everyone's services, so each profile's own list follows)"""
+    try:
+        with open(PROFILES_STATE) as f:
+            strict = json.load(f).get('strict') or {}
+    except (OSError, ValueError, AttributeError):
+        strict = {}
+    return agh_profiles(cfg, strict, a)
 
 
 # ------------------------------------------------------------------ main
@@ -901,6 +1151,12 @@ def main(argv):
             if prov == 'unbound':
                 return out({'ok': os.path.exists(STATS)})
             return out({'ok': False, 'error': 'Privacy is off'})
+        if cmd == 'profiles' and prov != 'adguard':
+            # Privacy moved off AdGuard Home: only taking UniSense's clients out, while its address is still set
+            sys.stdin.read()
+            if not cfg['url']:
+                return out({'ok': True, 'clients': []})
+            return out(agh_profiles(cfg, {}, remove=True))
         if prov != 'adguard':
             return out({'ok': False, 'error': 'only for AdGuard Home'})
         if cmd == 'rule':
@@ -909,6 +1165,16 @@ def main(argv):
             drop = [x for x in (argv[2] if len(argv) > 2 else '').split(',') if x in SERVICE_BY_ID]
             safe = argv[3] if len(argv) > 3 and argv[3] in ('on', 'off') else 'keep'
             return out(agh_sync(cfg, drop, safe))
+        if cmd == 'profiles':
+            # the profile checker's policies as JSON on stdin (they may be larger than one configd message)
+            try:
+                profiles = json.loads(sys.stdin.read() or '{}')
+            except ValueError:
+                return out({'ok': False, 'error': 'not JSON'})
+            return out(agh_profiles(cfg, profiles))
+        if cmd == 'resync':
+            # after an allow for one device or profile changed (the page): the clients and the rules again
+            return out(agh_profiles_from_state(cfg))
         if cmd == 'protection':
             AGH(cfg).call('/control/protection', {'enabled': (argv[2] if len(argv) > 2 else '') == 'on'})
             return out({'ok': True})

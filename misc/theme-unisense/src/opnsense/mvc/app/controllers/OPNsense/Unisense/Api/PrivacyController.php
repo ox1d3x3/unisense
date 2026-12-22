@@ -41,7 +41,7 @@ use OPNsense\Unisense\Privacy;
  */
 class PrivacyController extends ApiControllerBase
 {
-    const FIELDS = ['provider', 'level', 'extras', 'gaming', 'allow', 'block', 'agh_url', 'agh_user', 'agh_pass',
+    const FIELDS = ['provider', 'level', 'extras', 'gaming', 'allow', 'allow_for', 'block', 'agh_url', 'agh_user', 'agh_pass',
         'redirect', 'dot', 'interfaces', 'bp_enabled', 'bp_address', 'bp_ca', 'services', 'safesearch'];
 
     private function runJson($action, $params = [], $timeout = 60)
@@ -74,6 +74,9 @@ class PrivacyController extends ApiControllerBase
         return [
             'provider' => (string)$mdl->provider, 'level' => (string)$mdl->level, 'extras' => self::csv($mdl->extras),
             'gaming' => (string)$mdl->gaming === '1', 'allow' => self::csv($mdl->allow), 'block' => self::csv($mdl->block),
+            /* "dev:<mac>|domain" or "prof:<uuid>|domain": allowed for one device or one profile */
+            'allow_for' => self::csv($mdl->allow_for),
+            'allow_for_names' => self::scopeNames(self::csv($mdl->allow_for)),
             'agh_url' => (string)$mdl->agh_url, 'agh_user' => (string)$mdl->agh_user,
             'agh_pass' => (string)$mdl->agh_pass !== '',        // never sent back
             'redirect' => (string)$mdl->redirect === '1', 'dot' => (string)$mdl->dot === '1',
@@ -85,6 +88,35 @@ class PrivacyController extends ApiControllerBase
             })),
             'safesearch' => (string)$mdl->safesearch === '1',
         ];
+    }
+
+    /** names for the allows for one device or one profile: {'dev:<mac>' or 'prof:<uuid>': name} */
+    private static function scopeNames($items)
+    {
+        $want = [];
+        foreach ($items as $item) {
+            $want[explode('|', $item, 2)[0]] = true;
+        }
+        $res = [];
+        if (!count($want)) {
+            return $res;
+        }
+        if (class_exists('\OPNsense\Unisense\Profiles')) {
+            foreach ((new \OPNsense\Unisense\Profiles())->profiles->profile->iterateItems() as $uuid => $p) {
+                if (isset($want['prof:' . $uuid])) {
+                    $res['prof:' . $uuid] = (string)$p->name;
+                }
+            }
+        }
+        if (class_exists('\OPNsense\Unisense\NetworkMap')) {
+            foreach ((new \OPNsense\Unisense\NetworkMap())->devices->device->iterateItems() as $d) {
+                $k = 'dev:' . strtolower((string)$d->mac);
+                if (isset($want[$k]) && (string)$d->name !== '') {
+                    $res[$k] = (string)$d->name;
+                }
+            }
+        }
+        return $res;
     }
 
     /**
@@ -289,7 +321,8 @@ class PrivacyController extends ApiControllerBase
     }
 
     /**
-     * POST {domain, action: allow|block|remove}: from the dashboard and the query log
+     * POST {domain, action: allow|block|remove, for: '' | 'dev:<mac>' | 'prof:<uuid>'}: from the dashboard and
+     * the query log. With "for", only an allow (or its removal) for that one device or profile.
      */
     public function domainAction()
     {
@@ -301,6 +334,26 @@ class PrivacyController extends ApiControllerBase
         if (!preg_match('/^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}$/', $domain) ||
                 !in_array($action, ['allow', 'block', 'remove'])) {
             return ['ok' => false, 'error' => 'invalid domain or action'];
+        }
+        $for = strtolower(trim((string)$this->input('for')));
+        if ($for !== '') {
+            if (!preg_match('/^(dev:[0-9a-f]{2}(:[0-9a-f]{2}){5}|prof:[0-9a-f-]{36})$/', $for) || $action === 'block') {
+                return ['ok' => false, 'error' => 'invalid device or profile'];
+            }
+            $item = $for . '|' . $domain;
+            $r = $this->change(function ($s) use ($item, $action) {
+                $s['allow_for'] = array_values(array_diff($s['allow_for'], [$item]));
+                if ($action === 'allow') {
+                    $s['allow_for'][] = $item;
+                }
+                return $s;
+            }, sprintf('UniSense Privacy: %s %s for %s', $action, $domain, $for));
+            $ok = ($r['result'] ?? '') === 'saved';
+            if ($ok && ($r['settings']['provider'] ?? '') === 'adguard') {
+                /* AdGuard Home: the profile's client and the rule for it, now */
+                $r['adguard'] = $this->runJson('unisense privacy resync', [], 30);
+            }
+            return ['ok' => $ok] + $r;
         }
         if ((string)(new Privacy())->provider === 'adguard') {
             return $this->runJson('unisense privacy rule', [$action, $domain], 30);

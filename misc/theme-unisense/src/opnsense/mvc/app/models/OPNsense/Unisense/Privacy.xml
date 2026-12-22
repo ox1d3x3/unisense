@@ -36,6 +36,12 @@
             <Mask>/^([a-z0-9*_.-]+(,[a-z0-9*_.-]+){0,499})?$/i</Mask>
             <ValidationMessage>Use domain names separated by commas.</ValidationMessage>
         </allow>
+        <!-- allows for one device or one profile: "dev:<mac>|domain" or "prof:<uuid>|domain", comma separated -->
+        <allow_for type="TextField">
+            <!-- the shape of each item is checked where it is read (Privacy::allowFor) and in the API -->
+            <Mask>/^((dev|prof):[0-9a-f:-]{17,36}\|[a-z0-9*_.-]+)?(,(dev|prof):[0-9a-f:-]{17,36}\|[a-z0-9*_.-]+)*$/i</Mask>
+            <ValidationMessage>Unknown device, profile or domain.</ValidationMessage>
+        </allow_for>
         <block type="TextField">
             <Mask>/^([a-z0-9*_.-]+(,[a-z0-9*_.-]+){0,499})?$/i</Mask>
             <ValidationMessage>Use domain names separated by commas.</ValidationMessage>
@@ -90,7 +96,7 @@
             <ValidationMessage>Choose a CA from System: Trust: Authorities.</ValidationMessage>
         </bp_ca>
         <managed type="TextField">
-            <Mask>/^([a-z0-9-]+:[0-9a-f-]{36}(,[a-z0-9-]+:[0-9a-f-]{36}){0,63})?$/</Mask>
+            <Mask>/^([a-z0-9-]+:[0-9a-f-]{36}(,[a-z0-9-]+:[0-9a-f-]{36}){0,255})?$/</Mask>
         </managed>
     </items>
 </model>

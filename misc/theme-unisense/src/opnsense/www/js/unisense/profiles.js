@@ -228,11 +228,12 @@
     /* the profile's own blocked services: a tile per app, and the hours they apply */
     function svcEditor(p) {
         var cat = (S.data && S.data.services) || [];
-        var unbound = S.data && S.data.provider === 'unbound';
+        var prov = S.data && S.data.provider;
         return '<div class="ush-field upr-svc"><span>Blocked services <small class="utm-muted" data-upr="svc-count">' +
             (p.services.length ? p.services.length + ' chosen' : 'none') + '</small></span>' +
             '<small class="upr-svc-help">Apps blocked for these devices only, on top of the ones blocked for everyone.' +
-            (unbound ? '' : ' Needs Privacy blocking with Unbound (built in).') + '</small>' +
+            (prov === 'adguard' ? ' In AdGuard Home they appear as a client named “UniSense profile: ' + esc(p.name || '…') + '”.' :
+                prov === 'unbound' ? '' : ' Needs Privacy blocking (Unbound or AdGuard Home).') + '</small>' +
             '<div class="upv-svcs">' + cat.map(function (x) {
                 var is = p.services.indexOf(x.id) !== -1;
                 return '<button type="button" class="upv-svc' + (is ? ' is-on' : '') + '" data-upr-svc="' + esc(x.id) + '" aria-pressed="' + is + '">' +
@@ -241,6 +242,15 @@
             '<label class="upr-inline"><input type="checkbox" data-upr-f="svc_hours"' + (p.svc_hours ? ' checked' : '') + '> Only between</label>' +
             '<div class="upr-svc-times"' + (p.svc_hours ? '' : ' hidden') + '>' + timeField('svc_from', 'From', p.svc_from) + timeField('svc_to', 'Until', p.svc_to) + '</div>' +
             '<small class="upr-svc-help">Every day; a time past midnight (21:00 until 07:00) runs into the next morning. Apps already open may keep working until they look up a new address, and a device can remember a blocked answer for up to an hour after the end.</small></div>';
+    }
+
+    function strictHelp() {
+        var prov = S.data && S.data.provider;
+        if (prov === 'adguard') {
+            return 'Turns on AdGuard Home\'s Parental control (adult sites), Safe Browsing and Safe Search for these devices, on top of your home blocking. Games stay online.';
+        }
+        return 'Also blocks adult sites, gambling, social media, and VPN or proxy apps, on top of your home blocking. Games stay online.' +
+            (prov === 'unbound' ? '' : ' Needs Privacy blocking (Unbound or AdGuard Home).');
     }
 
     function timeField(key, label, value) {
@@ -263,7 +273,7 @@
                     '<span><b>' + esc(nameOf(m)) + '</b><small>' + esc(m) + (ipOf(m) ? ' · ' + esc(ipOf(m)) : '') + '</small></span></label>';
             }).join('') : '<div class="utm-empty">No devices found.</div>') + '</div></div>' +
             '<label class="upr-opt"><input type="checkbox" data-upr-f="strict"' + (p.strict ? ' checked' : '') + '><span><b>Stricter browsing</b>' +
-            '<small>Also blocks adult sites, gambling, social media, and VPN or proxy apps, on top of your home blocking. Games stay online. Needs Privacy blocking with Unbound (built in).</small></span></label>' +
+            '<small>' + strictHelp() + '</small></span></label>' +
             svcEditor(p) +
             '<label class="upr-opt"><input type="checkbox" data-upr-f="bedtime"' + (p.bedtime ? ' checked' : '') + '><span><b>Bedtime</b>' +
             '<small>No Internet between these times. The devices still connect to the Wi-Fi.</small></span></label>' +

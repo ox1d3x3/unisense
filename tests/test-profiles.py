@@ -83,7 +83,7 @@ fe80::21e:58ff:fe00:3%igc0           00:1e:58:00:00:03   igc0 23h59m58s S
 """
 
 
-def config_xml(profiles='', quarantine='', extra='', provider='unbound', shield=''):
+def config_xml(profiles='', quarantine='', extra='', provider='unbound', shield='', allow_for=''):
     return f'''<?xml version="1.0"?>
 <opnsense>
   <system><hostname>x1wall</hostname><domain>lan.internal</domain><timezone>Australia/Perth</timezone></system>
@@ -93,7 +93,7 @@ def config_xml(profiles='', quarantine='', extra='', provider='unbound', shield=
   </interfaces>
   <OPNsense>
     <unisense>
-      <privacy><provider>{provider}</provider></privacy>{shield}
+      <privacy><provider>{provider}</provider><allow_for>{allow_for}</allow_for></privacy>{shield}
       <networkmap><devices><device uuid="n1"><mac>{KID.upper()}</mac><name>Kid tablet</name></device></devices></networkmap>
       <profiles>
         <profiles>{profiles}</profiles>
@@ -315,6 +315,51 @@ def run(work):
       state()['svc_active'] == {'p1': []} and privacy_calls()[-1] == 'sync apply svc:tiktok')
     tick(local(2026, 12, 10, 7, 1), config_xml(profile(strict=0, bedtime=0)))
     t('services taken away: policy goes (resync)', len(privacy_calls()) == n0 + 4 and state()['strict'] == {})
+    (pf / 'privacy-calls').write_text('sync apply\n')
+
+    print('allows for one device or one profile (1.41)')
+    n0 = len(privacy_calls())
+    U = '11111111-2222-3333-4444-555555555555'
+    sxml = config_xml(profile(uuid=U, strict=0, bedtime=1, services=''), allow_for='prof:%s|roblox.com,dev:%s|gigabyte.com' % (U, DAD))
+    tick(local(2026, 12, 11, 10, 0), sxml)
+    st = state()['strict']
+    t('a profile with only its own allows, and a device with one, get policies (resync at once)',
+      len(privacy_calls()) == n0 + 1 and st.get(U, {}).get('allow') == ['roblox.com'] and
+      st.get('dev:' + DAD, {}).get('allow') == ['gigabyte.com'] and st['dev:' + DAD]['ips'], st)
+    tick(local(2026, 12, 11, 10, 1), sxml)
+    t('no change: no resync', len(privacy_calls()) == n0 + 1)
+    tick(local(2026, 12, 11, 10, 2), config_xml(profile(uuid=U, strict=0, bedtime=1, services='')))
+    t('allows taken away: resync, nothing left', len(privacy_calls()) == n0 + 2 and state()['strict'] == {}, state()['strict'])
+    (pf / 'privacy-calls').write_text('sync apply\n')
+
+    print('AdGuard Home: the profiles go to it as clients (1.41)')
+    (work / 'privacy.py').write_text('#!%s\nimport json, os, sys\nd = sys.stdin.read()\n'
+                                     'open(os.environ["FAKE_PF_DIR"] + "/agh-profiles", "a").write(d + "\\n")\n'
+                                     'print(json.dumps({"ok": not os.path.exists(os.environ["FAKE_PF_DIR"] + "/agh-fail"), '
+                                     '"conflicts": ["10.10.0.51"]}))\n' % sys.executable)
+    (work / 'privacy.py').chmod(0o755)
+    os.environ['UNISENSE_PRIVACY_PY'] = str(work / 'privacy.py')
+    importlib.reload(P)
+    agh = lambda: [json.loads(x) for x in (pf / 'agh-profiles').read_text().splitlines()] if (pf / 'agh-profiles').exists() else []
+    n0 = len(privacy_calls())
+    axml = config_xml(profile(strict=0, bedtime=0, services='tiktok'), provider='adguard')
+    tick(local(2026, 12, 11, 12, 0), axml)
+    t('a services profile on AdGuard Home: sent to privacy.py profiles, not the Unbound setup',
+      agh() and agh()[-1] == {'p1': {'name': 'Kids', 'ips': ['10.10.0.50', '10.10.0.51', '2001:db8::50'], 'strict': False,
+                                     'svc': ['tiktok']}} and len(privacy_calls()) == n0 and state()['strict'].get('p1'), agh())
+    tick(local(2026, 12, 11, 12, 1), axml)
+    t('no change: not sent again', len(agh()) == 1)
+    (pf / 'agh-fail').write_text('1')
+    tick(local(2026, 12, 11, 12, 2), config_xml(profile(strict=1, bedtime=0, services='tiktok'), provider='adguard'))
+    t('AdGuard Home unreachable: not recorded as done, tried again later', len(agh()) == 2 and state().get('strict_failed'))
+    (pf / 'agh-fail').unlink()
+    tick(local(2026, 12, 11, 12, 3) + P.RETRY, config_xml(profile(strict=0, bedtime=0), provider='adguard'))
+    t('nothing left to do: an empty set goes (UniSense\'s clients removed)', agh()[-1] == {} and state()['strict'] == {}, agh()[-1:])
+    n1 = len(agh())
+    tick(local(2026, 12, 11, 13, 0), config_xml(profile(strict=0, bedtime=0)))
+    tick(local(2026, 12, 11, 13, 1), config_xml(profile(strict=0, bedtime=0)))
+    t('Privacy moved to Unbound: UniSense\'s AdGuard Home clients are taken out once',
+      len(agh()) == n1 + 1 and agh()[-1] == {} and 'agh_clients' not in state(), (agh()[n1:], state().get('agh_clients')))
     (pf / 'privacy-calls').write_text('sync apply\n')
 
     print('bedtime and pause')

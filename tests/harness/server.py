@@ -1121,7 +1121,7 @@ class Handler(SimpleHTTPRequestHandler):
     PV = {'provider': __import__('os').environ.get('PV_PROVIDER', 'unbound'), 'level': 'balanced', 'extras': ['scams'], 'gaming': True, 'allow': ['gigabyte.com'],
           'block': ['tiktok.com'], 'agh_url': '', 'agh_user': '', 'agh_pass': False, 'redirect': True, 'dot': False,
           'interfaces': ['lan'], 'protection': True, 'bp_enabled': True, 'bp_address': '198.18.0.80', 'bp_ca': '',
-          'services': ['tiktok'], 'safesearch': False}
+          'services': ['tiktok'], 'safesearch': False, 'allow_for': [], 'allow_for_names': {}}
     PV_SERVICES = [('tiktok', 'TikTok', 'social'), ('instagram', 'Instagram', 'social'), ('facebook', 'Facebook', 'social'),
                    ('snapchat', 'Snapchat', 'social'), ('twitter', 'X (Twitter)', 'social'), ('reddit', 'Reddit', 'social'),
                    ('pinterest', 'Pinterest', 'social'), ('whatsapp', 'WhatsApp', 'messaging'), ('telegram', 'Telegram', 'messaging'),
@@ -1198,7 +1198,9 @@ class Handler(SimpleHTTPRequestHandler):
             for i in range(80):
                 dmn, b = doms[r.randrange(len(doms))]
                 ip = r.choice(['192.168.1.20', '192.168.1.42', '192.168.20.15', '192.168.1.31'])
+                dev = {'192.168.1.42': ('7c:2e:0d:de:ad:01', []), '192.168.1.31': ('3c:5a:b4:77:88:99', [{'uuid': '7a1c0000-0000-4000-8000-000000000001', 'name': 'Kids'}])}.get(ip)
                 rows.append({'t': now - 10 - i * 7, 'client': ip, 'ip': ip, 'domain': dmn, 'type': r.choice(['A', 'AAAA', 'HTTPS']),
+                             'mac': dev[0] if dev else '', 'profiles': dev[1] if dev else [],
                              'blocked': b, 'list': W[dmn].get('list', ''), 'why': W[dmn], 'source': 'Cache' if r.random() < .4 else 'Recursion',
                              'rcode': 'NOERROR', 'ms': 0 if b else r.randint(0, 40)})
             return self._json({'ok': True, 'rows': rows, 'now': now})
@@ -1251,6 +1253,13 @@ class Handler(SimpleHTTPRequestHandler):
             if pv['provider'] == 'adguard' and ('services' in (body.get('privacy') or {}) or 'safesearch' in (body.get('privacy') or {})):
                 out['adguard'] = {'ok': True, 'services': pv['services']}
             return self._json(out)
+        if action == 'domain' and body.get('for'):
+            item = body['for'] + '|' + body.get('domain')
+            pv['allow_for'] = [x for x in pv['allow_for'] if x != item] + ([item] if body.get('action') == 'allow' else [])
+            names = {'dev:3c:5a:b4:77:88:99': 'Kids iPad', 'prof:7a1c0000-0000-4000-8000-000000000001': 'Kids'}
+            pv['allow_for_names'] = {x.split('|')[0]: names[x.split('|')[0]] for x in pv['allow_for'] if x.split('|')[0] in names}
+            Handler.PV_SCOPED = getattr(Handler, 'PV_SCOPED', []) + [body]
+            return self._json({'ok': True, 'result': 'saved', 'settings': self.pv_settings()})
         if action == 'domain':
             dmn, act = body.get('domain'), body.get('action')
             pv['allow'] = [x for x in pv['allow'] if x != dmn]
@@ -1436,6 +1445,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'result': 'saved'})
         if self.path == '/__pvlogcalls':      # tests: which query log calls the page made
             return self._json(getattr(Handler, 'PV_LOG_CALLS', []))
+        if self.path == '/__pvscoped':        # tests: the allows for one device or profile the page sent
+            return self._json(getattr(Handler, 'PV_SCOPED', []))
         if self.path == '/__devlogdemo':     # docs: a recording in progress with a few problems
             import base64
             devlog_run('stop')

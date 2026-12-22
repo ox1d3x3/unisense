@@ -449,6 +449,24 @@ main.page-content.col-lg-12 {
 @media (max-width: 991px) { .us-devlog-left { display: none; } }
 .us-devlog-item[hidden] { display: none !important; }
 @media (max-width: 767px) { .us-devlog-item { display: none !important; } }
+.us-devlog-mini {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  float: right;
+  height: 26px;
+  margin: 12px 6px 0 0;
+  padding: 0 9px;
+  border-radius: 13px;
+  background: var(--us-crit-soft);
+  color: color-mix(in srgb, var(--us-crit) 80%, var(--us-text)) !important;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-decoration: none !important;
+  .us-devlog-dot { width: 7px; height: 7px; }
+}
+@media (max-width: 767px) { .us-devlog-mini:not([hidden]) { display: inline-flex; } }
 
 // --------------------------------------------- appearance menu (theme.js)
 .us-appearance {

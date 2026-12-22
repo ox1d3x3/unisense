@@ -55,6 +55,7 @@ STATE_FILE = os.path.join(PROFILES_DIR, 'state.json')
 ARP = os.environ.get('UNISENSE_ARP', '/usr/sbin/arp')
 NDP = os.environ.get('UNISENSE_NDP', '/usr/sbin/ndp')
 PRIVACY_PHP = os.environ.get('UNISENSE_PRIVACY_PHP', '/usr/local/opnsense/scripts/unisense/setup_privacy.php')
+PRIVACY_PY = os.environ.get('UNISENSE_PRIVACY_PY', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'privacy.py'))
 TABLE = 'unisense_paused'
 BLOCK_TABLE = 'unisense_blocked'
 MAC_RE = re.compile(r'^([0-9a-f]{2}:){5}[0-9a-f]{2}$')
@@ -157,7 +158,9 @@ def settings(root=None):
         'weekly_day': WEEKDAYS.index(t(node, 'weekly_day', 'mon')) if t(node, 'weekly_day', 'mon') in WEEKDAYS else 0,
         'names': names,
         'hostnames': host_names(root),
-        'strict_dns': sh.text(pv, 'provider') == 'unbound',
+        'strict_dns': sh.text(pv, 'provider') in ('unbound', 'adguard'),
+        'dns_provider': sh.text(pv, 'provider'),
+        'allow_for': scoped_allows(sh.text(pv, 'allow_for')),
         'hostname': '.'.join(x for x in (t(root, 'system/hostname'), t(root, 'system/domain')) if x) or 'OPNsense',
     }
 
@@ -354,17 +357,53 @@ def fill_tables(st, cfg, ts):
     fill_table(st, addresses(st, cfg['blocked']), BLOCK_TABLE, 'blocked_table', both_ways=True)
 
 
+def scoped_allows(value):
+    """{'dev:<mac>' or 'prof:<uuid>': [domains]} from Privacy's allows for one device or profile"""
+    res = {}
+    for x in (value or '').lower().split(','):
+        m = re.match(r'^(dev:[0-9a-f]{2}(:[0-9a-f]{2}){5}|prof:[0-9a-f-]{36})\|([a-z0-9*_.-]+)$', x.strip())
+        if m:
+            res.setdefault(m.group(1), []).append(m.group(3))
+    return res
+
+
 def strict_profiles(st, cfg, ts):
-    """what the profiles' DNS policies (stricter browsing, blocked services) are made from:
-    a change means a resync"""
-    return {p['uuid']: {'name': p['name'], 'ips': addresses(st, p['devices']), 'strict': p['strict'],
-                        'svc': services_now(p, ts)}
-            for p in cfg['profiles'] if (p['strict'] or p['services']) and p['devices']}
+    """what the profiles' DNS policies (stricter browsing, blocked services, their own allows) and the
+    devices' own policies (allows for one device) are made from: a change means a resync"""
+    scoped = cfg.get('allow_for') or {}
+    res = {}
+    for p in cfg['profiles']:
+        allow = sorted(scoped.get('prof:' + p['uuid'], []))
+        if (p['strict'] or p['services'] or allow) and p['devices']:
+            res[p['uuid']] = {'name': p['name'], 'ips': addresses(st, p['devices']), 'strict': p['strict'],
+                              'svc': services_now(p, ts)}
+            if allow:
+                res[p['uuid']]['allow'] = allow
+    for key, doms in scoped.items():
+        if key.startswith('dev:'):
+            res[key] = {'name': key[4:], 'ips': addresses(st, [key[4:]]), 'strict': False, 'svc': [], 'allow': sorted(doms)}
+    return res
 
 
-def sync_privacy(services=None):
+def sync_privacy(services=None, strict=None, provider='unbound'):
     """-> True when the DNS policies were brought in line (and applied). With `services` (only
-    blocked-services windows moved), Unbound's cache loses just those apps' names, not everything."""
+    blocked-services windows moved), Unbound's cache loses just those apps' names, not everything.
+    AdGuard Home: a persistent client per profile, made from `strict` (privacy.py profiles)."""
+    if provider == 'adguard':
+        try:
+            r = subprocess.run([PRIVACY_PY, 'profiles'], input=json.dumps(strict or {}), capture_output=True, text=True,
+                               timeout=120)
+            ans = json.loads(r.stdout or '{}')
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            log('could not update the profiles in AdGuard Home: %s' % e)
+            return False
+        if not ans.get('ok'):
+            log('could not update the profiles in AdGuard Home: %s' % (ans.get('error') or r.stderr.strip()[:300]))
+            return False
+        if ans.get('conflicts'):
+            log('AdGuard Home: a client of your own already has %s, so the profile does not apply there'
+                % ', '.join(ans['conflicts'][:10]))
+        return True
     try:
         r = subprocess.run([PRIVACY_PHP, 'sync', 'apply'] + (['svc:' + ','.join(services)] if services else []),
                            capture_output=True, text=True, timeout=600)
@@ -624,16 +663,19 @@ def tick(cfg=None, ts=None):
         # recorded only once the policies are in place; a failure is tried again after a while
         old = st.get('strict', {})
         # a new name, stricter browsing switched, or a services window opening or closing: at once
-        urgent = {u: (p['name'], p['strict'], p['svc']) for u, p in strict.items()} != \
-            {u: (p.get('name'), p.get('strict', True), p.get('svc', [])) for u, p in old.items()}
+        urgent = {u: (p['name'], p['strict'], p['svc'], p.get('allow', [])) for u, p in strict.items()} != \
+            {u: (p.get('name'), p.get('strict', True), p.get('svc', []), p.get('allow', [])) for u, p in old.items()}
         # new addresses alone (IPv6 privacy addresses come and go) wait a few minutes between updates
         resync = strict != old and ts - st.get('strict_failed', 0) >= RETRY and \
             (urgent or ts - st.get('strict_at', 0) >= SETTLE)
         # only services windows moved (same profiles, names, addresses): clear just those apps' names
         svc_only = set(strict) == set(old) and all(
-            (p['name'], p['strict'], p['ips']) == (old[u].get('name'), old[u].get('strict', True), old[u].get('ips'))
+            (p['name'], p['strict'], p['ips'], p.get('allow', [])) ==
+            (old[u].get('name'), old[u].get('strict', True), old[u].get('ips'), old[u].get('allow', []))
             for u, p in strict.items())
         moved = sorted({x for u, p in strict.items() for x in set(p['svc']) ^ set(old[u].get('svc', []))}) if svc_only else None
+        agh_left = bool(st.get('agh_clients')) and cfg.get('dns_provider') != 'adguard'
+        agh_failed = st.get('agh_failed', 0)
         collect_events(st, cfg, new_macs, seen, ts)
         save_state(st)
     flush_queue(cfg, ts)
@@ -641,16 +683,30 @@ def tick(cfg=None, ts=None):
         weekly(cfg, ts)
     except Exception as e:      # the report must never stop the minute's work
         log('weekly report: %s' % e)
+    prov = cfg.get('dns_provider', 'unbound')
     if resync:
-        ok = sync_privacy(moved)
+        ok = sync_privacy(moved, strict, prov)
         with Locked():
             st = load_state()
             if ok:
                 st['strict'] = strict
                 st['strict_at'] = int(ts)
                 st.pop('strict_failed', None)
+                if prov == 'adguard' and strict:
+                    st['agh_clients'] = True
             else:
                 st['strict_failed'] = int(ts)
+            save_state(st)
+    elif agh_left and ts - agh_failed >= RETRY:
+        # Privacy moved off AdGuard Home: take UniSense's clients out of it once
+        ok = sync_privacy(None, {}, 'adguard')
+        with Locked():
+            st = load_state()
+            if ok:
+                st.pop('agh_clients', None)
+                st.pop('agh_failed', None)
+            else:
+                st['agh_failed'] = int(ts)
             save_state(st)
     return 0
 

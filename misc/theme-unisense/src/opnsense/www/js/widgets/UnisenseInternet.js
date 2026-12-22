@@ -36,7 +36,7 @@ export default class UnisenseInternet extends BaseWidget {
         };
     }
 
-    /* the order of the sections, kept in this browser (Arrange) */
+    /* the order kept in this browser before 1.41 (Arrange): only to carry it over to the dashboard */
     static savedOrder() {
         try {
             const o = JSON.parse(localStorage.getItem('unisense-card-order') || '[]');
@@ -46,9 +46,11 @@ export default class UnisenseInternet extends BaseWidget {
         }
     }
 
-    static order() {
-        const saved = UnisenseInternet.savedOrder();
-        return saved.concat(UnisenseInternet.ALL.filter((x) => saved.indexOf(x) === -1));
+    /* the order of the sections: the shown ones as this dashboard keeps them (in the card's own
+       settings, saved with the dashboard), then the hidden ones */
+    order() {
+        const shown = (this.sections || []).filter((x) => UnisenseInternet.ALL.indexOf(x) !== -1);
+        return shown.concat(UnisenseInternet.ALL.filter((x) => shown.indexOf(x) === -1));
     }
 
     constructor(config) {
@@ -81,11 +83,12 @@ export default class UnisenseInternet extends BaseWidget {
                 id: `usi-parts-${this.id}`,     /* 25.7/26.1 read each option back by its id */
                 title: T('sections', 'Show'),
                 type: 'select_multiple',
-                options: [['internet', T('secInternet', 'Internet')], ['shield', T('secShield', 'Shield: score, blocks, alerts')],
-                    ['system', T('secSystem', 'System: CPU, memory, disk, temperatures')], ['netmap', T('secNetmap', 'Network Map: devices online, top data users')],
-                    ['info', T('secInfo', 'About this firewall: versions, updates, clock')], ['interfaces', T('secInterfaces', 'Interfaces')],
-                    ['gateways', T('secGateways', 'Gateways')], ['services', T('secServices', 'Services')],
-                    ['firewall', T('secFirewall', 'Firewall')]].map(([value, label]) => ({ value, label })),
+                /* listed in the card's order, so what the gear sends back keeps it */
+                options: ((labels) => this.order().map((value) => ({ value, label: labels[value] })))({
+                    internet: T('secInternet', 'Internet'), shield: T('secShield', 'Shield: score, blocks, alerts'),
+                    system: T('secSystem', 'System: CPU, memory, disk, temperatures'), netmap: T('secNetmap', 'Network Map: devices online, top data users'),
+                    info: T('secInfo', 'About this firewall: versions, updates, clock'), interfaces: T('secInterfaces', 'Interfaces'),
+                    gateways: T('secGateways', 'Gateways'), services: T('secServices', 'Services'), firewall: T('secFirewall', 'Firewall') }),
                 default: UnisenseInternet.ALL.slice()
             },
             density: {
@@ -114,6 +117,16 @@ export default class UnisenseInternet extends BaseWidget {
         const root = $(`#usi-${this.id}`);
         const saved = (this.config && this.config.widget) || {};
         this.sections = UnisenseInternet.pick(cfg, saved);
+        /* an order arranged in this browser before 1.41, on a card never arranged since: carried over once */
+        const old = UnisenseInternet.savedOrder();
+        const deflt = UnisenseInternet.ALL.filter((x) => this.sections.indexOf(x) !== -1);
+        if (old.length && this.config && JSON.stringify(this.sections) === JSON.stringify(deflt)) {
+            const moved = old.filter((x) => this.sections.indexOf(x) !== -1);
+            this.sections = moved.concat(this.sections.filter((x) => moved.indexOf(x) === -1));
+            if (JSON.stringify(this.sections) !== JSON.stringify(deflt)) {
+                this.setWidgetConfig(Object.assign({}, saved, { parts: this.sections.slice() }));
+            }
+        }
         /* 25.7/26.1 stored the gear's choices wrongly before 1.32: anything unknown is the default */
         this.style = ['spikes', 'bars', 'smooth'].indexOf(cfg.graph) !== -1 ? cfg.graph : 'spikes';
         this.density = cfg.density === 'compact' ? 'compact' : 'expanded';
@@ -158,10 +171,10 @@ export default class UnisenseInternet extends BaseWidget {
     }
 
     /* ---------------------------------------------------------------- arrange
-     * The order of the sections, kept in this browser: Arrange puts ↑ ↓ on each one. */
+     * The order of the sections, kept with this dashboard: Arrange puts ↑ ↓ on each one, and Done saves. */
     applyOrder(root) {
         const box = root.find('[data-usd="secs"]');
-        UnisenseInternet.order().forEach((sec) => {
+        this.order().forEach((sec) => {
             box.append(root.find(`[data-usd-sec="${sec}"]`));
         });
     }
@@ -174,6 +187,10 @@ export default class UnisenseInternet extends BaseWidget {
             this.esc(on ? T('done', 'Done') : T('arrange', 'Arrange'))).attr('aria-pressed', on ? 'true' : 'false');
         root.find('.usd-move').remove();
         if (!on) {
+            if (this.orderDirty) {
+                this.orderDirty = false;
+                this.saveOrder(root);
+            }
             return;
         }
         const names = { internet: T('secInternetShort', 'Internet'), shield: T('shield', 'Shield'), system: T('system', 'System'),
@@ -188,24 +205,47 @@ export default class UnisenseInternet extends BaseWidget {
     }
 
     move(root, sec, step) {
-        const order = UnisenseInternet.order();
-        const shown = order.filter((x) => this.sections.indexOf(x) !== -1);
+        const shown = this.sections.slice();
         const i = shown.indexOf(sec);
         const j = i + step;
         if (i < 0 || j < 0 || j >= shown.length) {
             return;
         }
-        const a = order.indexOf(shown[i]);
-        const b = order.indexOf(shown[j]);
-        [order[a], order[b]] = [order[b], order[a]];
+        [shown[i], shown[j]] = [shown[j], shown[i]];
+        this.sections = shown;
+        const saved = (this.config && this.config.widget) || {};
+        this.setWidgetConfig(Object.assign({}, saved, { parts: shown.slice(), density: this.density, graph: this.style }));
+        this.orderDirty = true;
         try {
-            localStorage.setItem('unisense-card-order', JSON.stringify(order));
-        } catch (e) { /* private window: this page only */ }
+            localStorage.removeItem('unisense-card-order');      // the dashboard keeps it now
+        } catch (e) { /* private window */ }
         this.applyOrder(root);
         const btn = root.find(`[data-usd-sec="${sec}"] [data-usd-move="${step}"]`)[0];
         if (btn) {
             btn.focus();
         }
+    }
+
+    /* Done: the dashboard's own Save keeps the order with this dashboard (every browser) */
+    async saveOrder(root) {
+        const T = (k, f) => this.t(k, f);
+        const save = $('#save-grid');
+        if (!save.length) {
+            return;
+        }
+        save.prop('disabled', false).trigger('click');
+        let ok = false;
+        for (let i = 0; i < 12 && !ok; i++) {
+            await new Promise((r) => setTimeout(r, 400));
+            const d = await this.get('/api/core/dashboard/get_dashboard');
+            const ws = d && d.dashboard && Array.isArray(d.dashboard.widgets) ? d.dashboard.widgets : [];
+            const me = ws.filter((w) => (w.id || '').indexOf('unisenseinternet') === 0)[0];
+            ok = !!me && me.widget && JSON.stringify(me.widget.parts) === JSON.stringify(this.sections);
+        }
+        const box = root.find('[data-usd="tidy-ask"]');
+        box.prop('hidden', false).html(ok ? `<p class="is-ok"><i class="fa fa-check"></i> ${this.esc(T('orderSaved', 'Order saved with this dashboard.'))}</p>` :
+            `<p>${this.esc(T('orderUnsaved', 'Press the dashboard\'s Save button to keep this order.'))}</p>`);
+        setTimeout(() => box.prop('hidden', true).empty(), ok ? 3000 : 8000);
     }
 
     /* ---------------------------------------------------------------- tidy
@@ -469,6 +509,8 @@ export default class UnisenseInternet extends BaseWidget {
                 <div class="usd-kv"><small>${T('clock', 'Date and time')}</small><b data-usd="clock">–</b></div>
                 <div class="usd-kv usd-uni" data-usd="uni"><small>UniSense</small><b data-usd="uni-ver">–</b><span data-usd="uni-sub"></span>
                     <button type="button" class="usd-uni-btn" data-usd="uni-go" hidden></button></div>
+                <a class="usd-kv usd-devlogs" href="/ui/unisense/devlogs" data-usd="devlogs"><small>${T('devlogs', 'Dev logs')}</small>
+                    <b data-usd="devlogs-state">${T('devlogsOff', 'Off: record when something misbehaves')}</b></a>
             </div>
           </section>
           <section class="usd-sec" data-usd-sec="interfaces">
@@ -756,8 +798,18 @@ export default class UnisenseInternet extends BaseWidget {
         }
     }
 
+    /* dev logs: a way in from the dashboard, and whether they are recording */
+    paintDevlogs(root) {
+        const T = (k, f) => this.t(k, f);
+        const D = window.UniSense && window.UniSense.devlog;
+        const on = !!(D && typeof D.on === 'function' && D.on());
+        root.find('[data-usd="devlogs"]').toggleClass('is-rec', on);
+        root.find('[data-usd="devlogs-state"]').text(on ? T('devlogsOn', 'Recording') : T('devlogsOff', 'Off: record when something misbehaves'));
+    }
+
     /* UniSense's own version and the one-click update (shared with the top bar) */
     paintUpdate(root) {
+        this.paintDevlogs(root);
         const T = (k, f) => this.t(k, f);
         const U = window.UniSense && window.UniSense.update;
         const ver = root.find('[data-usd="uni-ver"]');

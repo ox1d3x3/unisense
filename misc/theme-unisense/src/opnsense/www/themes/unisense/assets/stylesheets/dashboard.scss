@@ -927,6 +927,10 @@ a.usd-kv:hover, a.usd-kv:focus-visible { background: var(--us-surface-3); }
 .usd-uni.is-new span { color: var(--us-accent); font-weight: 600; }
 .usd-uni.is-ok span { color: var(--us-ok-text); font-weight: 600; }
 .usd-uni.is-bad span { color: var(--us-crit-text); }
+.usd-devlogs b { font-weight: 500; color: var(--us-text-2); }
+.usd-devlogs.is-rec { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--us-crit) 45%, transparent); }
+.usd-devlogs.is-rec b { color: color-mix(in srgb, var(--us-crit) 80%, var(--us-text)); font-weight: 600; }
+.usd-devlogs.is-rec b::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--us-crit); vertical-align: 1px; }
 .usd-uni.is-busy span::before {
   content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 5px; border: 2px solid var(--us-accent);
   border-right-color: transparent; border-radius: 50%; vertical-align: -1px; animation: usd-spin .8s linear infinite;

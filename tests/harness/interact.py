@@ -145,7 +145,7 @@ def main():
                      bars: [...w.querySelectorAll('.usd-nm-bar > i')].map(i => i.style.width) }; })()""")
         check(nmd['online'].isdigit() and int(nmd['online']) > 0 and len(nmd['top']) == 3 and nmd['bars'][0] == '100%' and
               all(not t.count(':') for t in nmd['top']), f'card: Network Map, devices online and the top 3 by name {nmd}')
-        # Arrange: the order of the sections, kept in this browser
+        # Arrange: the order of the sections, kept with the dashboard (1.41)
         pg.click('.usi [data-usd="arrange"]'); pg.wait_for_timeout(200)
         check(pg.locator('.usi .usd-move').count() == 9 and pg.get_attribute('.usi [data-usd="arrange"]', 'aria-pressed') == 'true',
               'Arrange: each section gets up and down')
@@ -156,10 +156,21 @@ def main():
               f'Arrange: Shield moved down twice, the keyboard stays on its button {order[:4]}')
         pg.click('.usi [data-usd="arrange"]'); pg.wait_for_timeout(200)
         check(pg.locator('.usi .usd-move').count() == 0, 'Arrange: Done')
+        pg.wait_for_selector('.usi [data-usd="tidy-ask"] .is-ok', timeout=8000)
+        check('saved with this dashboard' in pg.inner_text('.usi [data-usd="tidy-ask"]'), 'Done saves the order with the dashboard')
+        pg.evaluate("localStorage.clear()")
         pg.reload(); pg.wait_for_selector('.usi [data-usd="shield"] .usd-sh-main', timeout=20000)
         order = pg.evaluate("[...document.querySelectorAll('.usi [data-usd-sec]')].map(x => x.dataset.usdSec)")
-        check(order[:4] == ['internet', 'system', 'netmap', 'shield'], f'Arrange: the order is kept after a reload {order[:4]}')
-        pg.evaluate("localStorage.removeItem('unisense-card-order')")
+        check(order[:4] == ['internet', 'system', 'netmap', 'shield'], f'Arrange: the order comes from the dashboard, not the browser {order[:4]}')
+        pg.click('#edit-grid'); pg.wait_for_timeout(300)
+        pg.click('#edit-handle-unisenseinternet'); pg.wait_for_selector('.widget-options select', timeout=5000)
+        pg.locator('.modal-footer button').first.click(); pg.wait_for_timeout(600)
+        order = pg.evaluate("[...document.querySelectorAll('.usi [data-usd-sec]')].map(x => x.dataset.usdSec)")
+        check(order[:4] == ['internet', 'system', 'netmap', 'shield'], f'the gear\'s OK keeps the arranged order {order[:4]}')
+        if pg.locator('#edit-grid.active').count():
+            pg.click('#edit-grid'); pg.wait_for_timeout(300)
+        urllib.request.urlopen(base.replace('/pages', '') + '/__dashreset', data=b'').read()
+        pg.reload(); pg.wait_for_selector('.usi [data-usd="shield"] .usd-sh-main', timeout=20000)
         # Tidy my dashboard: the stock widgets this card already covers, removed with the dashboard's own buttons
         pg.wait_for_selector('.usi [data-usd="tidy"]:not([hidden])', timeout=8000)
         tidy = pg.inner_text('.usi [data-usd="tidy"]')
@@ -656,6 +667,19 @@ def main():
         check(k1 > k0 * 1.2, f'scroll zooms ({k0:.2f} -> {k1:.2f})')
         pg.click('[data-usn-zoom="in"]'); pg.wait_for_timeout(400)
         check(pg.evaluate("UniSenseNetworkMap.state.view.k") > k1, 'the + button zooms in')
+        # a short window: the page scrolls, so the wheel over a map not clicked scrolls the page
+        pg.set_viewport_size({'width': 1440, 'height': 560}); pg.wait_for_timeout(400)
+        scrolls = pg.evaluate("document.documentElement.scrollHeight > innerHeight + 2")
+        pg.mouse.move(5, 5); pg.wait_for_timeout(100)
+        cb2 = pg.locator('[data-usn="topo"]').bounding_box()
+        kw = pg.evaluate("UniSenseNetworkMap.state.view.k")
+        pg.mouse.move(cb2['x'] + cb2['width'] / 2, max(cb2['y'] + 40, 80)); pg.mouse.wheel(0, -200); pg.wait_for_timeout(250)
+        hint = pg.locator('.usn-wheel-hint.is-on').count()
+        check(scrolls and pg.evaluate("UniSenseNetworkMap.state.view.k") == kw and hint == 1,
+              f'page scrolls and the map was not clicked: the wheel leaves the zoom, a hint says how ({scrolls}, {hint})')
+        pg.keyboard.down('Control'); pg.mouse.wheel(0, -100); pg.keyboard.up('Control'); pg.wait_for_timeout(250)
+        check(pg.evaluate("UniSenseNetworkMap.state.view.k") > kw, 'Ctrl + wheel zooms')
+        pg.set_viewport_size({'width': 1440, 'height': 1000}); pg.wait_for_timeout(400)
         pg.wait_for_timeout(500)
         saved = pg.evaluate("JSON.parse(localStorage.getItem('unisense.netmap.view2'))")
         pg.reload(); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(600)
@@ -705,6 +729,13 @@ def main():
         check(a2 == [a1[0] + 50, a1[1] + 10], f'arrow keys move the device in focus (Shift: further) ({a1} -> {a2})')
         pg.click('[data-usn="arrange-reset"]'); pg.wait_for_timeout(300)
         check(pos(ap) == a0 and pos(kid) == c0, 'Reset layout: back where the map puts them')
+        check(pg.is_visible('[data-usn="arrange-undo"]') and not pg.is_disabled('[data-usn="arrange-undo"]'), 'Undo shows while arranging')
+        pg.click('[data-usn="arrange-undo"]'); pg.wait_for_timeout(300)
+        check(pos(ap) == a2, f'Undo takes back the Reset ({pos(ap)} vs {a2})')
+        pg.keyboard.press('Control+z'); pg.wait_for_timeout(300)
+        check(pos(ap) == a1 and pg.is_disabled('[data-usn="arrange-undo"]'),
+              f'Ctrl+Z takes back the arrow-key moves as one step; nothing more to undo ({pos(ap)} vs {a1})')
+        pg.click('[data-usn="arrange-reset"]'); pg.wait_for_timeout(300)
         pg.click('[data-usn="arrange"]'); pg.wait_for_timeout(800)
         check(layout() == {}, 'Done after Reset: the saved arrangement is gone too')
         check(not pg.is_visible('[data-usn="arrange-reset"]'), 'Reset layout only shows while arranging')
@@ -1204,6 +1235,16 @@ def main():
         check(mob['art'] == [96, 96], f"the gateway and the box are drawn small beside their names {mob['art']}")
         check(mob['wide'] and mob['indent'], 'full-width cards, indented under what they connect through')
         check(mob['fit'] and mob['locks'], f'nothing sideways; the lock is always there {mob}')
+        mp = pg.locator('.usn-mport')
+        mb0 = mp.first.bounding_box() if mp.count() else None
+        check(mp.count() >= 2 and mb0 and mb0['height'] >= 36, f'phone: the box\'s sockets get buttons big enough to tap ({mp.count()}, {mb0})')
+        if mp.count():
+            mp.first.tap(); pg.wait_for_timeout(400)
+            pop = pg.locator('[data-usn="pop"]')
+            pb = pop.bounding_box() if pop.is_visible() else None
+            check(pb is not None and pb['x'] >= 0 and pb['x'] + pb['width'] <= 390 and 'usn-pop-sock' in pop.inner_html(),
+                  f'tap a socket: what is plugged in, on screen ({pb})')
+            pg.tap('[data-usn-pop="close"]'); pg.wait_for_timeout(300)
         pg.tap('[data-mac="7c:2e:0d:de:ad:01"]'); pg.wait_for_timeout(500)
         sheet = pg.locator('.usn-panel').bounding_box()
         check(pg.locator('.usn-panel.is-open').count() == 1 and sheet['width'] >= 389 and sheet['y'] > 100, 'tap a device: a sheet from the bottom')
@@ -1803,6 +1844,28 @@ def main():
         pg.click('[data-upv="log"] .upv-dom-btn[aria-expanded="true"]'); pg.wait_for_timeout(200)
         check(pg.locator('.upv-why-box').count() == 0, 'Why?: a second click closes it')
         pg.fill('[data-upv="search"]', ''); pg.click('[data-upv-filter="all"]'); pg.wait_for_timeout(200)
+        # allow for one device or its profile (1.41)
+        pg.click('[data-upv-filter="blocked"]'); pg.wait_for_timeout(200)
+        mb = pg.locator('[data-upv="log"] tbody tr.is-blocked [data-upv-menu]')
+        check(mb.count() > 0, 'a blocked line of a known device: Allow opens a menu')
+        kids_btn = None
+        for i in range(mb.count()):
+            mb.nth(i).click(); pg.wait_for_timeout(150)
+            items = pg.locator('.upv-allow-menu .usr-menu:not([hidden]) [role="menuitem"]').all_inner_texts()
+            if any('Kids profile' in x for x in items):
+                kids_btn = items
+                break
+            pg.keyboard.press('Escape'); pg.locator('body').click(position={'x': 5, 'y': 5}); pg.wait_for_timeout(100)
+        check(kids_btn and any('every device' in x for x in kids_btn) and any(x.strip().startswith('Only for') for x in kids_btn),
+              f'…for every device, only this device, or its profile ({kids_btn})')
+        pg.click('.upv-allow-menu .usr-menu:not([hidden]) [data-upv-for^="prof:"]'); pg.wait_for_timeout(700)
+        sent = pg.evaluate("fetch('/__pvscoped', {method: 'POST'}).then(r => r.json())")
+        chip = pg.locator('[data-upv="rules"] .upv-chip.is-scoped')
+        check(sent and sent[-1]['for'].startswith('prof:') and sent[-1]['action'] == 'allow' and chip.count() == 1 and 'Kids profile' in chip.inner_text(),
+              f'allowed for the Kids profile: sent with "for", listed in Your rules ({sent[-1:] if sent else sent}, {chip.count()})')
+        chip.locator('[data-upv-act="remove"]').click(); pg.wait_for_timeout(700)
+        check(pg.locator('[data-upv="rules"] .upv-chip.is-scoped').count() == 0, 'and removed from there')
+        pg.click('[data-upv-filter="all"]'); pg.wait_for_timeout(200)
         pass_why = pg.locator('[data-upv="log"] tbody tr:not(.is-blocked) .upv-why-pass').all_inner_texts()
         check(any(x == 'Gaming-safe: never blocked' for x in pass_why), f'why allowed: gaming-safe lines say so {set(pass_why)}')
         top0 = pg.inner_text('[data-upv="log"] tbody tr:first-child td:first-child')
@@ -2066,6 +2129,14 @@ def main():
         swp = pg.locator('[data-upv-set="protection"]')
         check(swp.count() == 1 and swp.is_checked() and not swp.is_disabled() and 'is-on' in (swp.locator('xpath=ancestor::li[1]').get_attribute('class') or ''),
               'the Filtering switch shows that AdGuard Home is filtering')
+        pg.goto(f'{base}/shield.html#profiles')
+        pg.wait_for_selector('[data-upr="new"]', timeout=10000)
+        pg.click('[data-upr="new"]'); pg.wait_for_timeout(300)
+        pg.fill('[data-upr-f="name"]', 'Kids'); pg.wait_for_timeout(100)
+        ed = pg.inner_text('[data-upr="editor"]')
+        check('Parental control' in ed and 'Needs Privacy blocking' not in ed and 'client named' in ed,
+              f'profiles with AdGuard Home: stricter browsing and services say how they work there ({ed[:300]!r})')
+        pg.click('[data-upr="cancel"]')
         check(not errs, 'no console errors: ' + '; '.join(errs))
         pg.evaluate("fetch('/__aghdays', {method: 'POST', body: '0'})")
         ctx.close()
@@ -2113,6 +2184,17 @@ def main():
         pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.us-devlog-pill', timeout=8000)
         check(pg.locator('.us-devlog-pill').is_visible() and pg.get_attribute('.us-devlog-pill', 'href') == '/ui/unisense/devlogs',
               'the recording pill follows to other pages and links to Dev Logs')
+        pg.wait_for_selector('.usi [data-usd="devlogs"]', timeout=15000); pg.wait_for_timeout(1500)
+        check(pg.locator('.usi [data-usd="devlogs"].is-rec').count() == 1 and 'Recording' in pg.inner_text('.usi [data-usd="devlogs"]')
+              and pg.get_attribute('.usi [data-usd="devlogs"]', 'href') == '/ui/unisense/devlogs',
+              'the dashboard card links to Dev logs and says they are recording')
+        ph = b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+        pp = ph.new_page()
+        pp.goto(f'{base}/syslog.html'); pp.wait_for_selector('.us-devlog-mini', state='attached', timeout=8000); pp.wait_for_timeout(300)
+        mbx = pp.locator('.us-devlog-mini').bounding_box()
+        check(pp.locator('.us-devlog-mini').is_visible() and mbx and mbx['x'] + mbx['width'] <= 390 and
+              pp.evaluate("document.documentElement.scrollWidth") <= 390, f'phone: a small REC mark in the top bar while recording ({mbx})')
+        ph.close()
         pg.click('.us-appearance-btn'); pg.wait_for_timeout(400)
         check(pg.locator('.us-appearance-menu a[href="/ui/unisense/devlogs"]:visible').count() == 1, 'the UniSense menu links to Dev logs')
         pg.keyboard.press('Escape')
@@ -2141,6 +2223,7 @@ def main():
         pg.click('#udl [data-udl-act="stop"] >> nth=0')
         pg.wait_for_selector('#udl .ush-state.is-off', timeout=10000)
         check(pg.locator('.us-devlog-pill:visible').count() == 0, 'Stop: off, and the pill goes away')
+        check(pg.locator('.us-devlog-mini:visible').count() == 0, '…and so does the phone mark')
         pg.click('#udl [data-udl-act="clear"]')
         check('Click again' in pg.inner_text('#udl [data-udl-act="clear"]'), 'Clear asks first')
         pg.click('#udl [data-udl-act="clear"]')

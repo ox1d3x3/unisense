@@ -35,6 +35,18 @@ or email.
 Plugin Changelog
 ================
 
+1.41.0
+
+* Profiles: blocked services and stricter browsing work with AdGuard Home
+  too (a persistent client per profile)
+* Privacy: Allow for one device or one profile, from the query log; a block
+  by your own Unbound policy names its entry
+* Network Map: Undo while arranging, the nearest free row, a wheel hint,
+  tappable ports on phones
+* Dashboard card: the section order is saved with the dashboard; a Dev logs
+  entry; a REC mark on phones while recording
+* Installer: release downloads are checked against SHA256SUMS
+
 1.40.0
 
 * Network Map: live speeds per device (MAC), so a device's IPv6 traffic

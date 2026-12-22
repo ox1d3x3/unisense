@@ -20,7 +20,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.40.0';   /* stamped from VERSION by scripts/build.mjs */
+    var VERSION = '1.41.0';   /* stamped from VERSION by scripts/build.mjs */
     var REPO_URL = 'https://github.com/ox1d3x3/unisense';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
@@ -1667,6 +1667,7 @@
         var timer = null;
         var hooked = false;
         var item = null;
+        var mini = null;
         var tick = null;
         var token = '';
 
@@ -1922,6 +1923,17 @@
                 item.innerHTML = '<a class="us-devlog-pill" href="/ui/unisense/devlogs"><span class="us-devlog-dot" aria-hidden="true"></span>' +
                     '<span class="us-devlog-text"><b>Dev logs recording</b> <span class="us-devlog-left"></span></span></a>';
                 navRight.insertBefore(item, navRight.firstChild);
+            }
+            /* phones: the top bar's right side folds into the menu, so a small dot beside the logo says it */
+            var head = document.querySelector('.page-head .navbar-header');
+            if (!mini && on && head) {
+                mini = el('a', { 'class': 'us-devlog-mini', href: '/ui/unisense/devlogs' });
+                mini.innerHTML = '<span class="us-devlog-dot" aria-hidden="true"></span><span>REC</span>';
+                mini.setAttribute('aria-label', 'Dev logs recording');
+                head.appendChild(mini);
+            }
+            if (mini) {
+                mini.hidden = !on;
             }
             if (!item) {
                 return;

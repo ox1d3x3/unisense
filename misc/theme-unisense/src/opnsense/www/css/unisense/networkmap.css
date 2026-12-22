@@ -338,6 +338,18 @@
 .usn-topo.is-mobile .usn-zoom { display: none; }
 .usn-topo.is-mobile .usn-world, .usn-topo.is-mobile .usn-nodes { position: static; transform: none; }
 .usn-topo.is-mobile .usn-wires { display: none; }
+/* the wheel over a map that wasn't clicked, on a page that scrolls: how to zoom */
+.usn-wheel-hint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; padding: 10px 16px; border-radius: 10px;
+  background: rgba(20, 22, 26, .78); color: #fff; font-size: 13px; font-weight: 600; pointer-events: none; opacity: 0; transition: opacity .2s; }
+.usn-wheel-hint.is-on { opacity: 1; }
+/* phones: the box's sockets as buttons big enough to tap */
+.usn-mports { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px 12px; }
+.usn-mport { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 10px; border-radius: 8px;
+  border: 1px solid var(--usn-line); background: var(--usn-surface); color: var(--usn-text); font-size: 12px; font-weight: 600; }
+.usn-mport i { width: 8px; height: 8px; border-radius: 50%; background: var(--usn-neutral-soft); box-shadow: inset 0 0 0 1px var(--usn-line); }
+.usn-mport.is-up i { background: var(--usn-sock, var(--usn-ok)); box-shadow: none; }
+.usn-mport small { opacity: .7; font-weight: 500; }
+.usn-mport.is-hl { outline: 2px solid var(--usn-sock, var(--usn-accent)); outline-offset: 1px; }
 .usn-mlist { display: flex; flex-direction: column; gap: 8px; }
 .usn-mlist .usn-n,
 .usn-mlist .usn-tile { position: relative; width: 100%; height: auto; min-height: 52px; padding: 8px 10px; }

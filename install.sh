@@ -276,6 +276,33 @@ download() {
 	fi
 }
 
+sha256_of() {
+	if command -v sha256 >/dev/null 2>&1; then
+		sha256 -q "$1"
+	elif command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$1" | cut -d' ' -f1
+	elif command -v openssl >/dev/null 2>&1; then
+		openssl dgst -sha256 "$1" | sed 's/.*= *//'
+	fi
+}
+
+# a published release: the archive must match the checksum published with it
+verify_release() {
+	# verify_release SUMS_URL FILE
+	if ! download "$1" "$TMP/SHA256SUMS" 2>/dev/null || [ ! -s "$TMP/SHA256SUMS" ]; then
+		warn "this release has no SHA256SUMS; the download is not checked"
+		return 0
+	fi
+	want="$(sed -n 's/^\([0-9a-fA-F]\{64\}\)[[:space:]][[:space:]]*[*]*\(\.\/\)*unisense\.tar\.gz$/\1/p' "$TMP/SHA256SUMS" | head -n 1 | tr 'A-F' 'a-f')"
+	have="$(sha256_of "$2" | tr 'A-F' 'a-f')"
+	if [ -z "$want" ] || [ -z "$have" ]; then
+		warn "could not check the download against SHA256SUMS"
+		return 0
+	fi
+	[ "$want" = "$have" ] || die "the download does not match the release's SHA256SUMS (damaged or changed); nothing was installed"
+	step "Checksum OK"
+}
+
 confirm() {
 	# confirm QUESTION — default yes; non-interactive runs answer yes
 	if [ "$ASSUME_YES" -eq 1 ] || [ ! -t 0 ]; then
@@ -380,7 +407,9 @@ fetch_source() {
 			url="${RELEASES}/download/v${VERSION}/unisense.tar.gz"
 		fi
 		step "Downloading UniSense ${VERSION}"
-		if ! download "$url" "$TMP/src.tar.gz" 2>/dev/null; then
+		if download "$url" "$TMP/src.tar.gz" 2>/dev/null; then
+			verify_release "${url%/unisense.tar.gz}/SHA256SUMS" "$TMP/src.tar.gz"
+		else
 			[ "$VERSION" = "latest" ] || die "release v${VERSION} not found"
 			warn "no published release yet — installing the main branch"
 			download "${CODELOAD}/refs/heads/main" "$TMP/src.tar.gz" ||

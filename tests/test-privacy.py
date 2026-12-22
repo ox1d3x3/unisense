@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import subprocess
@@ -96,7 +97,7 @@ class DbConnection:
 
 
 class AGH(BaseHTTPRequestHandler):
-    state = {'rules': ['||old.example^'], 'protection': True, 'calls': [],
+    state = {'rules': ['||old.example^'], 'protection': True, 'calls': [], 'clients': [],
              'svc_ids': ['amazon', 'tiktok'], 'schedule': {'time_zone': 'Australia/Perth', 'sun': {'start': 0, 'end': 3600000}},
              'old_api': False, 'safe': {'enabled': False, 'bing': True, 'duckduckgo': True, 'ecosia': True, 'google': True,
                                         'pixabay': True, 'yandex': True, 'youtube': False}}
@@ -138,6 +139,9 @@ class AGH(BaseHTTPRequestHandler):
                                          'client_info': {'name': 'desktop'}, 'question': {'name': 'ads.x', 'type': 'A'},
                                          'reason': 'FilteredBlackList', 'rules': [{'text': '||ads.x^'}], 'elapsedMs': '0.4',
                                          'status': 'NOERROR'},
+                                        {'time': '2026-11-27T12:00:01Z', 'client': '10.10.0.50', 'client_info': {'name': 'UniSense profile: Kids'},
+                                         'question': {'name': 'www.tiktok.com', 'type': 'A'}, 'reason': 'FilteredBlockedService',
+                                         'service_name': 'TikTok', 'elapsedMs': '0.2', 'status': 'NOERROR'},
                                         {'time': '2026-11-27T12:00:00Z', 'client': '10.10.0.30', 'question': {'name': 'ok.y', 'type': 'A'},
                                          'reason': 'NotFilteredNotFound', 'elapsedMs': '12', 'status': 'NOERROR'}]})
         if p == '/control/blocked_services/all':
@@ -155,6 +159,8 @@ class AGH(BaseHTTPRequestHandler):
             return self._json(self.state['safe'])
         if p == '/control/filtering/status':
             return self._json({'enabled': True, 'user_rules': self.state['rules']})
+        if p == '/control/clients':
+            return self._json({'clients': self.state['clients'], 'auto_clients': []})
         self.send_response(404)
         self.end_headers()
 
@@ -171,6 +177,21 @@ class AGH(BaseHTTPRequestHandler):
             self.state['svc_ids'] = body
         elif self.path in ('/control/safesearch/enable', '/control/safesearch/disable'):
             self.state['safe']['enabled'] = self.path.endswith('enable')
+        elif self.path == '/control/clients/add':
+            if any(set(body['ids']) & set(c['ids']) for c in self.state['clients']):
+                self.send_response(400)
+                self.end_headers()
+                return
+            self.state['clients'].append(body)
+        elif self.path == '/control/clients/update':
+            # like AdGuard Home: an address belongs to one client only
+            if any(set(body['data']['ids']) & set(c['ids']) for c in self.state['clients'] if c['name'] != body['name']):
+                self.send_response(400)
+                self.end_headers()
+                return
+            self.state['clients'] = [body['data'] if c['name'] == body['name'] else c for c in self.state['clients']]
+        elif self.path == '/control/clients/delete':
+            self.state['clients'] = [c for c in self.state['clients'] if c['name'] != body['name']]
         self._json({})
 
     def do_PUT(self):
@@ -584,7 +605,11 @@ def run(work, url):
       s['top_clients'][0]['client'] == '10.10.0.20')
     lg = call('log')
     t('query log normalised', lg['rows'][0]['blocked'] and lg['rows'][0]['client'] == 'desktop' and
-      lg['rows'][0]['list'] == '||ads.x^' and not lg['rows'][1]['blocked'] and lg['rows'][1]['ms'] == 12.0, lg['rows'])
+      lg['rows'][0]['list'] == '||ads.x^' and not lg['rows'][2]['blocked'] and lg['rows'][2]['ms'] == 12.0, lg['rows'])
+    k = lg['rows'][1]
+    t('a profile\'s client: the device keeps its address for its name, the line says whose profile (1.41)',
+      k['client'] == '10.10.0.50' and k['blocked'] and k['why'] == {'kind': 'service', 'why': 'Blocked service: TikTok',
+                                                                    'scope': 'Kids profile'}, k)
     t('connection test', call('test')['version'] == 'v0.107.55')
     r = call('rule', 'allow', 'Gigabyte.com.')
     t('allow a domain: an @@ rule, old rules kept', r['ok'] and AGH.state['rules'] == ['||old.example^', '@@||gigabyte.com^'],
@@ -640,6 +665,109 @@ def run(work, url):
     t('a server error is reported, no fall back to the old API', r['ok'] is False and '500' in r.get('error', '') and
       not [c for c in st['calls'][n:] if c[0].endswith(('/list', '/set'))], r)
     st['broken'] = False
+
+    print('adguard: blocked services and stricter browsing per profile (1.41)')
+    st['svc_ids'] = ['amazon']
+    st['clients'] = [{'name': 'Living room TV', 'ids': ['10.10.0.60'], 'use_global_settings': True,
+                      'use_global_blocked_services': True, 'blocked_services': [], 'upstreams': ['1.1.1.1']}]
+    cfgp.write_text(config('adguard', url, 'admin', 's3cret', services='reddit'))
+    profs = {'p1': {'name': 'Kids', 'ips': ['10.10.0.50', '2403:5800::50', '10.10.0.60'], 'strict': False, 'svc': ['tiktok', 'roblox']},
+             'p2': {'name': 'Teen', 'ips': ['10.10.0.70'], 'strict': True, 'svc': []},
+             'p3': {'name': 'Grown-ups', 'ips': ['10.10.0.80'], 'strict': False, 'svc': []}}
+    r = P.agh_profiles(P.settings(), profs)
+    cl = {c['name']: c for c in st['clients']}
+    kids, teen = cl.get('UniSense profile: Kids', {}), cl.get('UniSense profile: Teen', {})
+    t('a client per profile: its devices, everyone\'s services plus its own (one AdGuard Home lacks is reported)',
+      r['ok'] and kids.get('ids') == ['10.10.0.50', '2403:5800::50'] and kids.get('use_global_blocked_services') is False and
+      kids.get('blocked_services') == ['amazon', 'tiktok'] and kids.get('use_global_settings') is True and r['unknown'] == ['roblox'], (r, kids))
+    t('stricter browsing: Parental control, Safe Browsing and Safe Search for those devices only',
+      teen.get('use_global_settings') is False and teen.get('parental_enabled') and teen.get('safebrowsing_enabled') and
+      teen['safe_search']['enabled'] and teen['safe_search']['youtube'] and teen.get('blocked_services') == ['amazon'], teen)
+    t('your own client keeps its address (reported), a profile with nothing to do gets no client',
+      cl['Living room TV']['ids'] == ['10.10.0.60'] and cl['Living room TV']['upstreams'] == ['1.1.1.1'] and
+      r['conflicts'] == ['10.10.0.60'] and 'UniSense profile: Grown-ups' not in cl, (r, list(cl)))
+    n = len(st['calls'])
+    P.agh_profiles(P.settings(), profs)
+    t('nothing changed: nothing written', not [c for c in st['calls'][n:] if c[0].startswith('/control/clients/')], st['calls'][n:])
+    profs['p1']['svc'] = []
+    profs['p1']['ips'] = ['10.10.0.51']
+    profs['p2']['name'] = 'Teens'
+    P.agh_profiles(P.settings(), profs)
+    cl = {c['name']: c for c in st['clients']}
+    t('outside its hours a profile\'s client goes; a renamed profile\'s client is replaced; yours is never touched',
+      sorted(cl) == ['Living room TV', 'UniSense profile: Teens'] and cl['UniSense profile: Teens']['ids'] == ['10.10.0.70'], sorted(cl))
+    profs['p1']['svc'] = ['tiktok']
+    P.agh_profiles(P.settings(), profs)
+    r = P.agh_profiles(P.settings(), dict(profs, p1=dict(profs['p1'], ips=['10.10.0.51', '10.10.0.70']),
+                                          p2=dict(profs['p2'], ips=['10.10.0.70', '10.10.0.71'])))
+    cl = {c['name']: c for c in st['clients']}
+    t('a device moved between profiles, or in two: the address goes with the first, no error',
+      r['ok'] and r['shared'] == ['10.10.0.70'] and cl['UniSense profile: Kids']['ids'] == ['10.10.0.51', '10.10.0.70'] and
+      cl['UniSense profile: Teens']['ids'] == ['10.10.0.71'], (r, cl))
+    P.agh_profiles(P.settings(), profs)
+    (work / 'pstate-agh.json').write_text(json.dumps({'strict': profs}))
+    os.environ['UNISENSE_PROFILES_STATE'] = str(work / 'pstate-agh.json')
+    importlib.reload(P)
+    cfgp.write_text(config('adguard', url, 'admin', 's3cret', services='reddit,instagram'))
+    r = call('sync', '-', 'keep')
+    cl = {c['name']: c for c in st['clients']}
+    t('the Privacy page changes everyone\'s services: each profile\'s list follows',
+      r['ok'] and cl['UniSense profile: Kids']['blocked_services'] == ['amazon', 'instagram', 'reddit', 'tiktok'] and
+      cl['UniSense profile: Kids']['ids'] == ['10.10.0.51'], (r, cl.get('UniSense profile: Kids')))
+    pr = subprocess.run([sys.executable, str(SCRIPTS / 'privacy.py'), 'profiles'], input=json.dumps({}), capture_output=True,
+                        text=True, timeout=60, env=dict(os.environ))
+    t('privacy.py profiles reads them on stdin; no profiles: UniSense\'s clients go, yours stays',
+      json.loads(pr.stdout or '{}').get('ok') and [c['name'] for c in st['clients']] == ['Living room TV'], pr.stdout + pr.stderr)
+    st['clients'] = []
+
+    print('allows for one device or one profile (1.41)')
+    U = '11111111-2222-3333-4444-555555555555'
+    M = 'aa:bb:cc:00:00:50'
+
+    def scoped_cfg(prov, allow_for):
+        return f'''<?xml version="1.0"?><opnsense><OPNsense><unisense><privacy>
+<provider>{prov}</provider><agh_url>{url}</agh_url><agh_user>admin</agh_user><agh_pass>s3cret</agh_pass>
+<allow_for>{allow_for}</allow_for></privacy><profiles><profiles><profile uuid="{U}"><name>Kids</name><devices>{M},aa:bb:cc:00:00:51</devices>
+</profile></profiles></profiles></unisense></OPNsense></opnsense>'''
+    (work / 'pstate-scoped.json').write_text(json.dumps({'devices': {M: {'ips': {'10.10.0.50': 1, '2403:5800::50': 1}},
+                                                                     'aa:bb:cc:00:00:51': {'ips': {'10.10.0.51': 1}}}}))
+    os.environ['UNISENSE_PROFILES_STATE'] = str(work / 'pstate-scoped.json')
+    importlib.reload(P)
+    cfgp.write_text(scoped_cfg('adguard', 'dev:%s|gigabyte.com,prof:%s|roblox.com' % (M, U)))
+    st['rules'] = ['||old.example^']
+    r = P.agh_profiles(P.settings(), {})
+    kids = [c for c in st['clients'] if c['name'] == 'UniSense profile: Kids']
+    t('AdGuard Home: a profile with only its own allows gets its client (both devices)', kids and
+      kids[0]['ids'] == ['10.10.0.50', '10.10.0.51', '2403:5800::50'] and kids[0]['use_global_blocked_services'] is False, (r, kids))
+    t('…and the allows become rules with $client, in a block of their own; your rules stay',
+      st['rules'] == ['||old.example^', P.AGH_RULES_START, '@@||gigabyte.com^$client=10.10.0.50|2403:5800::50',
+                      "@@||roblox.com^$client='UniSense profile: Kids'", P.AGH_RULES_END] and r['rules'] == 2, st['rules'])
+    n = len(st['calls'])
+    P.agh_profiles(P.settings(), {})
+    t('nothing changed: nothing written', not [c for c in st['calls'][n:] if c[0] in ('/control/filtering/set_rules',) or
+                                                c[0].startswith('/control/clients/')], st['calls'][n:])
+    lg = P.agh_log(P.settings(), 50)
+    k = [x for x in lg['rows'] if x['ip'] == '10.10.0.50'][0]
+    t('the query log knows the device and its profile (for Allow for this device / this profile)',
+      k['mac'] == M and k['profiles'] == [{'uuid': U, 'name': 'Kids'}], k)
+    cfgp.write_text(scoped_cfg('adguard', ''))
+    P.agh_profiles(P.settings(), {})
+    t('allows taken away: the block and the client go, your rules stay', st['rules'] == ['||old.example^'] and
+      not [c for c in st['clients'] if c['name'].startswith('UniSense')], (st['rules'], st['clients']))
+    cfgp.write_text(scoped_cfg('unbound', 'dev:%s|gigabyte.com,prof:%s|roblox.com' % (M, U)))
+    w = P.Why(P.settings())
+    t('Unbound: why it was let through, for this device or the profile',
+      w.passed('cdn.gigabyte.com', '', '10.10.0.50') == {'kind': 'allow', 'why': 'Allowed for this device', 'rule': 'gigabyte.com',
+                                                          'scope': 'this device'} and
+      w.passed('www.roblox.com', '', '10.10.0.51')['why'] == 'Allowed for the Kids profile' and
+      w.passed('cdn.gigabyte.com', '', '10.10.0.51')['kind'] == 'pass', w.passed('cdn.gigabyte.com', '', '10.10.0.50'))
+    w.policies['abc'] = 'UniSense device: %s' % M
+    t('…and a block by a device\'s own policy says so', w.scope('abc') == ('device', 'this device'))
+    w.policies['own'] = 'Work laptop rules'
+    w.policy_wild['own'] = {'example-casino.com'}
+    b = w.blocked('www.example-casino.com', 'Custom', 'own')
+    t('a block by your own Unbound policy names its entry', b['why'] == 'On the domain list of Unbound policy "Work laptop rules"' and
+      b['rule'] == 'example-casino.com' and b['scope'] == 'Unbound policy "Work laptop rules"', b)
     cfgp.write_text(config('adguard', url, 'admin', 'wrong'))
     s = call('summary')
     t('wrong password: says so', not s['ok'] and 'password' in s['error'], s)

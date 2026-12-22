@@ -410,6 +410,25 @@ class Privacy extends BaseModel
      * addresses only (Unbound blocks a name when any policy for that client lists it, so a
      * profile can only add blocks). Addresses come from profiles.py, which re-syncs when they change.
      */
+    /** the allows for one device or one profile: ['dev:<mac>' or 'prof:<uuid>' => [domains]] */
+    public function allowFor()
+    {
+        $res = [];
+        foreach (self::csv($this->allow_for) as $item) {
+            $p = explode('|', strtolower($item), 2);
+            if (count($p) == 2 && preg_match('/^(dev:[0-9a-f]{2}(:[0-9a-f]{2}){5}|prof:[0-9a-f-]{36})$/', $p[0])) {
+                $res[$p[0]][] = trim($p[1], '.');
+            }
+        }
+        return $res;
+    }
+
+    /**
+     * A device with allows of its own gets a policy of its own: a copy of its profile's (or the home one),
+     * with those allows, for its addresses; its profile's policy leaves those addresses out. (Unbound takes
+     * the first policy that covers a client: one address at a time is as narrow as it gets, so the device's
+     * own and its profile's would tie.) A profile's own allows go into its policy.
+     */
     private function syncProfiles($remove, $provider, &$ids, &$res, $unbound)
     {
         $want = [];
@@ -429,14 +448,41 @@ class Privacy extends BaseModel
             $allow = array_map([self::class, 'pattern'], $allowed);
             $this->profileClients['allow'] = array_values(array_unique(array_map('strtolower', $allowed)));
             $wild = self::csv($this->blockWildcards());
-            foreach ($profiles->policyProfiles() as $uuid => $p) {
+            $scoped = $this->allowFor();
+            $withAllows = [];
+            foreach (array_keys($scoped) as $k) {
+                if (strpos($k, 'prof:') === 0) {
+                    $withAllows[] = substr($k, 5);
+                }
+            }
+            /* devices with allows of their own: their addresses go to their own policy */
+            $own = [];
+            foreach (array_keys($scoped) as $k) {
+                if (strpos($k, 'dev:') === 0 && count($addrs[substr($k, 4)] ?? [])) {
+                    $own[substr($k, 4)] = true;
+                }
+            }
+            $homeAllow = array_map([self::class, 'pattern'], array_merge(self::CONNECTIVITY,
+                (string)$this->gaming === '1' ? self::GAMING : [], self::csv($this->allow), self::approvedDomains()));
+            $devBase = [];
+            foreach ($profiles->policyProfiles($withAllows) as $uuid => $p) {
                 $pwild = $wild;
                 foreach ($p['services'] as $id) {
                     $pwild = array_merge($pwild, self::SERVICES[$id][2] ?? []);
                 }
+                $pallow = array_merge($allow, array_map([self::class, 'pattern'], $scoped['prof:' . $uuid] ?? []));
+                $ptype = implode(',', $p['strict'] ? $codes : $home);
                 $ips = [];
                 foreach ($p['macs'] as $mac) {
-                    $ips = array_merge($ips, $addrs[strtolower($mac)] ?? []);
+                    $mac = strtolower($mac);
+                    if (isset($own[$mac])) {
+                        /* the device's own policy starts from this profile's (the first profile that has it) */
+                        if (!isset($devBase[$mac])) {
+                            $devBase[$mac] = ['type' => $ptype, 'allow' => $pallow, 'wild' => array_values(array_unique($pwild))];
+                        }
+                        continue;
+                    }
+                    $ips = array_merge($ips, $addrs[$mac] ?? []);
                 }
                 $ips = array_values(array_unique($ips));
                 sort($ips);
@@ -453,8 +499,8 @@ class Privacy extends BaseModel
                     $want[$prefix . $uuid] = [
                         /* no address known yet: off (a policy without addresses would cover everyone) */
                         'enabled' => count($list) ? '1' : '0',
-                        'type' => implode(',', $p['strict'] ? $codes : $home),
-                        'allowlists' => implode(',', $allow),
+                        'type' => $ptype,
+                        'allowlists' => implode(',', array_values(array_unique($pallow))),
                         /* a device takes its profile's policy, not the home one: same blocks and services */
                         'wildcards' => implode(',', array_values(array_unique($pwild))),
                         'source_nets' => implode(',', $list),
@@ -463,9 +509,35 @@ class Privacy extends BaseModel
                     ];
                 }
             }
+            foreach (array_keys($own) as $mac) {
+                $base = $devBase[$mac] ?? ['type' => implode(',', $home), 'allow' => $homeAllow, 'wild' => $wild];
+                $dallow = array_merge($base['allow'], array_map([self::class, 'pattern'], $scoped['dev:' . $mac]));
+                $ips = array_values(array_unique($addrs[$mac]));
+                sort($ips);
+                $this->profileClients['ips'] = array_merge($this->profileClients['ips'], $ips);
+                $v6 = array_values(array_filter($ips, function ($ip) {
+                    return strpos($ip, ':') !== false;
+                }));
+                $v4 = array_values(array_diff($ips, $v6));
+                $key = str_replace(':', '', $mac);
+                foreach (['dev-' => $v4, 'dev6-' => $v6] as $prefix => $list) {
+                    if (!count($list)) {
+                        continue;
+                    }
+                    $want[$prefix . $key] = [
+                        'enabled' => '1',
+                        'type' => $base['type'],
+                        'allowlists' => implode(',', array_values(array_unique($dallow))),
+                        'wildcards' => implode(',', array_values(array_unique($base['wild']))),
+                        'source_nets' => implode(',', $list),
+                        'description' => 'UniSense device: ' . $mac . ($prefix === 'dev6-' ? ' (IPv6)' : ''),
+                        'address' => $this->blockPageWanted($remove) ? (string)$this->bp_address : '',
+                    ];
+                }
+            }
         }
         foreach ($ids as $k => $uuid) {
-            if ((strpos($k, 'prof-') === 0 || strpos($k, 'prof6-') === 0) && !isset($want[$k])) {
+            if (preg_match('/^(prof|prof6|dev|dev6)-/', $k) && !isset($want[$k])) {
                 $unbound->dnsbl->blocklist->del($uuid);
                 unset($ids[$k]);
                 $res['dnsbl'] = true;

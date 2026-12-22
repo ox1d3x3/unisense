@@ -168,6 +168,18 @@ cp dist/unisense.tar.gz "$WEB/releases/download/v$V/"
 sh install.sh --uninstall --yes >/dev/null
 out="$(sh < install.sh 2>&1)" || true
 t "fetch ... | sh uses the published release" '! printf "%s" "$out" | grep -q "main branch" && [ -s "$B/www/js/unisense/networkmap.js" ] && [ "$(theme)" = unisense ]'
+t "a release without SHA256SUMS still installs, and says it was not checked" 'printf "%s" "$out" | grep -q "not checked"'
+( cd dist && sha256sum unisense.tar.gz ) > "$WEB/releases/latest/download/SHA256SUMS"
+cp "$WEB/releases/latest/download/SHA256SUMS" "$WEB/releases/download/v$V/"
+sh install.sh --uninstall --yes >/dev/null
+out="$(sh < install.sh 2>&1)" || true
+t "the download is checked against the release's SHA256SUMS" 'printf "%s" "$out" | grep -q "Checksum OK" && [ "$(theme)" = unisense ]'
+sh install.sh --uninstall --yes >/dev/null
+printf '%064d  unisense.tar.gz\n' 0 > "$WEB/releases/latest/download/SHA256SUMS"
+out="$(sh < install.sh 2>&1)" && rc=0 || rc=$?
+t "a download that does not match: refused, nothing installed" '[ "$rc" != 0 ] && printf "%s" "$out" | grep -q "does not match" && [ ! -s "$B/www/js/unisense/networkmap.js" ]'
+( cd dist && sha256sum unisense.tar.gz ) > "$WEB/releases/latest/download/SHA256SUMS"
+sh install.sh --yes >/dev/null 2>&1 || true
 sh install.sh --version "$V" --yes >/dev/null
 t "--version installs that release" '[ "$(cat "$B/www/themes/unisense/VERSION")" = "$V" ]'
 t "--version of a missing release fails cleanly" '! sh install.sh --version 9.9.9 --yes >/dev/null 2>&1 && [ -s "$B/www/themes/unisense/build/css/main.css" ]'

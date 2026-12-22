@@ -662,6 +662,25 @@
             (compact ? '' : (act === 'allow' ? ' Allow' : ' Block')) + '</button>';
     }
 
+    /* a blocked line of a known device: allow for everyone, only this device, or its profile */
+    function allowMenu(r, key) {
+        var done = S.done && S.done[r.domain];
+        if (done) {
+            return actBtn(r.domain, 'allow', true);
+        }
+        var name = (r.name || S.names[r.ip] || r.ip || 'this device');
+        var items = [['', 'For every device'], ['dev:' + r.mac, 'Only for ' + name]].concat((r.profiles || []).map(function (p) {
+            return ['prof:' + p.uuid, 'For the ' + p.name + ' profile'];
+        }));
+        var open = S.menu === key;
+        return '<span class="usr-approve upv-allow-menu"><button type="button" class="btn btn-default btn-xs upv-act" data-upv-menu="' + esc(key) +
+            '" aria-haspopup="menu" aria-expanded="' + open + '" title="Never block ' + esc(r.domain) + '…"><i class="fa fa-check"></i> <i class="fa fa-caret-down"></i></button>' +
+            '<span class="usr-menu" role="menu"' + (open ? '' : ' hidden') + '>' + items.map(function (x) {
+                return '<button type="button" role="menuitem" data-upv-domain="' + esc(r.domain) + '" data-upv-act="allow" data-upv-for="' + esc(x[0]) + '">' +
+                    '<i class="fa fa-check"></i> ' + esc(x[1]) + '</button>';
+            }).join('') + '</span></span>';
+    }
+
     function list(items, act) {
         if (!items || !items.length) {
             return '<div class="utm-empty">–</div>';
@@ -708,7 +727,7 @@
                 (r.type ? '<small>' + esc(r.type) + '</small>' : '') + '</td>' +
                 '<td>' + (r.blocked ? '<span class="ush-tag is-both">Blocked</span>' + (why ? '<small class="upv-why" title="' + esc(why) + '">' + esc(why) + '</small>' : '') :
                     '<span class="utm-muted upv-why-pass" title="' + esc(why) + '">' + esc(why) + '</span>') + '</td>' +
-                '<td class="ush-c-act">' + actBtn(r.domain, r.blocked ? 'allow' : 'block', true) + '</td></tr>' +
+                '<td class="ush-c-act">' + (r.blocked && r.mac ? allowMenu(r, key) : actBtn(r.domain, r.blocked ? 'allow' : 'block', true)) + '</td></tr>' +
                 (S.open === key ? whyPanel(r) : '');
         }).join('') + '</tbody></table></div>' : '<div class="utm-empty">No queries' + (S.search || S.dev || S.filter !== 'all' ? ' match.' : ' yet.') +
             (S.live ? ' Watching for new ones…' : '') + '</div>');
@@ -830,8 +849,19 @@
             }).join('');
         };
         var aghNote = s.provider === 'adguard' ? '<p class="upv-note">With AdGuard Home, allow and block go into its own custom rules.</p>' : '';
-        setHtml(q('rules'), (s.provider === 'unbound' ? '<div class="ush-chips">' + (chips(s.allow, 'allow') + chips(s.block, 'block') ||
-            '<span class="utm-muted">No rules yet. Use Allow or Block on a domain, or add one here.</span>') + '</div>' : aghNote) +
+        var names = s.allow_for_names || {};
+        var scoped = (s.allow_for || []).map(function (item) {
+            var p = item.split('|');
+            var who = p[0], dmn = p[1] || '';
+            var whom = names[who] || (who.indexOf('dev:') === 0 ? who.slice(4) : 'a profile');
+            return '<span class="ush-chip upv-chip is-allow is-scoped"><i class="fa ' + (who.indexOf('prof:') === 0 ? 'fa-user-group' : 'fa-laptop') + '"></i>' +
+                '<span>' + esc(dmn) + ' <small>· ' + esc(whom) + (who.indexOf('prof:') === 0 ? ' profile' : '') + '</small></span>' +
+                '<button type="button" class="ush-chip-x" data-upv-domain="' + esc(dmn) + '" data-upv-act="remove" data-upv-for="' + esc(who) +
+                '" aria-label="Remove ' + esc(dmn) + ' for ' + esc(whom) + '"><i class="fa fa-xmark"></i></button></span>';
+        }).join('');
+        setHtml(q('rules'), (s.provider === 'unbound' ? '<div class="ush-chips">' + (chips(s.allow, 'allow') + chips(s.block, 'block') + scoped ||
+            '<span class="utm-muted">No rules yet. Use Allow or Block on a domain, or add one here.</span>') + '</div>' :
+            aghNote + (scoped ? '<div class="ush-chips">' + scoped + '</div>' : '')) +
             '<form class="ush-add" data-upv-form="rule"><input type="text" class="form-control" placeholder="example.com" aria-label="Domain" autocomplete="off" spellcheck="false">' +
             '<button type="submit" class="btn btn-default btn-sm" data-upv-act="allow"><i class="fa fa-check"></i> Allow</button>' +
             '<button type="submit" class="btn btn-default btn-sm" data-upv-act="block"><i class="fa fa-ban"></i> Block</button></form>' +
@@ -947,12 +977,15 @@
         });
     }
 
-    function domain(dmn, act) {
+    function domain(dmn, act, who) {
         if (!/^[a-z0-9_.-]+\.[a-z0-9-]{2,}$/i.test(dmn || '')) {
             msg('rules-msg', 'Type a domain such as example.com.', 'is-error');
             return Promise.resolve(false);
         }
         dmn = dmn.toLowerCase();
+        if (who) {
+            return scopedDomain(dmn, act, who);
+        }
         // show it at once: the rule chips and the buttons for this domain; the firewall applies it in the background
         var before = { allow: (S.settings.allow || []).slice(), block: (S.settings.block || []).slice() };
         var without = function (arr) {
@@ -987,6 +1020,35 @@
             S.settings.block = before.block;
             delete S.done[dmn];
             renderRules();
+            renderLists();
+            msg('rules-msg', errText(r), 'is-error');
+            return false;
+        });
+    }
+
+    /* an allow for one device or one profile (or its removal) */
+    function scopedDomain(dmn, act, who) {
+        var names = S.settings.allow_for_names || {};
+        var whom = names[who] ? (who.indexOf('prof:') === 0 ? 'the ' + names[who] + ' profile' : names[who]) :
+            (who.indexOf('prof:') === 0 ? 'that profile' : 'that device');
+        S.done = S.done || {};
+        if (act === 'allow') {
+            S.done[dmn] = 'allow';
+        }
+        renderLists();
+        msg('rules-msg', (act === 'allow' ? 'Allowing ' : 'Removing ') + dmn + ' for ' + whom + '…');
+        return post(API + 'domain', { domain: dmn, action: act, for: who }).then(function (r) {
+            if (r && r.ok) {
+                if (r.settings) {
+                    S.settings = r.settings;
+                    renderRules();
+                }
+                whom = (S.settings.allow_for_names || {})[who] || whom;
+                msg('rules-msg', dmn + (act === 'allow' ? ' allowed for ' : ' no longer allowed for ') + whom + '.' +
+                    (S.settings.provider === 'unbound' ? ' Unbound picks it up in a few seconds.' : ''), 'is-ok');
+                return true;
+            }
+            delete S.done[dmn];
             renderLists();
             msg('rules-msg', errText(r), 'is-error');
             return false;
@@ -1092,10 +1154,26 @@
             }
             return;
         }
+        var mn = c('[data-upv-menu]');
+        if (mn) {
+            S.menu = S.menu === mn.getAttribute('data-upv-menu') ? null : mn.getAttribute('data-upv-menu');
+            renderLog();
+            var again = S.menu && root.querySelector('[data-upv-menu="' + S.menu.replace(/"/g, '') + '"]');
+            var first = again && again.parentNode.querySelector('[role="menuitem"]');
+            if (first) {
+                first.focus();
+            }
+            return;
+        }
         var dm = c('[data-upv-domain]');
         if (dm) {
-            domain(dm.getAttribute('data-upv-domain'), dm.getAttribute('data-upv-act'));
+            S.menu = null;
+            domain(dm.getAttribute('data-upv-domain'), dm.getAttribute('data-upv-act'), dm.getAttribute('data-upv-for') || '');
             return;
+        }
+        if (S.menu) {
+            S.menu = null;
+            renderLog();
         }
         var fl = c('[data-upv-filter]');
         if (fl) {

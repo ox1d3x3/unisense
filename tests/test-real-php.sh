@@ -831,6 +831,19 @@ pr del "$uuid" >/dev/null
 "$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
 uuid="$(pr add name "Mum & Dad's" devices aa:aa:aa:aa:aa:01 strict 1)"
 
+echo "Allows for one device or one profile (1.41)"
+t "allow_for validated" '[ "$(pv set allow_for "dev:nope|x.com")" = invalid:allow_for ] && [ "$(pv set allow_for "prof:$uuid|a b")" = invalid:allow_for ]' show
+pv set allow_for "dev:aa:aa:aa:aa:aa:01|testing-blocked-website.example,prof:$uuid|roblox.com,dev:aa:aa:aa:aa:aa:02|ads.example" >/dev/null
+out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
+d1="$(pr policy aaaaaaaaaa01 dev-)"; d16="$(pr policy aaaaaaaaaa01 dev6-)"; d2="$(pr policy aaaaaaaaaa02 dev-)"; pp="$(pr policy "$uuid")"
+t "a device with its own allow: a policy of its own, a copy of its profile's (stricter lists, the profile's allows) plus its own" 'printf "%s" "$out" | grep -q dnsbl && printf "%s" "$d1" | grep -qF "\"src\":\"10.0.0.50\"" && printf "%s" "$d1" | grep -q oisd2 && printf "%s" "$d1" | grep -q "testing.*blocked.*website" && printf "%s" "$d1" | grep -q "roblox" && printf "%s" "$d1" | grep -q "UniSense device: aa:aa:aa:aa:aa:01" && printf "%s" "$d16" | grep -qF "2001:db8::50"' show
+t "…and its profile's policy leaves its addresses out (off when none are left)" 'printf "%s" "$pp" | grep -q "\"enabled\":\"0\"" && printf "%s" "$pp" | grep -q "\"src\":\"\"" && printf "%s" "$pp" | grep -q roblox' show
+t "a device in no profile: a copy of the home policy plus its allow" 'printf "%s" "$d2" | grep -qF "\"src\":\"10.0.0.51\"" && ! printf "%s" "$d2" | grep -q oisd2 && printf "%s" "$d2" | grep -q "ads.*example" && [ "$(pr policy aaaaaaaaaa02 dev6-)" = null ]' show
+t "second sync changes nothing" '[ "$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")" = unchanged ]'
+pv set allow_for "" >/dev/null
+"$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+t "allows taken away: the device policies go, the profile has its addresses back" '[ "$(pr policy aaaaaaaaaa01 dev-)" = null ] && [ "$(pr policy aaaaaaaaaa02 dev-)" = null ] && pr policy "$uuid" | grep -qF "\"src\":\"10.0.0.50\"" && ! grep -q "UniSense device:" /conf/config.xml' show
+
 echo "Profiles API controller (real models, configd stand-in)"
 cat > "$S/prapi.php" <<'PHP'
 <?php
