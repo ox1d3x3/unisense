@@ -130,7 +130,7 @@ def uid(n):
 
 
 def sta(mac, dev='phy1-ap0', sig=-50, rx=1000):
-    return [mac, dev, sig, 866700, 1200900, rx, 5]
+    return [mac, dev, sig, 86670000, 120090000, rx, 5]       # hostapd's own unit: 10 bit/s
 
 
 def again():

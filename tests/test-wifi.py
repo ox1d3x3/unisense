@@ -285,6 +285,14 @@ kinds = [e[1] for e in ev]
 t('what happened', kinds.count('changed') == 7 and 'undone' in kinds and 'restart' in kinds and ['joined', D] in [[e[1], e[2]] for e in ev], kinds)
 t('nobody "joined" when it was first looked at', not [e for e in ev if e[1] == 'joined' and e[2] in (A, B)], ev)
 t('how busy the channels were', run('wifilog.py', 'load')['rows'][0][:2] == [uid(1), '2.4'], run('wifilog.py', 'load'))
+import sqlite3                                                           # noqa: E402
+con = sqlite3.connect(wifilog.DB)
+con.executescript('PRAGMA user_version = 0; UPDATE sample SET down = 90740, up = 6500')         # as 1.46.0 left it
+con.close()
+tick()
+tick()
+h = run('wifilog.py', 'history', A)
+t('speeds 1.46.0 wrote a hundred times too high: put right, once', [r[4:] for r in h['rows'][:-1]] == [[907, 65]] * (len(h['rows']) - 1) and h['rows'][-1][4:] in ([907, 65], [1201, 867]), h['rows'])
 t('for root only', oct(os.stat(wifilog.DB).st_mode & 0o777) == '0o600')
 state = ap.load()
 res = {'aps': [{'id': uid(1), 'ok': True, 'radios': []}], 'wifi': {A: {'ap': uid(1), 'ssid': 'Home', 'band': '5', 'signal': -50, 'down': 1, 'up': 1, 'now': True}}}

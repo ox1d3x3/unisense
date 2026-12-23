@@ -69,6 +69,7 @@ MAX_BANS = 256
 DOWN = 150                  # an access point is reported after the third minute without an answer
 NOBODY = '0' * 32
 UUID = re.compile(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
+RATE = 100000               # hostapd's ubus rates are in 10 bit/s: its driver already gives kbit/s, and OpenWrt's ubus.c takes that times 100
 BANDS = {'2.4', '5', '6', '60'}
 
 ODD = 'it did not answer like an OpenWrt access point'
@@ -233,8 +234,8 @@ def stations(d):
             continue
         mac, net = hostnames.clean_mac(s[0]), nets.get(s[1])
         if mac and net:
-            # the router's view: what it sends (tx) is the device's download; its rates are in kbit/s
-            out.append([mac, net['ssid'], net['band'], net['channel'], int(num(s[2], -120, 0)) or None, round(num(s[4]) / 1000), round(num(s[3]) / 1000), int(num(s[5]))])
+            # the router's view: what it sends (tx) is the device's download
+            out.append([mac, net['ssid'], net['band'], net['channel'], int(num(s[2], -120, 0)) or None, round(num(s[4]) / RATE), round(num(s[3]) / RATE), int(num(s[5]))])
     return out[:1024]
 
 

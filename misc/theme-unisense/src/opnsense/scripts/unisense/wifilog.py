@@ -46,7 +46,18 @@ def connect(write=False):
     con = sqlite3.connect(DB, timeout=5)
     if write:
         con.executescript(TABLES)
+        if con.execute('PRAGMA user_version').fetchone()[0] < 1:
+            slower(con)
     return con
+
+
+def slower(con):
+    """1.46.0 wrote speeds a hundred times too high; once, and all or nothing"""
+    with con:
+        con.execute('BEGIN IMMEDIATE')
+        if con.execute('PRAGMA user_version').fetchone()[0] < 1:
+            con.execute('UPDATE sample SET down = round(down / 100.0), up = round(up / 100.0)')
+            con.execute('PRAGMA user_version = 1')
 
 
 def fresh(write):

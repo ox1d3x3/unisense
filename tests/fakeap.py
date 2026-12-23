@@ -118,7 +118,8 @@ class FakeAP:
             dev = [r for r in air if r['ssid'] == s[1] and r['band'] == s[2]]
             if dev and s[0] not in self.bans:
                 dev[0]['clients'] += 1
-                sta.append([s[0], dev[0]['dev'], s[3], s[5], s[4], int(time.time() * 1000) % 10 ** 9, 5])
+                sta.append([s[0], dev[0]['dev'], s[3], s[5] * 100, s[4] * 100,       # hostapd's own unit: 10 bit/s
+                            int(time.time() * 1000) % 10 ** 9, 5])
         return {'v': 1, 'api': self.api, 'manage': self.manage, 'uniwrt': self.uniwrt, 'host': self.host, 'model': 'AP 3000', 'os': 'OpenWrt 25.12.4', 'uptime': 93784, 'load': 0.2,
                 'memory': [512000000, 300000000], 'ap': True, 'mac': self.mac, 'macs': [self.mac], 'radios': air, 'stations': sta, 'wired': self.wired, 'names_sig': ''}
 

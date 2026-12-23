@@ -35,6 +35,13 @@ or email.
 Plugin Changelog
 ================
 
+1.46.1
+
+* Lobby: Wi-Fi uses the whole screen: the state of the Wi-Fi in four numbers,
+  who is on each network, access points and recent events beside them, and a
+  device's details beside the list.
+* Fixed: link speeds were shown 100 times too high.
+
 1.46.0
 
 * New page Lobby: Wi-Fi: run OpenWrt access points (UniWRT 2.2) from the

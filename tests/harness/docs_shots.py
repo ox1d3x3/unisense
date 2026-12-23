@@ -158,7 +158,7 @@ def main():
              clip={'x': 280, 'y': 505, 'width': 690, 'height': 248})
         Handler.APS.update(aps=[], wifi={})
         shot(b, 'networkmap-light', 'networkmap', 'light', wait=7000)
-        shot(b, 'wifi-networks', 'wifi', 'dark', size=(1440, 640), wait=6000)
+        shot(b, 'wifi-networks', 'wifi', 'dark', size=(1440, 980), wait=6000)
 
         def wifi_device(pg):
             pg.wait_for_selector('.uwf-dev', timeout=15000)
