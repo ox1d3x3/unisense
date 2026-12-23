@@ -61,6 +61,7 @@ def main():
                              'formGridDestination': get_form_grid(ctrl / 'Syslog/forms/dialogDestination.xml')}),
         'networkmap': dict(view='OPNsense/Unisense/networkmap', url='/ui/unisense/networkmap',
                            title='Lobby: Network Map', vars={}),
+        'wifi': dict(view='OPNsense/Unisense/wifi', url='/ui/unisense/wifi', title='Lobby: Wi-Fi', vars={}),
         'trafficmap': dict(view='OPNsense/Unisense/trafficmap', url='/ui/unisense/trafficmap',
                            title='Lobby: Traffic Map', vars={}),
         'shield': dict(view='OPNsense/Unisense/shield', url='/ui/unisense/shield',

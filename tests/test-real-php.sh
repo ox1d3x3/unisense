@@ -296,6 +296,11 @@ while True:
         r = subprocess.run([sys.executable, sys.argv[3].replace('devlog.py', 'accesspoints.py')] + shlex.split(cmd)[2:], capture_output=True, timeout=60,
                            env=dict(os.environ, UNISENSE_DB=sys.argv[2], UNISENSE_AP_DIR=sys.argv[2] + '/ap', UNISENSE_CONFIG_XML='/conf/config.xml'))
         c.sendall(r.stdout + b'\0\0\0')
+    elif cmd.startswith('unisense wifi '):
+        w = shlex.split(cmd)[2:]
+        r = subprocess.run([sys.executable, sys.argv[3].replace('devlog.py', 'wifilog.py' if w[0] in ('history', 'load', 'log') else 'wifi.py')] + w, capture_output=True, timeout=60,
+                           env=dict(os.environ, UNISENSE_DB=sys.argv[2], UNISENSE_AP_DIR=sys.argv[2] + '/ap', UNISENSE_CONFIG_XML='/conf/config.xml', UNISENSE_PROFILES_DIR=sys.argv[2] + '/pr'))
+        c.sendall(r.stdout + b'\0\0\0')
     elif cmd == 'unisense trafficmap rates':
         c.sendall(b'{"ok": true, "interval": 4.0, "rates": {"10.10.0.20": [2800000, 4800]}}' + b'\0\0\0')
     elif cmd.startswith('unisense profiles seen'):
@@ -1327,6 +1332,102 @@ t "disconnect: POST only, a known one only" 'ap "del-get \"failed\"" && ap "del-
 t "no key on configd's command line, where the log would keep it" '! grep -q "aaaaaaaaaaaaaaaa" "$S/configd.log" && grep -q "^unisense accesspoints test" "$S/configd.log"' show
 t "no PHP warnings" '! grep -qiE "warning|notice|deprecated|fatal" "$S/ap.out"' show
 kill "$AP_PID" 2>/dev/null || true
+
+echo "Wi-Fi page (real controller and models, wifi.py for real, a fake access point)"
+python3 - "$S/wf" <<'PY' &
+import base64, json, os, sys, time
+sys.path.insert(0, 'tests')
+from fakeap import FakeAP, net, radio
+a = FakeAP('Loft', [radio('radio0', '2.4', 6)], [net('default_radio0', 'radio0', 'Home')], [['aa:bb:cc:00:00:01', 'Home', '2.4', -50, 1, 1]])
+open(sys.argv[1] + '.code', 'w').write('USAP1.' + base64.b64encode(json.dumps({'v': 1, 'u': a.url, 'k': a.key, 'f': a.fp, 'n': 'Loft'}).encode()).decode())
+while True:
+    json.dump({'nets': a.nets, 'calls': [c[0] for c in a.calls]}, open(sys.argv[1] + '.new', 'w'))
+    os.replace(sys.argv[1] + '.new', sys.argv[1] + '.json')
+    time.sleep(0.1)
+PY
+WF_PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do [ -s "$S/wf.json" ] && break; sleep 0.3; done
+cat > "$S/wf.php" <<'PHP'
+<?php
+ini_set('display_errors', 'stderr');
+require_once('script/load_phalcon.php');
+$ap = new \OPNsense\Unisense\Api\AccesspointsController();
+$c = new \OPNsense\Unisense\Api\WifiController();
+$req = function ($method, $post = []) use ($c, $ap) {
+    $_SERVER['REQUEST_METHOD'] = $method;
+    $_POST = $post;
+    foreach ([$c, $ap] as $x) {
+        $x->request = new \OPNsense\Mvc\Request();
+        $x->response = new \OPNsense\Mvc\Response();
+    }
+};
+$say = function ($k, $v) { echo $k, ' ', json_encode($v), "\n"; };
+foreach (iterator_to_array((new \OPNsense\Unisense\AccessPoints())->aps->ap->iterateItems()) as $id => $x) {
+    $req('POST');
+    $ap->delAction($id);
+}
+$req('POST', ['code' => file_get_contents($argv[1] . '.code')]);
+$id = $ap->addAction()['uuid'];
+$req('GET');
+$say('post-only', array_map(function ($a) use ($c) { return $c->$a()['error'] ?? 'no'; }, ['applyAction', 'keyAction', 'kickAction', 'scanAction', 'rebootAction', 'optionsAction']));
+$s = $c->statusAction();
+$say('status', [$s['ok'], $s['aps'][0]['name'], $s['aps'][0]['manage'], array_keys($s['wifi']), $s['options']['wifi_block']]);
+$g = $c->settingsAction();
+$say('settings', [$g['ok'], $g['aps'][$id]['nets'][0]['ssid'], strpos(json_encode($g), 'correct horse') === false]);
+$req('POST', ['mac' => 'aa:bb:cc:00:00:01']);
+$say('kick', $c->kickAction());
+$req('POST', ['aps' => [$id => ['rev' => $g['aps'][$id]['rev'], 'ops' => [['op' => 'net', 'id' => 'default_radio0', 'ssid' => 'Loft "2"', 'key' => 'only-in-the-file-77', 'hidden' => true]]]]]);
+$r = $c->applyAction();
+$say('apply', $r['ok']);
+$req('GET');
+for ($i = 0; $i < 40; $i++) {
+    $j = $c->checkAction()['job'];
+    if ($j['done']) {
+        break;
+    }
+    sleep(1);
+}
+$say('job', $j['aps'][$id]['state'] ?? $j);
+$say('left', count(glob('/tmp/unisense-wifi-*')));
+$req('POST', ['aps' => 'x']);
+$say('nonsense', $c->applyAction()['ok']);
+$req('POST', ['aps' => []]);
+$say('empty', $c->applyAction()['ok']);
+$req('POST', ['ap' => $id, 'net' => 'default_radio0']);
+$say('key', $c->keyAction());
+$req('POST', ['ap' => $id . ' x; id', 'net' => ['a']]);
+$say('key-bad', $c->keyAction()['ok']);
+$req('POST', ['ap' => $id, 'radio' => 'radio0']);
+$say('scan', $c->scanAction()['ok']);
+$req('POST', ['wifi_block' => '1', 'ev_wifi' => '0']);
+$say('options', $c->optionsAction());
+$m = new \OPNsense\Unisense\AccessPoints();
+$say('saved', [(string)$m->wifi_block, (string)$m->history, (string)(new \OPNsense\Unisense\Profiles())->ev_wifi, count(iterator_to_array($m->aps->ap->iterateItems()))]);
+$req('GET');
+$say('reads', [$c->historyAction('aa:bb:cc:00:00:01', '24')['ok'], $c->historyAction("x' OR 1", '9;id')['ok'], $c->loadAction('24')['ok'], $c->logAction()['ok']]);
+$p = new \OPNsense\Unisense\Api\ProfilesController();
+$p->request = new \OPNsense\Mvc\Request();
+$say('profiles', $p->getAction()['wifi']);
+PHP
+: > "$S/configd.log"
+(cd /usr/local/opnsense/mvc && "$PHP" "$S/wf.php" "$S/wf") > "$S/wf.out" 2>&1 || true
+out="$(cat "$S/wf.out")"
+wf() { grep -qxF "$1" "$S/wf.out"; }
+t "changes and passwords: POST only" 'wf "post-only [\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\"]"' show
+t "the page's data" 'wf "status [true,\"Loft\",true,[\"aa:bb:cc:00:00:01\"],false]" && wf "settings [true,\"Home\",true]"' show
+t "a change goes through the controller to the access point, and is confirmed" 'wf "apply true" && wf "job \"kept\"" && grep -q "Loft .*2" "$S/wf.json" && grep -q "only-in-the-file-77" "$S/wf.json"' show
+t "its password is not on configd's command line, and the file is gone" '! grep -q "only-in-the-file" "$S/configd.log" && grep -qE "^unisense wifi apply ./tmp/unisense-wifi-" "$S/configd.log" && wf "left 0"' show
+t "nonsense is refused before anything runs" 'wf "nonsense false" && wf "empty false" && wf "key-bad false"' show
+t "a password on request, reconnect, scan" 'wf "key {\"ok\":true,\"key\":\"only-in-the-file-77\"}" && wf "kick {\"ok\":true}" && wf "scan true"' show
+t "the page's switches are saved, the access points stay" 'wf "options {\"ok\":true}" && wf "saved [\"1\",\"1\",\"0\",1]"' show
+t "history, channel load and log" 'wf "reads [true,false,true,true]" && wf "profiles true"' show
+t "no PHP warnings" '! grep -qiE "warning|notice|deprecated|fatal" "$S/wf.out"' show
+kill "$WF_PID" 2>/dev/null || true
+t "seeing the Network Map does not include managing the Wi-Fi" 'python3 -c "
+import sys, xml.etree.ElementTree as E
+r = E.parse(sys.argv[1]).getroot()
+who = [p.tag for p in r for x in p.iter(\"pattern\") if x.text.startswith((\"api/unisense/wifi\", \"ui/unisense/wifi\"))]
+sys.exit(sorted(set(who)) != [\"page-unisense-wifi\"])" misc/theme-unisense/src/opnsense/mvc/app/models/OPNsense/Unisense/ACL/ACL.xml'
 
 echo "uninstall (real php)"
 out="$(UNISENSE_PREFIX=/ UNISENSE_PHP="$PHP" sh install.sh --uninstall --yes 2>&1)" || true

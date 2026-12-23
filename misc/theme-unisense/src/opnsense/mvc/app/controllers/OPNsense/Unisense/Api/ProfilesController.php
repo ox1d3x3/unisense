@@ -32,6 +32,7 @@ use OPNsense\Core\Backend;
 use OPNsense\Core\Config;
 use OPNsense\Firewall\Filter;
 use OPNsense\Unisense\Profiles;
+use OPNsense\Unisense\AccessPoints;
 use OPNsense\Unisense\Privacy;
 use OPNsense\Unisense\Shield;
 
@@ -42,7 +43,7 @@ use OPNsense\Unisense\Shield;
  */
 class ProfilesController extends ApiControllerBase
 {
-    const PROFILE_FIELDS = ['name', 'devices', 'strict', 'bedtime', 'wd_from', 'wd_to', 'we_from', 'we_to',
+    const PROFILE_FIELDS = ['name', 'devices', 'strict', 'bedtime', 'wifi_off', 'wd_from', 'wd_to', 'we_from', 'we_to',
         'services', 'svc_hours', 'svc_from', 'svc_to'];
     const NOTIFY_FIELDS = ['newdevices', 'ntfy_url', 'ntfy_token', 'smtp_host', 'smtp_port', 'smtp_security',
         'smtp_user', 'smtp_pass', 'smtp_from', 'smtp_to', 'ev_alerts', 'ev_requests', 'ev_devices', 'ev_weekly', 'weekly_day'];
@@ -93,6 +94,7 @@ class ProfilesController extends ApiControllerBase
             $row['devices'] = self::macs($row['devices']);
             $row['strict'] = $row['strict'] === '1';
             $row['bedtime'] = $row['bedtime'] === '1';
+            $row['wifi_off'] = $row['wifi_off'] === '1';
             $row['svc_hours'] = $row['svc_hours'] === '1';
             $row['services'] = array_values(array_filter(explode(',', $row['services']), function ($id) {
                 return isset(Privacy::SERVICES[$id]);
@@ -183,6 +185,7 @@ class ProfilesController extends ApiControllerBase
         $pv = new Privacy();
         return ['settings' => $this->settings(), 'status' => $this->runJson('unisense profiles status', 30),
             'provider' => (string)$pv->provider,
+            'wifi' => count(iterator_to_array((new AccessPoints())->aps->ap->iterateItems())) > 0,
             'services' => array_map(function ($id) {
                 return ['id' => $id, 'name' => Privacy::SERVICES[$id][0], 'group' => Privacy::SERVICES[$id][1]];
             }, array_keys(Privacy::SERVICES))];
@@ -213,7 +216,7 @@ class ProfilesController extends ApiControllerBase
                     $set[$f] = implode(',', array_values(array_unique(array_filter((array)$v, function ($id) {
                         return is_string($id) && isset(Privacy::SERVICES[$id]);
                     }))));
-                } elseif ($f === 'strict' || $f === 'bedtime' || $f === 'svc_hours') {
+                } elseif ($f === 'strict' || $f === 'bedtime' || $f === 'wifi_off' || $f === 'svc_hours') {
                     $set[$f] = !empty($v) && $v !== '0' && $v !== 'false' ? '1' : '0';
                 } else {
                     $set[$f] = trim((string)$v);

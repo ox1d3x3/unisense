@@ -3,6 +3,9 @@
         <NetworkMap VisibleName="Network Map" order="1" url="/ui/unisense/networkmap" cssClass="fa fa-sitemap fa-fw">
             <item url="/ui/unisense/networkmap/*" visibility="hidden"/>
         </NetworkMap>
+        <WiFi VisibleName="Wi-Fi" order="1" url="/ui/unisense/wifi" cssClass="fa fa-wifi fa-fw">
+            <item url="/ui/unisense/wifi/*" visibility="hidden"/>
+        </WiFi>
         <TrafficMap VisibleName="Traffic Map" order="2" url="/ui/unisense/trafficmap" cssClass="fa fa-earth-americas fa-fw">
             <item url="/ui/unisense/trafficmap/*" visibility="hidden"/>
         </TrafficMap>

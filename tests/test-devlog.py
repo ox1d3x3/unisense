@@ -265,7 +265,7 @@ t('a routine job whose command failed keeps everything (the command and its exit
 # ---- the real tools carry the hook
 print('the UniSense tools')
 for tool in ('shield.py', 'profiles.py', 'privacy.py', 'trafficmap.py', 'internet.py', 'update.py', 'ports.py', 'lists.py',
-             'blockpage.py', 'dnsbl_quick.py', 'dnsclients.py', 'hostnames.py', 'querylog.py', 'accesspoints.py'):
+             'blockpage.py', 'dnsbl_quick.py', 'dnsclients.py', 'hostnames.py', 'querylog.py', 'accesspoints.py', 'wifi.py', 'wifilog.py'):
     src = open(os.path.join(TOOLS, tool)).read()
     t('%s records itself when dev logs are on' % tool, "devlog.watch('%s'" % tool[:-3] in src)
 n = len(records())
@@ -535,6 +535,42 @@ st = ctl('clear')
 t('clear: logs and exports gone', st['size'] == 0 and st['exports'] == [] and not os.path.exists(dl.LOG) and
   not os.path.exists(dl.EXPORTS) and not os.path.exists(dl.ERRORS))
 t('configd answers are JSON with ok', all(isinstance(ctl(c), dict) for c in ('status', 'stop', 'clear')))
+
+# ---- the Wi-Fi page: its passwords and network names
+print('Wi-Fi settings and passwords')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fakeap import FakeAP, net, radio                                    # noqa: E402
+PSK, NEW, SSID = 'planted ' + os.urandom(5).hex(), 'fresh ' + os.urandom(5).hex(), 'My Secret Net ' + os.urandom(3).hex()
+box = FakeAP('Loft', [radio('radio0', '2.4', 6)], [net('default_radio0', 'radio0', SSID, key=PSK)], [['aa:bb:cc:00:00:01', SSID, '2.4', -50, 1, 1]])
+uid = '11111111-2222-3333-4444-555555555555'
+os.environ.update(UNISENSE_AP_DIR=os.path.join(DB, 'accesspoints'), UNISENSE_CONFIG_XML=os.path.join(TMP, 'wifi.xml'), UNISENSE_PROFILES_DIR=os.path.join(TMP, 'wp'))
+with open(os.environ['UNISENSE_CONFIG_XML'], 'w') as f:
+    f.write('<opnsense><OPNsense><unisense><accesspoints><aps>%s</aps></accesspoints></unisense></OPNsense></opnsense>' % box.xml(uid))
+ctl('start', '1')
+n = len(records())
+rev = json.loads(run('get', tool='wifi.py').stdout)['aps'][uid]['rev']
+ask = '/tmp/unisense-wifi-' + os.urandom(3).hex()
+with os.fdopen(os.open(ask, os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
+    json.dump({'aps': {uid: {'rev': rev, 'ops': [{'op': 'net', 'id': 'default_radio0', 'key': NEW, 'ssid': SSID + ' 2'}]}}}, f)
+run('apply', ask, tool='wifi.py')
+for _ in range(60):
+    if json.loads(run('check', tool='wifi.py').stdout)['job']['done']:
+        break
+    time.sleep(0.5)
+time.sleep(1.5)
+key = json.loads(run('key', uid, 'default_radio0', tool='wifi.py').stdout)
+bad = json.loads(run('key', uid, 'nope', tool='wifi.py').stdout)
+run('tick', tool='accesspoints.py')
+box.dead = True
+run('tick', tool='accesspoints.py')
+run('get', tool='wifi.py')
+box.dead = False
+said = json.dumps(records()[n:], ensure_ascii=False)
+t('(the change went through while recording, and the runs are in the log)', key == {'ok': True, 'key': NEW} and bad['ok'] is False and '"wifi"' in said and 'apply' in said, (key, said[-300:]))
+t('no Wi-Fi password, network name or key in the dev logs', not [x for x in (PSK, NEW, SSID, box.key) if x in said], [x for x in (PSK, NEW, SSID, box.key) if x in said])
+snap = json.dumps(dl.snapshot(), ensure_ascii=False)
+t('nor in the snapshot', not [x for x in (PSK, NEW, SSID, box.key) if x in snap])
+ctl('stop')
 
 # ---- cost when on: one run's extra time stays small
 print('cost')

@@ -462,7 +462,10 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except BrokenPipeError:              # the page was left meanwhile
+            pass
 
     def _sse(self, gen, count=30, interval=0.5):
         self.send_response(200)
@@ -515,7 +518,7 @@ class Handler(SimpleHTTPRequestHandler):
         if A['off']:
             return self._json({'status': 403, 'message': 'Forbidden'}, 403)
         full = {'ok': True, 't': int(time.time()) + A['skew'], 'aps': A['aps'],
-                'wifi': {m: dict(w, t=w['t'] + A['skew']) for m, w in A['wifi'].items()}}
+                'wifi': {m: dict(w, t=w['t'] + A['skew']) for m, w in A['wifi'].items()}, 'cable': A.get('cable', {})}
         if name == 'status':
             A['asked'] += 1
             time.sleep(A['slow'])
@@ -536,8 +539,15 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'result': 'saved'})
         return self._json({'errorMessage': 'Endpoint not found'}, 404)
 
+    def wifi_api(self, name):
+        """the Wi-Fi page: UniSense's own wifi.py and wifilog.py against two fake access points (wifirig.py)"""
+        import wifirig
+        return self._json(wifirig.api(name, self.command, self.sh_body() if self.command == 'POST' else {}, self.PR['blocked']))
+
     def api(self):
         path = urlparse(self.path).path
+        if path.startswith('/api/unisense/wifi/'):
+            return self.wifi_api(path[len('/api/unisense/wifi/'):])
         if path.startswith('/api/q_feeds/') or path.startswith('/api/crowdsec/'):
             return self.addon_api(path)
         if path.startswith('/api/unisense/trafficmap/'):
@@ -1367,7 +1377,7 @@ class Handler(SimpleHTTPRequestHandler):
         pr = self.PR
         parts = [unquote(x) for x in action.split('/')]
         if parts[0] == 'get':
-            return self._json({'settings': self.pr_settings(), 'status': self.pr_status(), 'provider': self.PV['provider'],
+            return self._json({'settings': self.pr_settings(), 'status': self.pr_status(), 'provider': self.PV['provider'], 'wifi': bool(self.APS['aps']),
                                'services': [{'id': i, 'name': n, 'group': g} for i, n, g in self.PV_SERVICES]})
         if parts[0] == 'blocked':
             return self._json({'blocked': pr['blocked'], 'self': pr['self']})
@@ -1382,7 +1392,7 @@ class Handler(SimpleHTTPRequestHandler):
             if row is None:
                 row = {'uuid': '7a1c0000-0000-4000-8000-%012d' % (len(pr['profiles']) + 1), 'paused_until': 0}
                 pr['profiles'].append(row)
-            for k in ('name', 'devices', 'strict', 'bedtime', 'wd_from', 'wd_to', 'we_from', 'we_to',
+            for k in ('name', 'devices', 'strict', 'bedtime', 'wifi_off', 'wd_from', 'wd_to', 'we_from', 'we_to',
                       'services', 'svc_hours', 'svc_from', 'svc_to'):
                 if k in p:
                     row[k] = p[k]

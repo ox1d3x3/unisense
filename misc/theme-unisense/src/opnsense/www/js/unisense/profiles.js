@@ -199,7 +199,7 @@
                 (p.svc_hours && on ? ' <span class="upr-now">now</span>' : ''));
         }
         if (p.bedtime) {
-            rules.push('<i class="fa fa-moon"></i> Bedtime ' + esc(p.wd_from) + '–' + esc(p.wd_to) + ' school nights, ' + esc(p.we_from) + '–' + esc(p.we_to) + ' weekends');
+            rules.push('<i class="fa fa-moon"></i> Bedtime ' + esc(p.wd_from) + '–' + esc(p.wd_to) + ' school nights, ' + esc(p.we_from) + '–' + esc(p.we_to) + ' weekends' + (p.wifi_off ? ', off the Wi-Fi too' : ''));
         }
         var pause = st.state === 'paused' ?
             '<button type="button" class="btn btn-primary btn-xs" data-upr-pause="resume" data-uuid="' + esc(p.uuid) + '"><i class="fa fa-play"></i> Resume</button>' :
@@ -284,10 +284,12 @@
             '<small>' + strictHelp() + '</small></span></label>' +
             svcEditor(p) +
             '<label class="upr-opt"><input type="checkbox" data-upr-f="bedtime"' + (p.bedtime ? ' checked' : '') + '><span><b>Bedtime</b>' +
-            '<small>No Internet between these times. The devices still connect to the Wi-Fi.</small></span></label>' +
+            '<small>No Internet between these times.</small></span></label>' +
             '<div class="upr-times"' + (p.bedtime ? '' : ' hidden') + '>' +
             '<div><b class="upr-tlabel">School nights (Sun–Thu)</b>' + timeField('wd_from', 'From', p.wd_from) + timeField('wd_to', 'Until', p.wd_to) + '</div>' +
-            '<div><b class="upr-tlabel">Weekends (Fri–Sat)</b>' + timeField('we_from', 'From', p.we_from) + timeField('we_to', 'Until', p.we_to) + '</div></div>' +
+            '<div><b class="upr-tlabel">Weekends (Fri–Sat)</b>' + timeField('we_from', 'From', p.we_from) + timeField('we_to', 'Until', p.we_to) + '</div>' +
+            (S.data.wifi || p.wifi_off ? '<label class="upr-opt upr-wifi"><input type="checkbox" data-upr-f="wifi_off"' + (p.wifi_off ? ' checked' : '') + '><span><b>Off the Wi-Fi too</b>' +
+                '<small>They are disconnected and cannot join until the time is over. Needs an access point that UniSense may manage (Lobby, Wi-Fi).</small></span></label>' : '') + '</div>' +
             '<div class="ush-row"><button type="button" class="btn btn-primary btn-sm" data-upr="save"><i class="fa fa-check"></i> Save</button>' +
             '<button type="button" class="btn btn-default btn-sm" data-upr="cancel">Cancel</button><span class="ush-msg" data-upr="edit-msg"></span></div></div>';
     }
@@ -414,7 +416,7 @@
         }
         closeMenus();
         if (c('[data-upr="new"]')) {
-            S.edit = { name: '', devices: [], strict: true, bedtime: false, wd_from: '21:00', wd_to: '06:30', we_from: '22:30', we_to: '08:00',
+            S.edit = { name: '', devices: [], strict: true, bedtime: false, wifi_off: false, wd_from: '21:00', wd_to: '06:30', we_from: '22:30', we_to: '08:00',
                 services: [], svc_hours: false, svc_from: '21:00', svc_to: '07:00' };
             S.filter = '';
             render();

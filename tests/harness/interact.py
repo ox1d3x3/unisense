@@ -1306,6 +1306,14 @@ def main():
         _H.APS['skew'] = -7200
         pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(1500)
         check(up(pg, PS) == AP, 'also when this device\'s clock is two hours ahead of the firewall\'s')
+        cam = pg.evaluate("() => Object.keys(UniSenseNetworkMap.state.devices).filter(m => !UniSenseNetworkMap.state.wifi[m] && !UniSenseNetworkMap.state.apOf[m] && document.querySelector('.usn-tile[data-mac=\"' + m + '\"]') && UniSenseNetworkMap.state.devices[m].ifid === UniSenseNetworkMap.state.devices['%s'].ifid)[0]" % AP)
+        _H.APS['cable'] = {cam: {'ap': _H.APS['aps'][0]['id'], 'port': 'lan2'}}
+        _H.APS['skew'] = 0
+        pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(1500)
+        check(up(pg, cam) == AP, 'a device plugged in behind an access point is drawn under it', (cam, up(pg, cam)))
+        _H.APS['cable'] = {}
+        pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(1500)
+        check(up(pg, cam) != AP, 'and goes back when it is not')
         _H.APS['skew'] = 0
         _H.APS['wifi'][PS]['t'] -= 3600
         pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(1500)

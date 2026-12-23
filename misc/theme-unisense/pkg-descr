@@ -35,6 +35,17 @@ or email.
 Plugin Changelog
 ================
 
+1.46.0
+
+* New page Lobby: Wi-Fi: run OpenWrt access points (UniWRT 2.2) from the
+  firewall. Networks, passwords and security, channels, width and power,
+  a search for the quietest channel, QR codes, restart. A change that does
+  not work is undone, by the access point itself if need be.
+* Each device's signal and speed over 24 hours, and what happened; a message
+  when an access point stops answering.
+* Blocked devices, and profiles at bedtime, can be kept off the Wi-Fi too.
+* Network Map: devices plugged in behind an access point are drawn under it.
+
 1.45.1
 
 * Access points: one that is slow, broken or answers from elsewhere no longer

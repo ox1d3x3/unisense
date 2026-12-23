@@ -158,6 +158,14 @@ def main():
              clip={'x': 280, 'y': 505, 'width': 690, 'height': 248})
         Handler.APS.update(aps=[], wifi={})
         shot(b, 'networkmap-light', 'networkmap', 'light', wait=7000)
+        shot(b, 'wifi-networks', 'wifi', 'dark', size=(1440, 640), wait=6000)
+
+        def wifi_device(pg):
+            pg.wait_for_selector('.uwf-dev', timeout=15000)
+            pg.click('[data-uwf-dev="48:e1:5c:00:00:21"]')
+            pg.wait_for_selector('.uwf-chart svg', timeout=15000)
+            pg.wait_for_timeout(500)
+        shot(b, 'wifi-devices', 'wifi#devices', 'dark', size=(1440, 900), wait=5000, action=wifi_device)
         shot(b, 'networkmap-device', 'networkmap', 'light', wait=2500,
              action=lambda pg: (pg.locator('[data-mac="3c:5a:b4:77:88:99"]').dispatch_event('click'), pg.wait_for_timeout(700)))
         shot(b, 'sidebar-collapsed', 'cron', 'dark', init="localStorage.setItem('toggle_sidebar_preset','1');", action=flyout)

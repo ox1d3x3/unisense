@@ -55,6 +55,7 @@ STATE_FILE = os.path.join(PROFILES_DIR, 'state.json')
 ARP = os.environ.get('UNISENSE_ARP', '/usr/sbin/arp')
 NDP = os.environ.get('UNISENSE_NDP', '/usr/sbin/ndp')
 PRIVACY_PHP = os.environ.get('UNISENSE_PRIVACY_PHP', '/usr/local/opnsense/scripts/unisense/setup_privacy.php')
+ACCESSPOINTS_PY = os.environ.get('UNISENSE_ACCESSPOINTS_PY', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'accesspoints.py'))
 PRIVACY_PY = os.environ.get('UNISENSE_PRIVACY_PY', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'privacy.py'))
 TABLE = 'unisense_paused'
 BLOCK_TABLE = 'unisense_blocked'
@@ -132,7 +133,7 @@ def settings(root=None):
             paused = 0
         profiles.append({
             'uuid': p.get('uuid', ''), 'name': t(p, 'name'), 'devices': mac_list(t(p, 'devices')),
-            'strict': t(p, 'strict') == '1', 'bedtime': t(p, 'bedtime') == '1',
+            'strict': t(p, 'strict') == '1', 'bedtime': t(p, 'bedtime') == '1', 'wifi_off': t(p, 'wifi_off') == '1',
             'wd': (hhmm(t(p, 'wd_from'), 21 * 60), hhmm(t(p, 'wd_to'), 6 * 60 + 30)),
             'we': (hhmm(t(p, 'we_from'), 22 * 60 + 30), hhmm(t(p, 'we_to'), 8 * 60)),
             'paused_until': paused,
@@ -158,7 +159,9 @@ def settings(root=None):
                  'password': t(node, 'smtp_pass'), 'from': t(node, 'smtp_from'),
                  'to': [a for a in t(node, 'smtp_to').split(',') if a]},
         'events': {'alerts': t(node, 'ev_alerts', '1') != '0', 'requests': t(node, 'ev_requests', '1') != '0',
-                   'devices': t(node, 'ev_devices', '1') != '0', 'weekly': t(node, 'ev_weekly', '1') != '0'},
+                   'devices': t(node, 'ev_devices', '1') != '0', 'weekly': t(node, 'ev_weekly', '1') != '0',
+                   'wifi': t(node, 'ev_wifi', '1') != '0'},
+        'aps': bool(root is not None and root.findall('OPNsense/unisense/accesspoints/aps/ap')),
         'weekly_day': WEEKDAYS.index(t(node, 'weekly_day', 'mon')) if t(node, 'weekly_day', 'mon') in WEEKDAYS else 0,
         'names': names,
         'hostnames': host_names(root),
@@ -468,6 +471,7 @@ TITLES = {
     'devices': 'New device on your network',
     'test': 'UniSense test message',
     'weekly': 'UniSense weekly report',
+    'wifi': 'Wi-Fi access point',
 }
 
 
@@ -658,9 +662,21 @@ def weekly(cfg, ts, mode='tick'):
 
 
 # ---------------------------------------------------------------- commands
+def access_points():
+    """the Wi-Fi history, and who stays off the Wi-Fi: in a process of its own, so that an access point
+    that is slow or off never holds up a pause or a bedtime"""
+    try:
+        subprocess.Popen([sys.executable, ACCESSPOINTS_PY, 'tick'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    except OSError as e:
+        log('access points: %s' % e)
+
+
 def tick(cfg=None, ts=None):
     ts = now() if ts is None else ts
     cfg = settings() if cfg is None else cfg
+    if cfg.get('aps'):
+        access_points()
     # Shield's firewall-log reader, every minute (it otherwise runs with the 15-minute list
     # refresh): new blocks and alerts are counted, and notified, within a minute
     try:

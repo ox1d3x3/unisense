@@ -142,6 +142,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 **Network Map** (Lobby → Network Map)
 - An **Internet strip** at the top: the health grade, live download and upload with a small moving graph, data in the last 24 hours, peak, uptime (hover for the last reboot), connections, packets blocked and outages, each a link
 - A live topology you can drag and zoom: Internet (a drawn gateway with live status lights) → the firewall (drawn as a fanless box with a socket for each of its ports) → its devices, left to right, every device with its own wire; devices of several networks come in groups under small headings, or in one list with the network on each card (*Group by network*); phones get a vertical tree
+- **Run your OpenWrt access points' [Wi-Fi](#wi-fi) from the firewall**: networks, passwords, channels, QR codes, each device's signal over the day
 - **OpenWrt access points tell it who is on their Wi-Fi** ([connect them](#access-points-openwrt-and-uniwrt) with a pairing code): wireless devices place themselves, with network, band and signal bars, and follow when they move
 - Tell it what a device connects through (an access point, a switch) and it hangs off that one; wires show **cable**, **Wi-Fi** or **through the network**; fold an access point's devices away with its dot
 - Every device that is online (ARP) or has a DHCP lease (Kea, Dnsmasq or ISC), grouped by network, with vendor and hostname
@@ -314,21 +315,39 @@ A firewall can't see Wi-Fi: every device behind an access point looks the same t
 
 <p align="center"><img src="docs/screenshots/networkmap-aps.png" alt="Wi-Fi devices under their access point, with signal bars" width="760"></p>
 
-| | OpenWrt | OpenWrt with [UniWRT](https://github.com/ox1d3x3/uniwrt-luci) 2.1+ |
+| | OpenWrt | OpenWrt with [UniWRT](https://github.com/ox1d3x3/uniwrt-luci) 2.2+ |
 |---|---|---|
 | To connect | One command over SSH | One button on its page |
 | Devices, signal and access point health on this map | ✅ | ✅ |
 | Your device names and addresses on the access point's own map | | ✅ |
 
-1. **Get a pairing code.** With UniWRT: *System → UniWRT Theme → UniSense firewall → Connect to UniSense*. Without: the *Access points* dialog shows the command to run.
-2. **Paste it** in *Lobby → Network Map → Access points* and press **Connect**. Repeat for each access point (up to 16).
+1. **Get a pairing code.** With UniWRT 2.2: *System → UniWRT Theme → UniSense firewall → Connect and manage from UniSense* (or *look only*). Without: the *Access points* dialog shows the command to run.
+2. **Paste it** in *Lobby → Wi-Fi → Access points* and press **Connect**. Repeat for each access point (up to 16).
 
 - **Works with** OpenWrt 23.05, 24.10 and 25.12 running as an access point (same network as the firewall). One that does its own routing hides its devices from the firewall, so only its own health shows.
 - **What you set by hand** through a switch or another device stays. *Connected via* an access point follows the device to the next one.
 - **VLANs:** a device on a Wi-Fi network of its own VLAN stays in that network's group; its panel shows the access point and signal.
-- **The access point's account** can read who is connected and pass on device names, and nothing else. It never sees Wi-Fi passwords. The key is kept in this firewall's configuration (and its backups), like your other service passwords, and never sent to the browser.
+- **The access point's account** can read who is connected and pass on device names. Only if you allow managing on the access point can it do what the [Wi-Fi page](#wi-fi) does. The key is kept in this firewall's configuration (and its backups), like your other service passwords, and never sent to the browser.
 - **Over HTTPS** UniSense accepts only the certificate in the pairing code. If the router makes a new one, connect it again with a new code.
-- **Load:** each access point is asked once every 30 seconds while the map is open, and never otherwise.
+- **Load:** each access point is asked once a minute for the Wi-Fi history, and every 30 seconds while the map or the Wi-Fi page is open.
+
+### Wi-Fi
+
+*Lobby → Wi-Fi* runs your OpenWrt access points from the firewall. You allow it once on each access point; after that you rarely need its own page.
+
+<p align="center"><img src="docs/screenshots/wifi-networks.png" alt="The Wi-Fi page: one card for each network" width="100%"></p>
+
+- **Networks:** one card for each Wi-Fi name, however many access points and bands it is on. Change the name, password or security, switch it on and off, add one for guests or your smart home, or **share** it with a QR code (made in your browser).
+- **Access points:** channel, width and power of each radio, how busy the channel was in the last 24 hours, and a search for the quietest channel. Radar channels are marked, because they can interrupt a match.
+- **Devices:** signal, link speed and access point of each device, and its last 24 hours as a graph. **Reconnect** or **block** it from there.
+- **Activity:** who joined, left or moved, and when an access point stopped answering. With ntfy or email set up you get a message too.
+- **Blocked devices** can be kept off the Wi-Fi as well, not only off the Internet (a switch on *Devices*, off by default). A profile's bedtime has the same option.
+
+<p align="center"><img src="docs/screenshots/wifi-devices.png" alt="A device's signal over the last 24 hours" width="100%"></p>
+
+**If a change goes wrong.** UniSense waits until every network is back on the air and then confirms the change. If one does not come back, the old settings are restored. The access point also does this by itself after 90 seconds (longer on radar channels, where 5 GHz has to listen first), so it works even when it can't be reached any more. Every change to Wi-Fi settings restarts the Wi-Fi for a few seconds. Nothing changes a channel or moves a device by itself.
+
+**What it needs:** OpenWrt 23.05, 24.10 or 25.12 with UniWRT 2.2 (or the connect script), and HTTPS on the access point. **Where things are kept:** the settings and Wi-Fi passwords stay on the access point; a password is read only when you press *Show* or *Share*, or use a network in a new place. The page has a privilege of its own, *Lobby: Wi-Fi*.
 
 ## Traffic Map
 

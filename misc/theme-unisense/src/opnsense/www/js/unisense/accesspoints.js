@@ -59,12 +59,13 @@
         return '<li class="usn-ap" data-ap="' + esc(a.id) + '"><div class="usn-ap-head"><span class="usn-tile-icon"><i class="fa fa-wifi" aria-hidden="true"></i></span>' +
             '<span class="usn-ap-name"><b>' + esc(a.name) + '</b><small>' + what + '</small></span>' + state + '</div>' +
             (a.ok ? '<ul class="usn-ap-nets">' + nets + '</ul>' : '<p class="usn-ap-err">' + esc(cap(a.error || t('apNever', 'It has not answered yet.'))) + '</p>') +
-            (a.ok && !a.tls ? '<p class="usn-hint">' + esc(t('apPlain', 'No HTTPS on this access point: its key crosses your network unencrypted. It can only read who is connected.')) + '</p>' : '') +
+            (a.ok && !a.tls ? '<p class="usn-hint">' + esc(t('apPlain', 'No HTTPS on this access point: its key crosses your network unencrypted, so UniSense can only look at it, not manage it.')) + '</p>' : '') +
             (a.ok && a.router ? '<p class="usn-hint">' + esc(t('apRouter', 'It does its own routing, so the firewall sees it as one device. Devices are placed only when it runs as an access point.')) + '</p>' : '') +
             '<div class="usn-ap-foot">' + (asking === a.id ?
                 '<span>' + esc(t('apSure', 'Disconnect it? Its devices go back to the network.')) + '</span>' +
                 '<button type="button" class="btn btn-default btn-sm" data-ap-act="no">' + esc(t('cancel', 'Cancel')) + '</button>' +
                 '<button type="button" class="btn btn-danger btn-sm" data-ap-act="yes">' + esc(t('apRemove', 'Disconnect')) + '</button>' :
+                (a.ok ? '<span>' + esc(a.manage ? t('apManaged', 'Managed from UniSense') : t('apLook', 'Look only')) + '</span>' : '') +
                 '<a class="btn btn-default btn-sm" href="' + esc(/^https?:\/\//.test(a.page) ? a.page : '#') + '" target="_blank" rel="noopener noreferrer">' + esc(t('apOpen', 'Open its page')) + '</a>' +
                 '<button type="button" class="btn btn-default btn-sm" data-ap-act="ask">' + esc(t('apRemove', 'Disconnect')) + '</button>') +
             '</div></li>';
@@ -171,13 +172,13 @@
             '<ul class="usn-aps" data-ap="list"></ul>' +
             '<div class="usn-dialog-msg usn-ap-done" data-ap="done" role="status"></div>' +
             '<details class="usn-p-card"' + (c.aps().length ? '' : ' open') + '><summary>' + esc(t('apAdd', 'Connect an access point')) + '</summary>' +
-            '<ol class="usn-ap-how"><li><b>' + esc(t('apHow1', 'With UniWRT (easiest)')) + '</b>: ' + esc(t('apHow1b', 'on the access point open System → UniWRT Theme → UniSense firewall and press Connect to UniSense. Its own map then shows your device names too.')) +
+            '<ol class="usn-ap-how"><li><b>' + esc(t('apHow1', 'With UniWRT (easiest)')) + '</b>: ' + esc(t('apHow1b', 'on the access point open System → UniWRT Theme → UniSense firewall and press Connect and manage from UniSense. Its own map then shows your device names too.')) +
             ' <a href="' + UNIWRT + '" target="_blank" rel="noopener noreferrer">' + esc(t('apGet', 'Get UniWRT')) + '</a></li>' +
-            '<li><b>' + esc(t('apHow2', 'OpenWrt without UniWRT')) + '</b>: ' + esc(t('apHow2b', 'run this on it over SSH.')) +
+            '<li><b>' + esc(t('apHow2', 'OpenWrt without UniWRT')) + '</b>: ' + esc(t('apHow2b', 'run this on it over SSH (with --look at the end, UniSense can only look).')) +
             '<span class="usn-ap-cmd"><code>' + esc(SCRIPT) + '</code><button type="button" class="btn btn-default btn-sm" data-ap-act="copy">' + esc(t('copy', 'Copy')) + '</button></span></li></ol>' +
             '<label for="usn-ap-code">' + esc(t('apCode', 'Pairing code')) + '</label>' +
             '<textarea id="usn-ap-code" class="form-control" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="USAP1.…"></textarea>' +
-            '<small class="usn-hint">' + esc(t('apWhat', 'The access point made UniSense an account that can only read who is connected and pass on device names. It never sees Wi-Fi passwords and cannot change anything.')) + '</small>' +
+            '<small class="usn-hint">' + esc(t('apWhat', 'You decide on the access point whether UniSense may manage it or only look at who is connected, and you can change that there at any time.')) + '</small>' +
             '<div class="usn-dialog-msg" data-ap="msg" role="alert"></div>' +
             '<div class="usn-p-actions"><button type="button" class="btn btn-primary" data-ap-act="add">' + esc(t('apConnect', 'Connect')) + '</button></div></details>' +
             '</div></div></div>';

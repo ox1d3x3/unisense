@@ -9,6 +9,15 @@
             <pattern>api/unisense/internet/*</pattern>
         </patterns>
     </page-unisense-networkmap>
+    <page-unisense-wifi>
+        <name>Lobby: Wi-Fi</name>
+        <patterns>
+            <pattern>ui/unisense/wifi*</pattern>
+            <pattern>api/unisense/wifi/*</pattern>
+            <pattern>api/unisense/accesspoints/*</pattern>
+            <pattern>api/unisense/profiles/block*</pattern>
+        </patterns>
+    </page-unisense-wifi>
     <page-unisense-internet>
         <name>Lobby: Internet health</name>
         <patterns>

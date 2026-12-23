@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""Browser checks for Lobby: Wi-Fi. The page talks to UniSense's real wifi.py, which talks to two fake
+access points (wifirig.py), so a click here goes all the way.
+
+Usage: wifi_interact.py --core /path/to/core [--shots]      (after render.py for that core)
+"""
+import argparse
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import zxingcpp
+from PIL import Image
+from playwright.sync_api import sync_playwright
+
+import wifirig
+from server import serve, Handler
+
+HERE = Path(__file__).resolve().parent
+failures = []
+
+
+def check(cond, msg, detail=None):
+    print(('  ok   ' if cond else '  FAIL ') + msg + ('' if cond or detail is None else '  -> ' + repr(detail)[:500]))
+    if not cond:
+        failures.append(msg)
+
+
+def until(f, secs=15):
+    end = time.time() + secs
+    while time.time() < end:
+        if f():
+            return True
+        time.sleep(0.15)
+    return False
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--core', required=True)
+    ap.add_argument('--port', type=int, default=8771)
+    a = ap.parse_args()
+    out = HERE / 'shots'
+    out.mkdir(exist_ok=True)
+    httpd = serve(a.core, HERE / 'site/pages', a.port)
+    url = f'http://127.0.0.1:{a.port}/pages/wifi.html'
+    R = wifirig.start()
+    up, garage = R['a'], R['b']
+    CARD = '.uwf-net:has(.uwf-net-name b:text-is("%s"))'
+
+    def sent():
+        return [c for c in R['calls'] if c[0] == 'apply'][-1][1]['aps']
+
+    def done(pg, secs=40):
+        pg.wait_for_selector('.uwf-note', timeout=secs * 1000)
+        pg.wait_for_timeout(1200)
+        text = pg.inner_text('.uwf-note')
+        pg.click('[data-uwf="note"]')                                    # so that the next one is the next one
+        return text
+
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        ctx = b.new_context(viewport={'width': 1440, 'height': 1000}, color_scheme='dark')
+        pg = ctx.new_page()
+        errs = []
+        pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
+        pg.on('pageerror', lambda e: errs.append('pageerror: %s' % e))
+
+        print('networks')
+        pg.goto(url)
+        pg.wait_for_selector('.uwf-new', timeout=20000)
+        pg.wait_for_timeout(500)
+        names = pg.locator('.uwf-net .uwf-net-name b').all_inner_texts()
+        check(names[:2] == ['Home', 'Smart Home'] and names[-1] == 'Guests', f'one card for each name, those in use first ({names})')
+        home = pg.inner_text(CARD % 'Home')
+        check('Upstairs AP, Garage' in home and '2.4 GHz' in home and '5 GHz' in home and '6 GHz' not in home and '3 devices' in home and 'WPA2 and WPA3' in home, 'Home: where it is, its bands, security and devices', home)
+        check('is-off' in pg.get_attribute(CARD % 'Guests', 'class') and pg.locator((CARD % 'Guests') + ' input:checked').count() == 0, 'one that is off looks like it')
+        check('fa-wifi' in pg.inner_html('#mainmenu a[href="/ui/unisense/wifi"]') or pg.locator('#mainmenu a[href="/ui/unisense/wifi"]').count() == 1, 'it is in the menu')
+        pg.screenshot(path=str(out / 'wifi-networks.png'))
+
+        print('editing')
+        pg.click((CARD % 'Home') + ' [data-uwf-edit]')
+        pg.wait_for_selector('.uwf-modal.in, .uwf-modal.show')
+        pg.wait_for_timeout(400)
+        spots = [x.strip() for x in pg.locator('.uwf-spots label').all_inner_texts()]
+        check(spots == ['Upstairs AP · 2.4 GHz', 'Upstairs AP · 5 GHz', 'Upstairs AP · 6 GHz', 'Garage · 2.4 GHz', 'Garage · 5 GHz'], f'every radio of every access point to choose from ({spots})')
+        check([pg.locator('[data-spot="%d"]' % i).is_checked() for i in range(5)] == [True, True, False, True, True], 'ticked where it is now')
+        check(pg.input_value('#uwf-key') == '' and 'correct horse' not in pg.content(), 'the password is not in the page')
+        pg.click('[data-f="show"]')
+        until(lambda: pg.input_value('#uwf-key') != '')
+        check(pg.input_value('#uwf-key') == 'correct horse 1' and R['calls'][-1][0] == 'key', 'Show asks for it')
+        pg.fill('#uwf-key', 'short')
+        pg.click('[data-f="save"]')
+        check('8 to 63' in pg.inner_text('[data-f="msg"]') and not [c for c in R['calls'] if c[0] == 'apply'], 'a password that is too short is caught here')
+        pg.click('[data-f="suggest"]')
+        new = pg.input_value('#uwf-key')
+        check(len(new) == 17 and new.count('-') == 2, f'Suggest: long, easy to read out ({len(new)})')
+        check('new password (3 devices are on it now)' in pg.inner_text('[data-f="warn"]'), 'says who has to connect again', pg.inner_text('[data-f="warn"]'))
+        pg.screenshot(path=str(out / 'wifi-edit.png'))
+        pg.check('[data-spot="2"]')
+        pg.click('[data-f="save"]')
+        pg.wait_for_selector('.uwf-job')
+        pg.wait_for_timeout(600)
+        check('Changing your Wi-Fi' in pg.inner_text('.uwf-job') and pg.locator('[data-uwf-edit]:not([disabled])').count() == 0, 'while it runs: progress, and no second change')
+        note = done(pg)
+        s = sent()
+        check(s[wifirig.UP]['ops'] == [{'op': 'net', 'id': 'default_radio0', 'key': new}, {'op': 'net', 'id': 'default_radio1', 'key': new},
+              {'op': 'add', 'radio': 'radio2', 'ssid': 'Home', 'security': 'wpa3', 'hidden': False, 'isolate': False, 'lan': 'lan', 'key': new}] and
+              s[wifirig.DOWN]['ops'] == [{'op': 'net', 'id': 'default_radio0', 'key': new}, {'op': 'net', 'id': 'default_radio1', 'key': new}], 'only what changed is sent; 6 GHz gets WPA3', s)
+        check('Upstairs AP: saved' in note and 'Garage: saved' in note and up.undo is None and {n['key'] for n in up.nets if n['ssid'] == 'Home'} == {new}, 'both saved and confirmed', note)
+        check('6 GHz' in pg.inner_text(CARD % 'Home'), 'and the card shows it')
+
+        print('switching, adding, deleting')
+        pg.click((CARD % 'Guests') + ' .ush-switch')
+        done(pg)
+        check(sent() == {wifirig.UP: {'rev': sent()[wifirig.UP]['rev'], 'ops': [{'op': 'net', 'id': 'unisense2', 'on': True}]}} and up.nets[3]['on'] is True, 'the switch on a card', sent())
+        pg.click('[data-uwf="new"]')
+        pg.wait_for_selector('.uwf-modal [data-f="ssid"]')
+        pg.wait_for_timeout(400)
+        pg.click('[data-f="save"]')
+        check('1 to 32' in pg.inner_text('[data-f="msg"]'), 'a new one needs a name')
+        evil = 'Mo\'s "x" <img src=x onerror=alert(1)>'[:32]
+        pg.fill('[data-f="ssid"]', evil)
+        pg.fill('#uwf-key', 'p;a:s,s"w\\ord')
+        pg.uncheck('[data-spot="3"]')
+        pg.uncheck('[data-spot="4"]')
+        pg.click('[data-f="save"]')
+        done(pg)
+        check([n['ssid'] for n in up.nets].count(evil) == 2 and len(garage.nets) == 2, 'a new network, on the chosen radios only', [n['ssid'] for n in up.nets])
+        check(evil in pg.locator('.uwf-net .uwf-net-name b').all_inner_texts() and pg.locator('.uwf img').count() == 0, 'a name with HTML in it is just a name')
+        i = pg.locator('.uwf-net .uwf-net-name b').all_inner_texts().index(evil)
+        pg.locator('.uwf-net').nth(i).locator('[data-uwf-share]').click()
+        pg.wait_for_selector('.uwf-share svg')
+        pg.wait_for_timeout(500)
+        pg.locator('.uwf-share svg').screenshot(path=str(out / 'wifi-qr.png'))
+        got = zxingcpp.read_barcodes(np.array(Image.open(out / 'wifi-qr.png').convert('L')))
+        want = 'WIFI:T:WPA;S:' + evil.replace('"', '\\"') + ';P:p\\;a\\:s\\,s\\"w\\\\ord;;'
+        check(len(got) == 1 and got[0].text == want, 'Share: a phone reads the right name and password', [x.text for x in got])
+        check(pg.inner_text('[data-f="pw"]') == 'p;a:s,s"w\\ord', 'and it can be read')
+        pg.screenshot(path=str(out / 'wifi-share.png'))
+        pg.click('.uwf-modal .modal-footer .btn-primary')
+        pg.wait_for_timeout(500)
+        pg.locator('.uwf-net').nth(i).locator('[data-uwf-edit]').click()
+        pg.wait_for_selector('[data-f="del"]')
+        pg.wait_for_timeout(400)
+        pg.click('[data-f="del"]')
+        check('Really' in pg.inner_text('[data-f="del"]') and evil in [n['ssid'] for n in up.nets], 'Delete asks first')
+        pg.click('[data-f="del"]')
+        done(pg)
+        check(evil not in [n['ssid'] for n in up.nets], 'deleted')
+
+        print('a change that does not work')
+        pg.click('[data-uwf-tab="points"]')
+        pg.wait_for_selector('.uwf-spark svg')
+        t = pg.inner_text('[data-uwf-ap="%s"]' % wifirig.UP)
+        check('Channel 6 · 20 MHz · 16% busy' in t and '1 cabled device' in t and 'UniWRT 2.2.0' in t, 'an access point: channels, how busy, cabled devices', t)
+        pg.screenshot(path=str(out / 'wifi-points.png'))
+        pg.click('[data-uwf-radios="%s"]' % wifirig.UP)
+        pg.wait_for_selector('[data-radio="0"]')
+        pg.wait_for_timeout(400)
+        pg.click('[data-radio="0"] [data-r="scan"]')
+        pg.wait_for_selector('[data-pick]')
+        picks = pg.locator('[data-radio="0"] [data-pick]').all_inner_texts()
+        check(picks[0].startswith('11 free') and '2 networks nearby' in pg.inner_text('[data-radio="0"] [data-r="found"]'), f'the quietest channel first ({picks})')
+        pg.click('[data-radio="0"] [data-pick="11"]')
+        check(pg.input_value('[data-radio="0"] [data-r="channel"]') == '11', 'a click chooses it')
+        pg.select_option('[data-radio="1"] [data-r="channel"]', '52')
+        check('gaming' in pg.inner_text('[data-radio="1"] [data-r="hint"]'), 'a radar channel says what that means for gaming')
+        pg.screenshot(path=str(out / 'wifi-radios.png'))
+        pg.select_option('[data-radio="1"] [data-r="channel"]', '149')
+        up.broken = {149}
+        wifirig_up = up.rev()
+        pg.click('.uwf-modal [data-f="save"]')
+        pg.wait_for_selector('.uwf-note.is-error', timeout=110000)
+        pg.screenshot(path=str(out / 'wifi-undone.png'))
+        note = done(pg)
+        check('did not come back' in note and 'Home (5 GHz)' in note and up.rev() == wifirig_up, 'undone, with the network that did not come back', note)
+        up.broken = set()
+        pg.wait_for_timeout(1500)
+        up.nets[0]['hidden'] = True                                      # someone in LuCI, meanwhile
+        pg.click('[data-uwf-radios="%s"]' % wifirig.UP)
+        pg.wait_for_selector('[data-radio="0"]')
+        pg.wait_for_timeout(400)
+        pg.select_option('[data-radio="0"] [data-r="channel"]', '1')
+        pg.click('.uwf-modal [data-f="save"]')
+        note = done(pg)
+        check('changed on the access point in the meantime' in note, 'settings changed elsewhere are not overwritten', note)
+        up.nets[0]['hidden'] = False
+        pg.click('[data-uwf-ask="reboot:%s"]' % wifirig.DOWN)
+        check('Restart it?' in pg.inner_text('[data-uwf-ap="%s"]' % wifirig.DOWN) and garage.calls[-1][0] != 'reboot', 'Restart asks first')
+        pg.click('[data-uwf-reboot="%s"]' % wifirig.DOWN)
+        check(until(lambda: any(m == 'reboot' for m, _ in garage.calls)) and 'restarts now' in done(pg), 'and then does it')
+
+        print('devices')
+        pg.click('[data-uwf-tab="devices"]')
+        pg.wait_for_selector('.uwf-dev')
+        rows = pg.locator('.uwf-devs').first.locator('.uwf-dev').all_inner_texts()
+        check(len(rows) == 5 and 'driveway-cam' in rows[0] and 'weak' in rows[0] and '192.168.20.15' in rows[0], f'devices by name, with address and signal ({len(rows)})', rows)
+        pg.fill('[data-uwf="find"]', 'smart home')
+        check(pg.locator('.uwf-devs').first.locator('.uwf-dev').count() == 2 and pg.evaluate('document.activeElement.getAttribute("data-uwf")') == 'find', 'find: by network too, and the box keeps the cursor')
+        pg.fill('[data-uwf="find"]', '')
+        pg.click('[data-uwf-dev="%s"]' % wifirig.WHO[0][0])
+        pg.wait_for_selector('.uwf-chart svg')
+        t = pg.inner_text('.uwf-panel')
+        check('On average' in t and 'dBm' in t and 'Reconnect' in t, 'a device: its day', t)
+        check(pg.get_attribute('.uwf-line', 'd').count('M') == 2, 'a gap where it was away', pg.get_attribute('.uwf-line', 'd').count('M'))
+        box = pg.locator('.uwf-chart').bounding_box()
+        pg.mouse.move(box['x'] + box['width'] * .9, box['y'] + 40)
+        check(' dBm, ' in pg.inner_text('[data-uwf-read]') and 'Upstairs AP' in pg.inner_text('[data-uwf-read]'), 'the moment under the mouse in words', pg.inner_text('[data-uwf-read]'))
+        pg.screenshot(path=str(out / 'wifi-devices.png'))
+        pg.click('[data-uwf-kick]')
+        check(until(lambda: any(m == 'kick' for m, _ in up.calls)) and until(lambda: 'connects again' in pg.inner_text('[data-uwf-dev-msg]'), 5), 'Reconnect')
+        pg.click('label:has([data-uwf-opt="wifi_block"])')
+        until(lambda: R['opts']['wifi_block'] == '1')
+        pg.click('[data-uwf-block="%s"]' % wifirig.WHO[0][0])
+        check(until(lambda: up.bans == [wifirig.WHO[0][0]] and garage.bans == [wifirig.WHO[0][0]]), 'Block: off the Wi-Fi of both', (up.bans, garage.bans))
+        check(until(lambda: 'Sams-iPad' in pg.inner_text('.uwf-blocked') and pg.locator('.uwf-devs').first.locator('.uwf-dev').count() == 4), 'it moves to the blocked ones')
+        pg.click('.uwf-blocked [data-uwf-block]')
+        check(until(lambda: up.bans == []) and Handler.PR['blocked'] == [m for m in Handler.PR['blocked'] if m != wifirig.WHO[0][0]], 'Allow: back')
+
+        print('activity')
+        pg.click('[data-uwf-tab="activity"]')
+        pg.wait_for_selector('.uwf-log li')
+        t = pg.inner_text('.uwf-log')
+        check('pixel-9 joined Home (5 GHz) at Upstairs AP' in t and 'mahabubs-macbook moved from Garage to Upstairs AP' in t and 'Garage stopped answering' in t and 'did not work and was undone' in t, 'what happened, in words', t)
+        pg.screenshot(path=str(out / 'wifi-activity.png'))
+        pg.click('[data-uwf-big="1"]')
+        t = pg.inner_text('.uwf-log')
+        check('joined' not in t and 'Garage is back' in t, 'access points only')
+        pg.click('label:has([data-uwf-opt="history"])')
+        check(until(lambda: R['opts']['history'] == '0'), 'the history can be switched off')
+        pg.click('label:has([data-uwf-opt="history"])')
+        pg.reload()
+        pg.wait_for_selector('.uwf-log li, .utm-empty', timeout=15000)
+        check(pg.get_attribute('[data-uwf-tab="activity"]', 'aria-selected') == 'true', 'a reload stays on the tab')
+
+        print('without permission, and without an answer')
+        up.manage = False
+        up.sessions.clear()
+        garage.manage, garage.api, garage.uniwrt = False, 1, '2.1.1'
+        garage.sessions.clear()
+        time.sleep(8.5)
+        pg.click('[data-uwf-tab="networks"]')
+        pg.reload()
+        pg.wait_for_selector('.utm-banner', timeout=15000)
+        pg.wait_for_timeout(800)
+        t = ' '.join(pg.locator('.utm-banner').all_inner_texts())
+        check('Upstairs AP can only be looked at' in t and 'Allow managing' in t and 'Garage has UniWRT 2.1.1. Update it to 2.2' in t, 'look only: says what to press, or what to update', t)
+        check(pg.locator('[data-uwf-edit], [data-uwf="new"], [data-uwf-net-on]').count() == 0 and 'Home' in pg.inner_text('.uwf-nets'), 'and shows the networks without buttons that would not work')
+        pg.screenshot(path=str(out / 'wifi-lookonly.png'))
+        up.manage = garage.manage = True
+        garage.api, garage.uniwrt = 2, '2.2.0'
+        up.sessions.clear()
+        garage.sessions.clear()
+        garage.dead = True
+        time.sleep(8.5)
+        pg.click('[data-uwf="refresh"]')
+        check(until(lambda: '1 access point not answering' in pg.inner_text('.utm-head'), 20), 'one that is off: in the header')
+        garage.dead = False
+        R['lost'] = True
+        pg.reload()
+        check(until(lambda: 'Could not read your Wi-Fi' in pg.inner_text('#uwf')), 'no privilege or no answer: says so')
+        R['lost'] = False
+        time.sleep(8.5)
+        pg.click('[data-uwf="refresh"]')
+        pg.wait_for_selector('.uwf-new', timeout=20000)
+        check(not errs, 'no console errors', errs)
+
+        print('phone')
+        ctx = b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, color_scheme='dark')
+        pg = ctx.new_page()
+        pg.goto(url)
+        pg.wait_for_selector('.uwf-new', timeout=20000)
+        pg.wait_for_timeout(500)
+        for tab in ('networks', 'points', 'devices', 'activity'):
+            pg.locator('[data-uwf-tab="%s"]' % tab).tap()
+            pg.wait_for_timeout(1200)
+            sw = pg.evaluate('document.documentElement.scrollWidth')
+            check(sw <= 390, f'{tab}: no sideways scrolling ({sw})')
+            pg.screenshot(path=str(out / f'wifi-phone-{tab}.png'), full_page=True)
+        pg.locator('[data-uwf-tab="networks"]').tap()
+        pg.locator('[data-uwf-edit]').first.tap()
+        pg.wait_for_selector('.uwf-modal [data-f="save"]')
+        pg.wait_for_timeout(600)
+        pg.screenshot(path=str(out / 'wifi-phone-edit.png'))
+        ctx.close()
+
+        print('nothing connected')
+        keep, R['aps'] = R['aps'], []
+        wifirig.config()
+        ctx = b.new_context(viewport={'width': 1200, 'height': 800})
+        pg = ctx.new_page()
+        pg.goto(url)
+        pg.wait_for_selector('.uwf-welcome', timeout=15000)
+        pg.click('.uwf-welcome [data-uwf="aps"]')
+        pg.wait_for_selector('#usn-ap-code')
+        check('manage it or only look' in pg.inner_text('.usn-modal'), 'the first step: connecting one')
+        pg.wait_for_timeout(500)
+        pg.screenshot(path=str(out / 'wifi-welcome.png'))
+        R['aps'] = keep
+        wifirig.config()
+        b.close()
+    httpd.shutdown()
+    print(f'\n{len(failures)} failure(s)')
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == '__main__':
+    main()

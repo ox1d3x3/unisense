@@ -607,6 +607,12 @@
         });
         S.aps = d.aps.filter(function (a) { return a && a.id; });
         S.wifi = wifi;
+        S.cable = {};
+        Object.keys(d.cable && typeof d.cable === 'object' ? d.cable : {}).forEach(function (m) {
+            if (normMac(m) && d.cable[m]) {
+                S.cable[normMac(m)] = d.cable[m];
+            }
+        });
         S.apsNow = +d.t || Date.now() / 1000;       // the firewall's clock: a phone's may be wrong
         placeAps();
         return true;
@@ -665,7 +671,8 @@
                 return !!w;
             });
         }
-        var node = w ? S.apNode[w.ap] : '';
+        var c = w ? null : (S.cable || {})[mac];          // plugged in behind it: it knows from its switch
+        var node = w ? S.apNode[w.ap] : c ? S.apNode[c.ap] : '';
         return node && node !== mac ? node : '';
     }
 
@@ -1586,7 +1593,8 @@
     function descendants(mac) {
         var out = {};
         var linked = Object.keys(S.labels).concat(Object.keys(S.wifi).filter(function (m) { return !S.labels[m]; }),
-            Object.keys(S.apOf).filter(function (m) { return !S.labels[m] && !S.wifi[m]; }));
+            Object.keys(S.apOf).filter(function (m) { return !S.labels[m] && !S.wifi[m]; }),
+            Object.keys(S.cable || {}).filter(function (m) { return !S.labels[m] && !S.wifi[m] && !S.apOf[m]; }));
         var walk = function (m) {
             linked.forEach(function (c) {
                 if (parentOf(c) === m && !out[c] && c !== mac) {
@@ -3477,7 +3485,7 @@
             [t('firmware', 'Firmware'), esc(a.os) + (a.uniwrt ? '<br>UniWRT ' + esc(a.uniwrt) : '')],
             [t('upFor', 'Running for'), esc(AP.dur(a.uptime))],
             [t('loadMem', 'Load · memory'), esc([a.load, memPct].filter(function (x) { return x !== ''; }).join(' · '))]
-        ]) + '</section>';
+        ]) + '<p><a class="btn btn-default btn-sm" href="/ui/unisense/wifi#points">' + esc(t('apWifi', a.manage ? 'Wi-Fi settings' : 'Wi-Fi page')) + '</a></p></section>';
     }
 
     function panelOverview(d) {
@@ -4281,6 +4289,13 @@
                 btn.classList.remove('fa-spin');
             }
             renderAll();
+            if (S.loaded && S.goTo) {           // a link from the Wi-Fi page: networkmap#aa:bb:…
+                var there = normMac(S.goTo);
+                S.goTo = '';
+                if (S.devices[there]) {
+                    openDevice(there);
+                }
+            }
             if (S.live && !trafficTimer && !trafficBusy) {
                 pollTraffic();
             }
@@ -4298,6 +4313,7 @@
     });
 
     function start() {
+        S.goTo = /^#([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(location.hash) ? location.hash.slice(1) : '';
         renderShell();
         refresh(false);   /* starts live traffic once the interfaces are known */
         inetStart();

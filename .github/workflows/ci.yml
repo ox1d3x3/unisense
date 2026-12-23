@@ -80,6 +80,12 @@ jobs:
         run: python3 tests/test-ports.py
       - name: Access points (a stand-in for OpenWrt's JSON-RPC)
         run: python3 tests/test-accesspoints.py
+      - name: Wi-Fi page backend (settings with confirm or undo, blocks, history, what must not leak)
+        run: python3 tests/test-wifi.py
+      - name: QR codes, read back with another decoder
+        run: |
+          python3 -m venv "$RUNNER_TEMP/qr" && "$RUNNER_TEMP/qr/bin/pip" install --quiet numpy zxing-cpp
+          "$RUNNER_TEMP/qr/bin/python" tests/test-qr.py
       - name: Internet health (counters, gateway, pf, 24 hours)
         run: python3 tests/test-internet.py
       - name: UniSense updates (version check, checksum, installer job)
@@ -147,6 +153,9 @@ jobs:
       - name: Interaction checks
         working-directory: tests/harness
         run: python interact.py --core "$RUNNER_TEMP/core"
+      - name: Interaction checks, Wi-Fi page
+        working-directory: tests/harness
+        run: python wifi_interact.py --core "$RUNNER_TEMP/core"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

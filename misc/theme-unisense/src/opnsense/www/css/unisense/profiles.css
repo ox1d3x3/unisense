@@ -52,6 +52,7 @@
 .upr-opt small { color: var(--utm-text-3); font-size: 12px; }
 .upr-times { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 24px; margin-bottom: 12px; padding-left: 24px; }
 .upr-times[hidden] { display: none; }
+.upr-times > .upr-wifi { grid-column: 1 / -1; margin: 0; }
 .upr-times > div { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
 .upr-tlabel { grid-column: 1 / -1; margin-bottom: 6px; color: var(--utm-text-2); font-size: 12.5px; font-weight: 600; }
 .upr-time { margin-bottom: 0; }

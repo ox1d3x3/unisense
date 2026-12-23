@@ -1,8 +1,18 @@
 <model>
     <mount>//OPNsense/unisense/accesspoints</mount>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <description>UniSense: OpenWrt access points that tell who is connected to their Wi-Fi</description>
     <items>
+        <!-- blocked and quarantined devices are also kept off the Wi-Fi (access points that may be managed) -->
+        <wifi_block type="BooleanField">
+            <Default>0</Default>
+            <Required>Y</Required>
+        </wifi_block>
+        <!-- signal, speed and what happened, once a minute, kept for a week -->
+        <history type="BooleanField">
+            <Default>1</Default>
+            <Required>Y</Required>
+        </history>
         <aps>
             <ap type="ArrayField">
                 <name type="TextField">

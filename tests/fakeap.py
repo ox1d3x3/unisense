@@ -1,0 +1,218 @@
+"""An OpenWrt access point for tests: HTTPS, rpcd's JSON-RPC, and what UniWRT's helper ("unisense.ap", API 2)
+and iwinfo answer. The settings are kept in memory and changed the way the helper changes them; the
+helper itself runs on OpenWrt's real services in ox1d3x3/uniwrt-luci (tests/unisense/test.py, which
+also runs UniSense's wifi.py against it). Used by tests/test-wifi.py and the browser harness."""
+import copy
+import hashlib
+import http.server
+import json
+import os
+import re
+import secrets
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+
+WIDTHS = {'2.4': ['HT20', 'HT40', 'HE20', 'HE40'], '5': ['VHT80', 'HE20', 'HE40', 'HE80', 'HE160'], '6': ['HE20', 'HE80', 'HE160']}
+CHANNELS = {'2.4': [(c, 2407 + 5 * c) for c in range(1, 14)], '5': [(c, 5000 + 5 * c) for c in (36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 149, 153, 157, 161)],
+            '6': [(c, 5950 + 5 * c) for c in (5, 21, 37, 53)]}
+
+
+def radio(id, band, channel='auto', width=None, power=None, on=True):
+    return {'id': id, 'band': band, 'channel': str(channel), 'width': width or {'2.4': 'HE20', '5': 'HE80', '6': 'HE160'}[band], 'power': power, 'country': 'AU', 'on': on}
+
+
+def net(id, radio, ssid, security='mixed', key='correct horse 1', on=True, hidden=False, isolate=False, lan='lan', simple=True):
+    return {'id': id, 'radio': radio, 'ssid': ssid, 'security': security, 'hidden': hidden, 'isolate': isolate, 'on': on, 'lan': lan, 'key': key, 'simple': simple}
+
+
+class FakeAP:
+    def __init__(self, host, radios, nets, stations=(), mac='02:aa:00:00:00:01', manage=True, uniwrt='2.2.0', wired=None):
+        self.host, self.radios, self.nets, self.stations, self.mac = host, radios, nets, [list(s) for s in stations], mac
+        self.manage, self.uniwrt, self.wired, self.api = manage, uniwrt, wired, 2
+        self.key = secrets.token_hex(24)
+        self.sessions, self.calls, self.bans, self.seen, self.scan = {}, [], [], [], []
+        self.undo = self.undone = None          # (token, what it was)
+        self.broken = set()                     # channels on which a radio does not come up
+        self.restart = 1.0                      # seconds the Wi-Fi is off after a change
+        self.cac = 4                            # seconds of radar check: hostapd shows the network only after it
+        self.off_until, self.slow, self.dead, self.hook = 0, 0, False, None
+        self.lock = threading.RLock()
+        d = tempfile.mkdtemp()
+        subprocess.check_call(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', '30', '-subj', '/CN=OpenWrt',
+                               '-keyout', d + '/k', '-out', d + '/c'], stderr=subprocess.DEVNULL)
+        me = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers['Content-Length']))
+                if me.dead:
+                    self.connection.close()
+                    return
+                time.sleep(me.slow)
+                body = json.dumps(me.answer(json.loads(raw))).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        class Quiet(http.server.ThreadingHTTPServer):
+            daemon_threads = True
+
+            def handle_error(self, request, client_address):
+                pass
+        self.srv = Quiet(('127.0.0.1', 0), H)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(d + '/c', d + '/k')
+        self.srv.socket = ctx.wrap_socket(self.srv.socket, server_side=True)
+        self.fp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(open(d + '/c').read())).hexdigest()
+        self.url = 'https://127.0.0.1:%d/ubus' % self.srv.server_port
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def xml(self, uuid, name=None):
+        return '<ap uuid="%s"><name>%s</name><url>%s</url><secret>%s</secret><fingerprint>%s</fingerprint></ap>' % (uuid, name or self.host, self.url, self.key, self.fp)
+
+    # ------------------------------------------------------------ the bus
+    def answer(self, q):
+        sid, obj, method, args = q['params']
+        ok = lambda d: {'jsonrpc': '2.0', 'id': 1, 'result': [0, d]}
+        denied = {'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32002, 'message': 'Access denied'}}
+        if obj == 'session' and method == 'login':
+            if args.get('password') != self.key:
+                return {'jsonrpc': '2.0', 'id': 1, 'result': [6]}
+            s = secrets.token_hex(16)
+            self.sessions[s] = self.manage
+            return ok({'ubus_rpc_session': s, 'timeout': 300})
+        if sid not in self.sessions or method not in ('status', 'names') and not self.sessions[sid]:
+            return denied
+        with self.lock:
+            self.calls.append((method, copy.deepcopy(args)))
+            if self.hook:
+                d = self.hook(method, args)
+                if d is not None:
+                    return ok(d)
+            return ok(getattr(self, ('iw_' if obj == 'iwinfo' else 'do_') + method)(args))
+
+    def air(self):
+        if time.time() < self.off_until:
+            return []
+        out = []
+        for i, r in enumerate(self.radios):
+            ch = int(r['channel']) if r['channel'].isdigit() else {'2.4': 1, '5': 36, '6': 5}[r['band']]
+            if r['band'] == '5' and 52 <= ch <= 144 and time.time() < self.off_until + self.cac:
+                continue
+            for j, n in enumerate(x for x in self.nets if x['radio'] == r['id'] and x['on'] and r['on'] and ch not in self.broken):
+                out.append({'dev': 'phy%d-ap%d' % (i, j), 'ssid': n['ssid'], 'band': r['band'], 'channel': ch, 'busy': 40 + 30 * i, 'up': True, 'wait': 0, 'clients': 0})
+        return out
+
+    def do_status(self, a):
+        self.seen.append(time.time())
+        air = self.air()
+        sta = []
+        for s in self.stations:                 # [mac, network name, band, signal, kbit/s down, up]
+            dev = [r for r in air if r['ssid'] == s[1] and r['band'] == s[2]]
+            if dev and s[0] not in self.bans:
+                dev[0]['clients'] += 1
+                sta.append([s[0], dev[0]['dev'], s[3], s[5], s[4], int(time.time() * 1000) % 10 ** 9, 5])
+        return {'v': 1, 'api': self.api, 'manage': self.manage, 'uniwrt': self.uniwrt, 'host': self.host, 'model': 'AP 3000', 'os': 'OpenWrt 25.12.4', 'uptime': 93784, 'load': 0.2,
+                'memory': [512000000, 300000000], 'ap': True, 'mac': self.mac, 'macs': [self.mac], 'radios': air, 'stations': sta, 'wired': self.wired, 'names_sig': ''}
+
+    def do_names(self, a):
+        return {'v': 1, 'ok': True, 'kept': len(a['names'])}
+
+    def rev(self):
+        return hashlib.sha256(json.dumps([self.radios, self.nets]).encode()).hexdigest()[:16]
+
+    def do_wifi(self, a):
+        self.timer()
+        return {'v': 1, 'radios': copy.deepcopy(self.radios), 'nets': [dict({k: v for k, v in n.items() if k != 'key'}, has_key=bool(n['key'])) for n in self.nets], 'others': 0,
+                'lans': ['lan', 'guest'], 'features': {'sae': True, 'owe': True}, 'rev': self.rev(), 'pending': {'token': self.undo[0], 'left': 80} if self.undo else None, 'undone': self.undone}
+
+    def timer(self):
+        if self.undo and time.time() > self.undo[2]:
+            self.back()
+
+    def back(self):
+        self.undone, (self.radios, self.nets) = self.undo[0], self.undo[1]
+        self.undo, self.off_until = None, time.time() + self.restart
+
+    def do_wifi_set(self, a):
+        if self.undo:
+            return {'v': 1, 'error': 'busy'}
+        if a.get('rev') != self.rev():
+            return {'v': 1, 'error': 'changed'}
+        radios, nets = copy.deepcopy(self.radios), copy.deepcopy(self.nets)
+        for i, op in enumerate(a['ops']):
+            if op.get('key') is not None and not re.match(r'^[ -~]{8,63}$', op['key']):
+                return {'v': 1, 'error': 'key', 'at': i}
+            if op['op'] == 'radio':
+                r = [x for x in radios if x['id'] == op['id']][0]
+                r.update({k: v for k, v in op.items() if k not in ('op', 'id')})
+                r['channel'] = str(r['channel'])
+                r['power'] = None if r['power'] == 'auto' else r['power']
+            elif op['op'] == 'del':
+                nets = [n for n in nets if n['id'] != op['id']]
+            else:
+                if op['op'] == 'add':
+                    n = net('unisense%d' % (1 + max([int(x['id'][8:]) for x in nets if x['id'].startswith('unisense')] or [0])), op['radio'], '', key='')
+                    nets.append(n)
+                else:
+                    n = [x for x in nets if x['id'] == op['id']][0]
+                n.update({k: v for k, v in op.items() if k not in ('op', 'id')})
+                if n['security'] in ('open', 'owe'):
+                    n['key'] = ''
+                if op.get('on') is True or op['op'] == 'add':
+                    [x for x in radios if x['id'] == n['radio']][0]['on'] = True
+        secs = min(max(a.get('secs') or 90, 90), 900)
+        self.undo = (secrets.token_hex(8), (self.radios, self.nets), time.time() + secs)
+        self.radios, self.nets, self.off_until = radios, nets, time.time() + 1 + self.restart
+        self.bans = []
+        return {'v': 1, 'ok': True, 'token': self.undo[0], 'undo': secs}
+
+    def do_wifi_keep(self, a):
+        self.timer()
+        if not self.undo or a['token'] != self.undo[0]:
+            return {'v': 1, 'error': 'undone'}
+        self.undo = None
+        return {'v': 1, 'ok': True, 'rev': self.rev()}
+
+    def do_wifi_undo(self, a):
+        if not self.undo or a['token'] != self.undo[0]:
+            return {'v': 1, 'error': 'undone'}
+        self.back()
+        return {'v': 1, 'ok': True}
+
+    def do_wifi_key(self, a):
+        n = [x for x in self.nets if x['id'] == a['id']]
+        return {'v': 1, 'key': n[0]['key']} if n else {'v': 1, 'error': 'gone'}
+
+    def do_block(self, a):
+        self.bans = list(a['macs'])
+        return {'v': 1, 'ok': True, 'on': 2, 'blocked': len(self.bans)}
+
+    def do_kick(self, a):
+        return {'v': 1, 'ok': True}
+
+    def do_reboot(self, a):
+        return {'v': 1, 'ok': True}
+
+    # ------------------------------------------------------------ iwinfo
+    def of(self, a):
+        return [r for r in self.radios if r['id'] == a['device']][0]
+
+    def iw_info(self, a):
+        return {'htmodes': WIDTHS[self.of(a)['band']], 'country': 'AU'}
+
+    def iw_freqlist(self, a):
+        return {'results': [{'channel': c, 'mhz': m, 'restricted': False} for c, m in CHANNELS[self.of(a)['band']]]}
+
+    def iw_txpowerlist(self, a):
+        return {'results': [{'dbm': d, 'mw': 1} for d in range(0, 24)]}
+
+    def iw_scan(self, a):
+        return {'results': [dict(x, signal=x['signal'] + (1 << 32)) for x in self.scan if any(m == x['mhz'] for _, m in CHANNELS[self.of(a)['band']])]}

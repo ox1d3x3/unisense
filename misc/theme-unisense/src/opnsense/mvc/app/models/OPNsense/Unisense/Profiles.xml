@@ -1,6 +1,6 @@
 <model>
     <mount>//OPNsense/unisense/profiles</mount>
-    <version>1.1.0</version>
+    <version>1.2.0</version>
     <description>UniSense device profiles, new-device alerts and notifications</description>
     <items>
         <profiles>
@@ -23,6 +23,11 @@
                     <Default>0</Default>
                     <Required>Y</Required>
                 </bedtime>
+                <!-- during bedtime these devices are kept off the Wi-Fi too -->
+                <wifi_off type="BooleanField">
+                    <Default>0</Default>
+                    <Required>Y</Required>
+                </wifi_off>
                 <wd_from type="TextField"><Default>21:00</Default><Mask>/^([01][0-9]|2[0-3]):[0-5][0-9]$/</Mask><ValidationMessage>Use a time like 21:30.</ValidationMessage></wd_from>
                 <wd_to type="TextField"><Default>06:30</Default><Mask>/^([01][0-9]|2[0-3]):[0-5][0-9]$/</Mask><ValidationMessage>Use a time like 06:30.</ValidationMessage></wd_to>
                 <we_from type="TextField"><Default>22:30</Default><Mask>/^([01][0-9]|2[0-3]):[0-5][0-9]$/</Mask><ValidationMessage>Use a time like 22:30.</ValidationMessage></we_from>
@@ -98,6 +103,8 @@
         <ev_alerts type="BooleanField"><Default>1</Default><Required>Y</Required></ev_alerts>
         <ev_requests type="BooleanField"><Default>1</Default><Required>Y</Required></ev_requests>
         <ev_devices type="BooleanField"><Default>1</Default><Required>Y</Required></ev_devices>
+        <!-- an access point stopped answering, or is back -->
+        <ev_wifi type="BooleanField"><Default>1</Default><Required>Y</Required></ev_wifi>
         <!-- the weekly report: on the chosen day at 08:00 (sent only once ntfy or email is set up) -->
         <ev_weekly type="BooleanField"><Default>1</Default><Required>Y</Required></ev_weekly>
         <weekly_day type="OptionField">
