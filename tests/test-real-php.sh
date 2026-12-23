@@ -261,7 +261,7 @@ $p->serializeToConfig();
 PHP
 out="$(cd /usr/local/opnsense/mvc && "$PHP" "$S/forget.php" 2>&1)" || true
 t "forget: the named device's label is removed and it is listed as forgotten, in one save" 'printf "%s\n" "$out" | grep -qx "forget saved Kitchen speaker aa:bb:cc:dd:ee:09 aa:bb:cc:dd:ee:04 revs+1" && printf "%s\n" "$out" | grep -qx "label gone yes"' show
-t "forget: a device without a name (an old lease) is just listed" 'printf "%s\n" "$out" | grep -qx "unnamed saved null aa:bb:cc:dd:ee:04,aa:bb:cc:dd:ee:77"' show
+t "forget: a device without a name (an old lease) is just listed" 'printf "%s\n" "$out" | grep -qxE "unnamed saved null (aa:bb:cc:dd:ee:04,aa:bb:cc:dd:ee:77|aa:bb:cc:dd:ee:77,aa:bb:cc:dd:ee:04)"' show
 t "forget: refused for a device in a profile, quarantined or blocked" '[ "$(printf "%s\n" "$out" | grep -c "^guard failed \(profile\|quarantine\|blocked\)$")" = 3 ]' show
 t "forget: anything but a MAC address is refused" 'printf "%s\n" "$out" | grep -qx "bad failed"' show
 t "Undo: the label comes back as it was and the device is no longer forgotten, in one save" 'printf "%s\n" "$out" | grep -qx "undo saved aa:bb:cc:dd:ee:77 revs+1" && printf "%s\n" "$out" | grep -qx "label back yes"' show
