@@ -4,9 +4,9 @@
 
     update.py status      what is installed, the newest release, whether an update
                           is running and how the last one went; checks GitHub when
-                          the last check is older than a day
+                          the last check is older than six hours
     update.py check       check GitHub now
-    update.py auto on|off check GitHub by itself (once a day) or only when asked
+    update.py auto on|off check GitHub by itself (four times a day) or only when asked
     update.py run X.Y.Z   start updating to release X.Y.Z in the background
     update.py apply X.Y.Z (the background job) download that release's installer,
                           check it against the release's SHA256SUMS and run it:
@@ -74,7 +74,13 @@ def load(path=STATE):
     try:
         with open(path) as f:
             d = json.load(f)
-        return d if isinstance(d, dict) else {}
+        if not isinstance(d, dict):
+            return {}
+        if not isinstance(d.get('checked') or 0, (int, float)):
+            d.pop('checked')
+        if not isinstance(d.get('last') or {}, dict):
+            d.pop('last')
+        return d
     except (OSError, ValueError):
         return {}
 

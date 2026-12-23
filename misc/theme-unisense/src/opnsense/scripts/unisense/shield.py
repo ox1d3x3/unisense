@@ -174,8 +174,16 @@ def out(obj):
     return 0
 
 
+STATE_SHAPE = {'ack': 0, 'alerts': [], 'allows': {}, 'countries': [], 'days': {'*': {}}, 'devs': {}, 'dismissed': {},
+               'domain_allows': {}, 'errors': [], 'events': [], 'feeds': {'*': {}}, 'hours': {'*': []}, 'limit': 0,
+               'recent': [], 'since': 0, 'tables': {'*': {}}, 'updated': 0, 'log': {}, 'looktry': {}}
+
+
 def load_json(path, default):
-    return tm.load_json(path, default)
+    st = tm.load_json(path, default, STATE_SHAPE if path == STATE_FILE else {'rules': {'*': []}, 'tables': {'*': ''}} if path == EXT_FILE else None)
+    if path == STATE_FILE and not all(isinstance(e, (list, tuple)) and len(e) > 1 for e in st.get('errors') or []):
+        st.pop('errors', None)
+    return st
 
 
 def save_json(path, obj):

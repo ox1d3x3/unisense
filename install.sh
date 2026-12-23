@@ -35,6 +35,7 @@ INDEX="${BASE}/www/index.php"
 CACHE_DIR="${PREFIX}/var/lib/php/tmp"
 CONFIG="${PREFIX}/conf/config.xml"
 PHP="${UNISENSE_PHP:-/usr/local/bin/php}"
+PYTHON="${UNISENSE_PYTHON:-/usr/local/bin/python3}"
 # download locations (overridable only for the installer tests)
 RELEASES="${UNISENSE_RELEASES:-https://github.com/${REPO}/releases}"
 CODELOAD="${UNISENSE_CODELOAD:-https://codeload.github.com/${REPO}/tar.gz}"
@@ -227,6 +228,15 @@ backend_off() {
 		"$PHP" "$SETUPCRON" remove >/dev/null 2>&1 && [ -x "$CONFIGCTL" ] && "$CONFIGCTL" cron restart >/dev/null 2>&1
 	fi
 	[ -x "$CONFIGCTL" ] && "$CONFIGCTL" unisense blockpage stop >/dev/null 2>&1
+	# Privacy with AdGuard Home, Pi-hole or Technitium: take UniSense's clients, groups and services out of it
+	if [ -x "$PYTHON" ] && [ -f "$PRIVACY" ]; then
+		out="$("$PYTHON" "$PRIVACY" leave current 2>/dev/null)" || out=""
+		case "$out" in
+		*'"nothing":true'*|"") ;;
+		*'"ok":true'*) ok "UniSense's profiles and blocked services taken out of your DNS server (your allow and block rules stay)" ;;
+		*) warn "could not reach your DNS server (AdGuard Home, Pi-hole or Technitium); delete the entries named \"UniSense\" there by hand" ;;
+		esac
+	fi
 	# Privacy: take UniSense's Unbound policy, DNS rules and port forwards out
 	if [ -x "$PHP" ] && [ -f "$SETUPPRIVACY" ]; then
 		if out="$("$PHP" "$SETUPPRIVACY" remove 2>&1)"; then

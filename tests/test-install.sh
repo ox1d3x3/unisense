@@ -50,6 +50,10 @@ SHIM
 	printf '#!/bin/sh\necho "$(basename "$0") $*" >> "%s/calls"\n' "$R" > "$W/service"
 	cp "$W/service" "$W/configctl"
 	chmod +x "$W/service" "$W/configctl"
+	# privacy.py leave current: what it would answer
+	printf '#!/bin/sh\necho "python $(basename "$1") $2 $3" >> "%s/calls"\ncat "%s/leave" 2>/dev/null || echo "{\\"ok\\":true,\\"nothing\\":true}"\n' "$R" "$R" > "$W/python"
+	chmod +x "$W/python"
+	export UNISENSE_PYTHON="$W/python"
 	export UNISENSE_PREFIX="$R" UNISENSE_PHP="$W/php" UNISENSE_SERVICE="$W/service" UNISENSE_CONFIGCTL="$W/configctl"
 	B="$R/usr/local/opnsense"
 }
@@ -123,6 +127,15 @@ t "IP databases removed" '[ ! -e "$R/var/db/unisense" ]'
 t "firmware-update hooks removed" '[ ! -e "$R/usr/local/etc/rc.syshook.d/update/50-unisense" ] && [ ! -e "$R/usr/local/etc/rc.syshook.d/start/50-unisense" ]'
 t "self-check is a no-op once removed" 'sh "$W/heal-copy.sh"' 
 t "uninstall twice is harmless" 'sh install.sh --uninstall --yes >/dev/null'
+sh install.sh --local . >/dev/null
+echo '{"ok":true,"left":"pihole"}' > "$R/leave"
+: > "$R/calls"
+out="$(sh install.sh --uninstall --yes 2>&1)"
+t "UniSense's entries are taken out of AdGuard Home, Pi-hole or Technitium too" 'grep -q "python privacy.py leave current" "$R/calls" && printf "%s" "$out" | grep -q "taken out of your DNS server"'
+sh install.sh --local . >/dev/null
+echo '{"ok":false,"error":"Cannot reach"}' > "$R/leave"
+out="$(sh install.sh --uninstall --yes 2>&1)"
+t "…a DNS server that can't be reached: said so, the uninstall goes on" 'printf "%s" "$out" | grep -q "could not reach your DNS server" && [ ! -e "$B/www/themes/unisense" ]'
 rm -rf "$W"
 
 echo "release archive"

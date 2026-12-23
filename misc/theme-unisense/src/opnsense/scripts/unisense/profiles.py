@@ -96,9 +96,13 @@ class Locked:
         self.f.close()
 
 
+STATE_SHAPE = {'devices': {'*': {}}, 'known': {}, 'new': [], 'learned': 0, 'strict': {'*': {}}, 'strict_at': 0, 'strict_failed': 0,
+               'cursor': {}, 'queue': {}, 'sent': {}, 'weekly_at': 0, 'weekly_sent': 0, 'weekly_try': 0, 'agh_failed': 0,
+               'ext_profiles': '', 'ext_url': '', 'table': [], 'blocked_table': []}
+
+
 def load_state():
-    st = tm.load_json(STATE_FILE, {})
-    return st if isinstance(st, dict) else {}
+    return tm.load_json(STATE_FILE, {}, STATE_SHAPE)
 
 
 def save_state(st):

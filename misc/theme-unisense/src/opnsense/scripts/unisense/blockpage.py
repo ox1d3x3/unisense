@@ -70,6 +70,10 @@ PRIVACY_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'privacy.p
 HOST_RE = re.compile(r'^(?=.{1,253}$)[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*$')
 BODY_MAX = 4096
 CERTS_MAX = 2000
+CONNS_MAX = 128            # connections at once, and per device: one device can't keep the page from the others
+CONNS_EACH = 32
+CONN_SECONDS = 30          # a connection that takes longer is closed (a slow drip of bytes would hold it forever)
+LOOKUPS_MAX = 4
 RUN_AS = os.environ.get('UNISENSE_BLOCKPAGE_USER', 'www')
 
 PAGE = '''<!DOCTYPE html>
@@ -115,6 +119,7 @@ def load_conf():
 
 # ------------------------------------------------------------------ reasons
 _why_cache = {}
+_why_slots = threading.BoundedSemaphore(LOOKUPS_MAX)
 _blocks = {'mtime': None, 'set': set()}
 _state = {}
 
@@ -201,6 +206,8 @@ def why(host, client):
         reason = 'the network admin blocked it'
         _why_cache[key] = (time.time(), reason)
         return reason
+    if not _why_slots.acquire(timeout=2):
+        return reason                    # busy: the plain answer, not remembered
     try:
         r = subprocess.run([sys.executable, PRIVACY_PY, 'why', host, client],
                            capture_output=True, text=True, timeout=4)
@@ -209,6 +216,8 @@ def why(host, client):
             reason = 'it is on the %s list' % d['list'] if d['list'] != 'Your blocks' else 'the network admin blocked it'
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
+    finally:
+        _why_slots.release()
     if len(_why_cache) > 500:
         _why_cache.clear()
     _why_cache[key] = (time.time(), reason)
@@ -321,6 +330,18 @@ class Handler(BaseHTTPRequestHandler):
             return dest == 'document'
         return 'text/html' in (self.headers.get('Accept') or '')
 
+    def from_elsewhere(self):
+        """a form another website posted here through a visitor's browser (ours always names its own origin)"""
+        if (self.headers.get('Sec-Fetch-Site') or '').lower() == 'cross-site':
+            return True
+        origin = self.headers.get('Origin')
+        if origin is None:
+            return False
+        try:
+            return (urllib.parse.urlsplit(origin.strip().lower()).hostname or '') != self.host()
+        except ValueError:
+            return True
+
     def do_HEAD(self):
         self.send(204)
 
@@ -341,6 +362,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if urllib.parse.urlsplit(self.path).path != '/request':
             return self.send(404, page('Not found', '<h1>Not found</h1>'))
+        if self.from_elsewhere():
+            return self.send(403, form_page(msg='Please send the request from this page.'))
         try:
             n = int(self.headers.get('Content-Length') or 0)
         except ValueError:
@@ -365,6 +388,43 @@ class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 64
+
+    def __init__(self, *a, **kw):
+        self.active = {}                 # socket -> (since, address)
+        self.active_lock = threading.Lock()
+        super().__init__(*a, **kw)
+
+    def process_request(self, request, client_address):
+        ip = client_address[0]
+        with self.active_lock:
+            full = len(self.active) >= CONNS_MAX or sum(1 for _, a in self.active.values() if a == ip) >= CONNS_EACH
+            if not full:
+                self.active[request] = (time.monotonic(), ip)
+        if full:
+            return self.shutdown_request(request)
+        try:
+            super().process_request(request, client_address)
+        except RuntimeError:             # no thread to be had
+            self.shutdown_request(request)
+
+    def shutdown_request(self, request):
+        with self.active_lock:
+            self.active.pop(request, None)
+        super().shutdown_request(request)
+
+    def service_actions(self):
+        """twice a second: close what has been open too long"""
+        now = time.monotonic()
+        with self.active_lock:
+            late = [r for r, (t, _) in self.active.items() if now - t > CONN_SECONDS]
+        for r in late:
+            try:
+                socket.socket.shutdown(r, socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def handle_error(self, request, client_address):
+        pass                             # a connection that went away: nothing to report
 
 
 # ------------------------------------------------------------------ HTTPS
@@ -424,7 +484,7 @@ class CertStore:
             f.write('subjectAltName=DNS:%s\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature\n'
                     'extendedKeyUsage=serverAuth\n' % host)
         try:
-            subprocess.run([OPENSSL, 'req', '-new', '-key', self.key, '-subj', '/CN=' + host, '-out', tmp + '.csr'],
+            subprocess.run([OPENSSL, 'req', '-new', '-key', self.key, '-subj', '/CN=' + (host if len(host) <= 64 else 'UniSense block page'), '-out', tmp + '.csr'],
                            check=True, capture_output=True, timeout=15)
             crt = subprocess.run([OPENSSL, 'x509', '-req', '-days', '397', '-in', tmp + '.csr', '-CA', self.ca_crt,
                                   '-CAkey', '/dev/stdin', '-set_serial', str(int.from_bytes(os.urandom(8), 'big')),

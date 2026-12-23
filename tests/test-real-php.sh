@@ -1048,6 +1048,40 @@ t "1.43: the leave runs outside the config lock, while the old settings are stil
 t "1.43: settings that would be refused: nothing is left (the leave waits for valid settings)" 'printf "%s" "$out" | grep -q "^td-invalid failed not"' show
 t "1.43: Technitium: saved, synced, its address is the DNS server; an allow for one device is accepted and synced" 'printf "%s" "$out" | grep -q "^td-dev-allow saved synced" && printf "%s" "$out" | grep -q "^td-dns 192.168.1.20"' show
 
+cat > "$S/papi3.php" <<'PHP'
+<?php
+ini_set('display_errors', 'stderr');
+require_once('script/load_phalcon.php');
+$c = new \OPNsense\Unisense\Api\PrivacyController();
+$change = new ReflectionMethod($c, 'change');
+$change->setAccessible(true);
+/* 1.44: the save fails after the old server was cleaned: its entries are put back */
+$change->invoke($c, function ($s) { $s['provider'] = 'pihole'; $s['agh_url'] = 'http://192.168.1.10'; return $s; }, 't');
+$calls = 0;
+$r = $change->invoke($c, function ($s) use (&$calls) {
+    if (++$calls > 1) { throw new \Exception('disk full'); }
+    $s['provider'] = 'unbound';
+    return $s;
+}, 't');
+echo 'save-failed ', $r['result'], ' still ', (string)(new \OPNsense\Unisense\Privacy())->provider, "\n";
+$change->invoke($c, function ($s) { $s['provider'] = 'unbound'; return $s; }, 't');
+/* the block page's address: not on one of your own networks */
+$ifs = \OPNsense\Core\Config::getInstance()->object()->interfaces;
+$lan = null;
+foreach ($ifs->children() as $k => $if) { if (ip2long((string)$if->ipaddr) !== false && (string)$k !== 'lo0') { $lan = (string)$if->ipaddr; break; } }
+$near = long2ip(ip2long($lan) ^ 1);
+$r = $change->invoke($c, function ($s) use ($near) { $s['bp_address'] = $near; return $s; }, 't');
+echo 'bp-own ', $r['result'], ' ', isset($r['validations']['privacy.bp_address']) ? 'said' : 'not', "\n";
+$r = $change->invoke($c, function ($s) { $s['bp_address'] = '198.18.0.81'; return $s; }, 't');
+echo 'bp-free ', $r['result'], "\n";
+$change->invoke($c, function ($s) { $s['bp_address'] = '198.18.0.80'; return $s; }, 't');
+PHP
+: > "$S/configd.log"
+out="$("$PHP" "$S/papi3.php" 2>>"$S/priv.err")" || true
+got="$(grep -oE "unisense privacy (leave|sync)" "$S/configd.log" | sed "s/.* //" | tr "\n" " ")"
+t "1.44: a save that fails after the old server was cleaned: still that server, its entries put back" 'printf "%s" "$out" | grep -q "^save-failed failed still pihole" && [ "$got" = "sync leave sync leave " ]' show
+t "1.44: the block page address may not be on one of your own networks" 'printf "%s" "$out" | grep -q "^bp-own failed said" && printf "%s" "$out" | grep -q "^bp-free saved"' show
+
 echo "Privacy query log: why and the live view (real controller)"
 cat > "$S/qlog.php" <<'PHP'
 <?php

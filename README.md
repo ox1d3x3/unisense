@@ -406,6 +406,7 @@ What is open to the whole Internet (port forwards, WAN pass rules) is shown but 
 - **A device in two profiles** with AdGuard Home, Pi-hole or Technitium goes with the first one (they keep an address in one client only); the system log says so. A client of your own for that device, by its address or (with Pi-hole or AdGuard Home) its MAC, keeps it.
 - **With Pi-hole**, each profile that blocks services becomes a group named **UniSense profile: …** with its blocked services, and its devices become clients in that group (and in Pi-hole's default group, so your lists still apply).
 - **With Technitium**, each profile becomes a group in its Advanced Blocking app (see Privacy below); without that app, the system log says profiles need it.
+- **HTTPS to AdGuard Home, Pi-hole or Technitium:** a certificate your firewall trusts is checked as usual. A self-signed one is remembered the first time, and from then on UniSense sends nothing (no password, no token) to a server that shows another one. If you replaced the certificate yourself, press *Save and connect* again.
 - **A new address** for AdGuard Home, Pi-hole or Technitium: UniSense takes its entries out of the old server first (if it can reach it), then sets up the new one.
 
 Devices on your own networks are followed by their MAC address (ARP and NDP, every minute), so a new IP address changes nothing; DHCP reservations are not needed. The block page knows these devices too, so it never tells them a site is unblocked when only their profile blocks it. A paused device stays on the Wi-Fi and can still reach the firewall itself (DNS, the block page), but nothing else, and its open connections are ended. This is one more floating rule, **UniSense: paused devices (no Internet)**, using the `unisense_paused` table.
@@ -511,7 +512,7 @@ Each browser keeps its own choice. To reset it, choose **System** and **Blue**, 
 fetch -o - https://raw.githubusercontent.com/ox1d3x3/unisense/main/install.sh | sh -s -- --uninstall
 ```
 
-The GUI is switched back to the default **opnsense** theme first, then the Shield rules and aliases, every UniSense file, the IP databases and the scheduled jobs are removed. Device names stay in the configuration, so a reinstall picks them up again.
+The GUI is switched back to the default **opnsense** theme first, then the Shield rules and aliases, every UniSense file, the IP databases and the scheduled jobs are removed. If Privacy uses AdGuard Home, Pi-hole or Technitium, UniSense's profiles, groups and blocked services are taken out of that server too (your Allow and Block rules stay there). Device names stay in the configuration, so a reinstall picks them up again.
 
 ---
 

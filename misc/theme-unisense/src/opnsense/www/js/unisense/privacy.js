@@ -821,6 +821,10 @@
         if (s.provider === 'unbound' && S.info && S.info.safesearch_core && !s.safesearch) {
             html += '<p class="upv-note">Safe Search is already on in Unbound\'s own settings.</p>';
         }
+        if (s.provider === 'unbound' && on.indexOf('youtube') !== -1 && (s.safesearch || (S.info && S.info.safesearch_core))) {
+            html += '<p class="upv-note">Safe Search answers www.youtube.com itself (with its family-safe version), so the YouTube website still opens. ' +
+                'Switch Safe Search off to block YouTube completely.</p>';
+        }
         html += SVC_GROUPS.map(function (g) {
             var items = catalog.filter(function (x) {
                 return x.group === g[0];

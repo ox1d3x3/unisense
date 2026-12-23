@@ -243,6 +243,13 @@ class PrivacyController extends ApiControllerBase
                 $left = is_array($left) ? $left + ['left' => $oldp] : ['ok' => false, 'error' => 'no answer', 'left' => $oldp];
             }
         }
+        /* not saved after all: the old server is still in use, so put its entries back */
+        $failed = function ($res) use (&$left) {
+            if ($left !== null && !empty($left['ok'])) {
+                $this->runJson('unisense privacy sync', ['-', 'keep'], 60);
+            }
+            return $res;
+        };
         $cnf = Config::getInstance();
         $cnf->lock();
         try {
@@ -255,18 +262,27 @@ class PrivacyController extends ApiControllerBase
             foreach ($mdl->performValidation() as $msg) {
                 $validations['privacy.' . $msg->getField()] = $msg->getMessage();
             }
+            if (!count($validations) && (string)$mdl->bp_address !== (string)$old['bp_address']) {
+                $net = $mdl->ownNetwork((string)$mdl->bp_address);
+                if ($net !== null) {
+                    $validations['privacy.bp_address'] = sprintf(
+                        'Use an address that is not on any of your networks: this one is on %s.',
+                        $net
+                    );
+                }
+            }
             if (count($validations)) {
                 $cnf->unlock();
-                return ['result' => 'failed', 'validations' => $validations];
+                return $failed(['result' => 'failed', 'validations' => $validations]);
             }
             $res = $mdl->syncAndSave(false, $description);
             $cnf->unlock();
         } catch (\Throwable $e) {
             $cnf->unlock();
-            return ['result' => 'failed', 'error' => $e->getMessage()];
+            return $failed(['result' => 'failed', 'error' => $e->getMessage()]);
         }
         if (count($res['errors'])) {
-            return ['result' => 'failed', 'error' => implode('; ', $res['errors'])];
+            return $failed(['result' => 'failed', 'error' => implode('; ', $res['errors'])]);
         }
         $applied = array_keys(array_filter($res, function ($v, $k) {
             return $k !== 'errors' && $v;
@@ -348,6 +364,10 @@ class PrivacyController extends ApiControllerBase
         $in = $this->input('privacy');
         if (!is_array($in)) {
             return ['result' => 'failed', 'error' => 'nothing to save'];
+        }
+        if (array_key_exists('agh_url', $in)) {
+            /* "Save and connect": the certificate that server shows now is the one to remember */
+            $this->runJson('unisense privacy retrust', [], 10);
         }
         return $this->change(function ($s) use ($in) {
             foreach (self::FIELDS as $f) {

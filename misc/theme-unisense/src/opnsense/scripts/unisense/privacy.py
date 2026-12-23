@@ -17,7 +17,8 @@
     privacy.py profiles < JSON      AdGuard Home: a persistent client per profile (blocked services, stricter browsing);
                                     Pi-hole: a group per profile (blocked services, its allows);
                                     Technitium: a group per profile in its Advanced Blocking app
-    privacy.py leave PROVIDER       take UniSense's entries out of AdGuard Home, Pi-hole or Technitium
+    privacy.py leave PROVIDER       take UniSense's entries out of AdGuard Home, Pi-hole or Technitium (current: the one in use)
+    privacy.py retrust              forget the remembered certificate of that server (see tlspin.py)
 
     One shape for every provider, so the page does not care which one runs:
       - built in: OPNsense's own Unbound statistics (scripts/unbound/stats.py,
@@ -31,11 +32,11 @@
 """
 import base64
 import fcntl
+import io
 import ipaddress
 import json
 import os
 import re
-import ssl
 import subprocess
 import sys
 import time
@@ -43,6 +44,8 @@ import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 import zlib
+
+import tlspin
 
 CONFIG_XML = os.environ.get('UNISENSE_CONFIG_XML', '/conf/config.xml')
 STATS = os.environ.get('UNISENSE_UNBOUND_STATS', '/usr/local/opnsense/scripts/unbound/stats.py')
@@ -58,6 +61,10 @@ INDEX_SHARDS = 256                 # Why? reads 1-5 small files instead of every
 USED_FOR = 86400                   # the minute tick keeps the index current for a day after the last Why?
 CLIENTS_CACHE = os.environ.get('UNISENSE_DNS_CLIENTS', '/var/db/unisense/privacy/clients.json')
 PROFILES_STATE = os.environ.get('UNISENSE_PROFILES_STATE', '/var/db/unisense/profiles/state.json')
+EXT_LOCK = os.environ.get('UNISENSE_EXT_LOCK', os.path.join(os.path.dirname(CLIENTS_CACHE), 'ext.lock'))
+EXT_LEFT = os.environ.get('UNISENSE_EXT_LEFT', os.path.join(os.path.dirname(CLIENTS_CACHE), 'ext-left.json'))
+EXT_WAIT = 25                      # the page waits 30 seconds for an answer
+LEFT_FOR = 120
 CLIENTS_TTL = 300                  # per-device counts: at most one database query every 5 minutes
 
 # same list as models/OPNsense/Unisense/Privacy.php (a test keeps them equal)
@@ -647,14 +654,8 @@ class AGH:
             req.add_header('Content-Type', 'application/json')
         if self.auth:
             req.add_header('Authorization', self.auth)
-        ctx = None
-        if self.base.startswith('https'):
-            # usually a self-signed certificate on the LAN
-            ctx = ssl.create_default_context()
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
         try:
-            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            with tlspin.urlopen(req, timeout=timeout) as resp:
                 data = resp.read().decode('utf-8', 'replace')
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
@@ -1140,6 +1141,61 @@ def TD():
 EXT = {'adguard': 'AdGuard Home', 'pihole': 'Pi-hole', 'technitium': 'Technitium'}
 
 
+class Busy(IOError):
+    pass
+
+
+class ExtLock:
+    """one change at a time on the DNS server elsewhere: the page's and the every-minute check's"""
+    def __enter__(self):
+        os.makedirs(os.path.dirname(EXT_LOCK), exist_ok=True)
+        self.fh = open(EXT_LOCK, 'a')
+        end = time.time() + EXT_WAIT
+        while True:
+            try:
+                fcntl.flock(self.fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except OSError:
+                if time.time() > end:
+                    self.fh.close()
+                    raise Busy('another change is still being sent to that server: try again in a minute')
+                time.sleep(0.1)
+
+    def __exit__(self, *a):
+        self.fh.close()
+
+
+def leaving(cfg, prov=None):
+    """Privacy is moving off this server: note it, so the every-minute check does not put the profiles
+    back between the clean-up and the save. leaving(cfg) asks; a sync for that server ends it"""
+    if prov:
+        with open(EXT_LEFT + '.tmp', 'w') as f:
+            json.dump({'provider': prov, 'url': cfg['url'], 't': time.time()}, f)
+        os.replace(EXT_LEFT + '.tmp', EXT_LEFT)
+        return True
+    try:
+        with open(EXT_LEFT) as f:
+            d = json.load(f)
+        return d.get('provider') == cfg['provider'] and d.get('url') == cfg['url'] and abs(time.time() - d.get('t', 0)) < LEFT_FOR
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+
+
+def leave(cfg, left):
+    """take UniSense's entries out of the server at the saved address"""
+    if not cfg['url']:
+        return {'ok': True, 'left': left, 'nothing': True}
+    leaving(cfg, left)
+    if left == 'pihole':
+        res = PH().apply(cfg, {}, remove=True)
+    elif left == 'technitium':
+        res = TD().apply(cfg, {}, remove=True)
+    else:
+        res = agh_profiles(cfg, {}, remove=True)
+    leaving(cfg, left)
+    return dict(res, left=left)
+
+
 def pihole_cmd(cmd, argv, cfg, ph=None):
     """Pi-hole and Technitium: the same commands as for AdGuard Home"""
     ph = ph or PH()
@@ -1177,6 +1233,18 @@ def main(argv):
     if cmd == 'dnsbl-index':
         return out({'ok': True, 'built': build_index(len(argv) > 2 and argv[2] == 'force')})
     cfg = settings()
+    if cmd in ('rule', 'sync', 'resync', 'profiles', 'leave', 'gaming') and (cfg['provider'] in EXT or cmd == 'leave'):
+        if cmd == 'profiles':
+            sys.stdin = io.StringIO(sys.stdin.read())       # all of it before the lock, not while holding it
+        try:
+            with ExtLock():
+                return command(cmd, argv, cfg)
+        except Busy as e:
+            return out({'ok': False, 'error': str(e)})
+    return command(cmd, argv, cfg)
+
+
+def command(cmd, argv, cfg):
     prov = cfg['provider']
     try:
         if cmd == 'summary':
@@ -1227,16 +1295,22 @@ def main(argv):
         if cmd == 'leave':
             # Privacy is moving off AdGuard Home or Pi-hole (the page runs this before the new settings are
             # saved, so the address is still that server's): take out what UniSense put there
+            # ("current": whichever is in use, for the uninstaller)
             left = argv[2] if len(argv) > 2 else ''
+            if left == 'current':
+                if prov not in EXT:
+                    return out({'ok': True, 'nothing': True})
+                left = prov
             if left not in EXT:
                 return out({'ok': False, 'error': 'leave adguard, pihole or technitium'})
-            if not cfg['url']:
-                return out({'ok': True, 'left': left, 'nothing': True})
-            if left == 'pihole':
-                return out(dict(PH().apply(cfg, {}, remove=True), left=left))
-            if left == 'technitium':
-                return out(dict(TD().apply(cfg, {}, remove=True), left=left))
-            return out(dict(agh_profiles(cfg, {}, remove=True), left=left))
+            return out(leave(cfg, left))
+        if cmd == 'retrust':
+            tlspin.forget()
+            return out({'ok': True})
+        if cmd == 'profiles' and leaving(cfg):
+            return out({'ok': False, 'error': 'Privacy is moving off this server'})
+        if cmd in ('sync', 'resync', 'rule') and prov in EXT and os.path.exists(EXT_LEFT):
+            os.unlink(EXT_LEFT)
         if prov == 'pihole':
             return pihole_cmd(cmd, argv, cfg)
         if prov == 'technitium':

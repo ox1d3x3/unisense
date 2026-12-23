@@ -458,17 +458,43 @@ class Locked:
             self.f.close()
 
 
-def load_json(path, default):
+def like(value, model):
+    """is value of the model's kind? 0: a number, '' / [] / {}: that type, {'*': m}: a dict whose
+    values are all like m"""
+    if isinstance(model, (int, float)):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if isinstance(model, dict) and '*' in model:
+        return isinstance(value, dict) and all(like(v, model['*']) for v in value.values())
+    return isinstance(value, type(model))
+
+
+def tidy(d, shape):
+    """drop what is not of its expected kind: a damaged state file then starts over with that part
+    instead of stopping the job every minute from now on"""
+    for k, model in shape.items():
+        if k in d and not like(d[k], model):
+            log('dropped a damaged part of a state file (%s)' % k)
+            del d[k]
+    return d
+
+
+CACHE_SHAPE = {'ts': 0, 'c': {'*': []}, 'p': {'*': []}, 'd': {'*': []}, 'f': 0, 's': []}
+RATES_SHAPE = {'ts': 0, 'rts': 0, 'c': {'*': []}, 'r': {}, 'm': {}, 'nb': {}, 'nbts': 0}
+
+
+def load_json(path, default, shape=None):
     try:
         with open(path) as f:
             v = json.load(f)
-        return v if isinstance(v, type(default)) else default
+        if not isinstance(v, type(default)):
+            return default
+        return tidy(v, shape) if shape else v
     except (OSError, ValueError):
         return default
 
 
 def load_history():
-    h = load_json(HISTORY_FILE, {})
+    h = load_json(HISTORY_FILE, {}, {'since': 0, 'c': {'*': []}})
     h.setdefault('since', 0)
     h.setdefault('c', {})
     return h
@@ -487,7 +513,7 @@ def snapshot():
     conns = parse_states(read_states(), own)
     look = Lookup()
 
-    prev = load_json(CACHE_FILE, {})
+    prev = load_json(CACHE_FILE, {}, CACHE_SHAPE)
     prev_ts = prev.get('ts', 0)
     prev_c = prev.get('c', {})
     dt = now - prev_ts if prev_ts else 0
@@ -619,7 +645,7 @@ def cmd_rates():
     with Locked():
         now = time.time()
         conns = parse_device_states(read_states(), local_addresses())
-        prev = load_json(RATES_CACHE, {})
+        prev = load_json(RATES_CACHE, {}, RATES_SHAPE)
         dt = now - prev.get('ts', 0) if prev.get('ts') else 0
         last = prev.get('r', {})
         if 0 < dt <= 0.5 and now - prev.get('rts', 0) < 30:
@@ -690,7 +716,7 @@ def neighbours():
 
 
 def load_devices():
-    d = load_json(DEVICES_FILE, {})
+    d = load_json(DEVICES_FILE, {}, {'since': 0, 'm': {'*': {}}})
     if not isinstance(d, dict) or not isinstance(d.get('m'), dict):
         d = {'since': 0, 'm': {}}
     return d
@@ -871,7 +897,7 @@ def cmd_conns(cc):
     own = local_addresses()
     conns = parse_states(read_states(), own)
     look = Lookup()
-    prev = load_json(CACHE_FILE, {})
+    prev = load_json(CACHE_FILE, {}, CACHE_SHAPE)
     prev_c = prev.get('c', {})
     dt = now - prev.get('ts', 0) if prev.get('ts') else 0
     valid = 0.5 < dt < 120
@@ -911,7 +937,7 @@ def cmd_sample():
 def cmd_history():
     """every country seen since the history started, newest data included"""
     h = load_history()
-    cache = load_json(CACHE_FILE, {})
+    cache = load_json(CACHE_FILE, {}, CACHE_SHAPE)
     now = int(time.time())
     merged = {cc: list(e) for cc, e in h['c'].items()}
     for cc, (bin_, bout, nc) in cache.get('p', {}).items():
@@ -939,7 +965,7 @@ def cmd_reset():
     except OSError:
         pass
     with Locked():
-        cache = load_json(CACHE_FILE, {})
+        cache = load_json(CACHE_FILE, {}, CACHE_SHAPE)
         cache['p'] = {}
         cache['f'] = time.time()
         try:

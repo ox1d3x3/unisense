@@ -184,6 +184,37 @@ def run(work):
         post(hp, 'ads.example', {'name': 'A', 'site': 'x%d.com' % i, 'reason': 'r'})
     st, body = post(hp, 'ads.example', {'name': 'A', 'site': 'y.com', 'reason': 'r'})
     t('too many from one device: told to wait', st == 429 and 'later' in body, body[:200])
+    form = 'name=Sam&site=other.example&reason=please'
+    head = {'Content-Type': 'application/x-www-form-urlencoded'}
+    st = [get(hp, 'ads.example', '/request', method='POST', body=form, headers=dict(head, **h))[0] for h in (
+        {'Origin': 'http://evil.example'}, {'Origin': 'null'}, {'Sec-Fetch-Site': 'cross-site'}, {'Origin': 'http://ads.example'})]
+    t('a request another website posts through a visitor\'s browser: refused; the page\'s own form is not', st[:3] == [403] * 3 and st[3] == 429, st)
+
+    print('one device can not tie it up')
+    B.CONNS_EACH, B.CONN_SECONDS = 5, 1
+    held = []
+    for _ in range(9):
+        c = socket.create_connection(('127.0.0.1', hp), timeout=5)
+        c.sendall(b'GET / HTTP/1.1\r\nHost: ads')     # never finishes
+        held.append(c)
+    time.sleep(0.4)
+    dead = 0
+    for c in held[5:]:
+        try:
+            dead += c.recv(10) == b''
+        except OSError:
+            dead += 1
+    t('more connections than one device may have: closed at once', dead == 4, dead)
+    time.sleep(2)
+    gone = 0
+    for c in held[:5]:
+        c.settimeout(2)
+        try:
+            gone += c.recv(10) == b''
+        except OSError:
+            gone += 1
+    t('…and the ones that only sit there: closed after a while, the page answers again', gone == 5 and get(hp, 'ads.example')[0] == 200, gone)
+    B.CONNS_EACH, B.CONN_SECONDS = 32, 30
 
     print('HTTPS')
     ctx = ssl.create_default_context(cafile=str(bp_dir / 'ca.crt'))

@@ -244,7 +244,7 @@ def main():
         try:
             return json.loads(r.stdout)
         except ValueError:
-            return {'raw': r.stdout + r.stderr}
+            return {'raw': r.stdout + r.stderr[-600:]}
 
     def app():
         return json.loads(T.app_config) if T.app_config else {}
@@ -259,6 +259,11 @@ def main():
     T.sessions.clear()                                   # Technitium restarted, or 30 idle minutes
     r = run('test')
     t('a session Technitium dropped (invalid-token): signs in again, once', r.get('ok') and T.logins == 2, (r, T.logins))
+    T.sessions.clear()                                   # …and when the first call is one of its text lists
+    r = run('sync', '-', 'keep')
+    t('…also when a change is the first thing after the restart', r.get('ok') and T.logins == 3, (r, T.logins))
+    T.blocked.clear()
+    run('leave', 'technitium')
     st = os.stat(work / 'session.json')
     t('the kept session is root only (0600)', st.st_mode & 0o777 == 0o600, oct(st.st_mode))
     config(password='wrong')

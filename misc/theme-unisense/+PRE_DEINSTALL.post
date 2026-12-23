@@ -2,6 +2,10 @@
 if [ -x /usr/local/opnsense/scripts/unisense/setup_cron.php ]; then
 	/usr/local/opnsense/scripts/unisense/setup_cron.php remove >/dev/null 2>&1 && configctl cron restart >/dev/null 2>&1
 fi
+# Privacy with AdGuard Home, Pi-hole or Technitium: take UniSense's clients, groups and services out of it
+if [ -x /usr/local/bin/python3 ] && [ -f /usr/local/opnsense/scripts/unisense/privacy.py ]; then
+	/usr/local/bin/python3 /usr/local/opnsense/scripts/unisense/privacy.py leave current >/dev/null 2>&1
+fi
 # Privacy: take UniSense's Unbound policy, DNS rules and port forwards out
 if [ -x /usr/local/opnsense/scripts/unisense/setup_privacy.php ]; then
 	out="$(/usr/local/opnsense/scripts/unisense/setup_privacy.php remove 2>/dev/null)"

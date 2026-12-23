@@ -726,6 +726,31 @@ class Privacy extends BaseModel
         return true;
     }
 
+    /**
+     * the interface whose own network holds this address (the block page needs one that no device can
+     * have: on one of your networks it would clash with a device there), or null
+     */
+    public function ownNetwork($addr)
+    {
+        $ip = ip2long($addr);
+        $ifs = \OPNsense\Core\Config::getInstance()->object()->interfaces;
+        if ($ip === false || empty($ifs)) {
+            return null;
+        }
+        foreach ($ifs->children() as $key => $if) {
+            $own = ip2long((string)$if->ipaddr);
+            $bits = (int)(string)$if->subnet;
+            if ($own === false || $bits < 1 || $bits > 32 || (string)$key === 'lo0') {
+                continue;
+            }
+            $mask = (0xffffffff << (32 - $bits)) & 0xffffffff;
+            if (($ip & $mask) === ($own & $mask)) {
+                return (string)$if->descr !== '' ? (string)$if->descr : strtoupper((string)$key);
+            }
+        }
+        return null;
+    }
+
     /** the DNS server clients should use: the firewall itself, or the AdGuard Home / Pi-hole / Technitium host */
     public function dnsServer()
     {

@@ -19,11 +19,12 @@
 import json
 import os
 import re
-import ssl
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+import tlspin
 
 SESSION = os.environ.get('UNISENSE_PIHOLE_SESSION', '/var/db/unisense/privacy/pihole-session.json')
 TAG = 'UniSense'
@@ -129,13 +130,8 @@ class PiHole:
             req.add_header('Content-Type', 'application/json')
         if auth and self.sid:
             req.add_header('X-FTL-SID', self.sid)
-        ctx = None
-        if self.base.startswith('https'):
-            ctx = ssl.create_default_context()      # usually a self-signed certificate on the LAN
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
         try:
-            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            with tlspin.urlopen(req, timeout=timeout) as resp:
                 data = resp.read().decode('utf-8', 'replace')
         except urllib.error.HTTPError as e:
             try:

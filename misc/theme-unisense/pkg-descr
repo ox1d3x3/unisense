@@ -35,6 +35,18 @@ or email.
 Plugin Changelog
 ================
 
+1.44.0
+
+* A full audit, with every issue it found fixed:
+* Privacy: the certificate of an AdGuard Home, Pi-hole or Technitium on
+  HTTPS is remembered; nothing is sent to a different one
+* Privacy: Technitium signs in again after its server restarted; changes go
+  to a DNS server one at a time; a save that fails puts its entries back
+* Uninstall also takes UniSense's entries out of that DNS server
+* Block page: limits per device, slow connections closed, requests posted
+  by other websites refused; its address may not be on one of your networks
+* Background jobs recover from a damaged state file by themselves
+
 1.43.0
 
 * Privacy: Technitium DNS Server as a fourth provider: dashboard, query log

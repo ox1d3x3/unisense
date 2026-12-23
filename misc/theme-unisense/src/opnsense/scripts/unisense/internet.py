@@ -195,7 +195,14 @@ def load(path=STORE):
     try:
         with open(path) as f:
             d = json.load(f)
-        return d if isinstance(d, dict) else {}
+        if not isinstance(d, dict):
+            return {}
+        # a damaged part is dropped, not tripped over every minute from now on
+        if not isinstance(d.get('m', []), list) or not all(isinstance(r, list) and len(r) >= 9 for r in d.get('m', [])):
+            d.pop('m', None)
+        if not isinstance(d.get('prev', {}), dict):
+            d.pop('prev', None)
+        return d
     except (OSError, ValueError):
         return {}
 

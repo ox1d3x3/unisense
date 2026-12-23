@@ -32,11 +32,12 @@ import ipaddress
 import json
 import os
 import re
-import ssl
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+import tlspin
 
 SESSION = os.environ.get('UNISENSE_TECHNITIUM_SESSION', '/var/db/unisense/privacy/technitium-session.json')
 TECH_STATE = os.environ.get('UNISENSE_TECHNITIUM_STATE', '/var/db/unisense/privacy/technitium.json')
@@ -120,10 +121,10 @@ class Technitium:
             if self.token is None:
                 self._login()
         d = self._raw(path, params, form, timeout=timeout, text=text)
-        if not text and d.get('status') == 'invalid-token':
+        if isinstance(d, dict) and d.get('status') == 'invalid-token':
             self._login()                       # the session ran out or Technitium was restarted
             d = self._raw(path, params, form, timeout=timeout, text=text)
-            if d.get('status') == 'invalid-token':
+            if isinstance(d, dict) and d.get('status') == 'invalid-token':
                 raise IOError('Technitium refused the sign-in (session expired).')
         if text:
             return d
@@ -154,13 +155,8 @@ class Technitium:
         req.add_header('Content-Type', 'application/x-www-form-urlencoded')
         if auth and self.token:
             req.add_header('Authorization', 'Bearer ' + self.token)
-        ctx = None
-        if self.base.startswith('https'):
-            ctx = ssl.create_default_context()      # usually a self-signed certificate on the LAN
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
         try:
-            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            with tlspin.urlopen(req, timeout=timeout) as resp:
                 body = resp.read().decode('utf-8', 'replace')
         except urllib.error.HTTPError as e:
             if e.code == 404:
