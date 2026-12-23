@@ -265,7 +265,7 @@ t('a routine job whose command failed keeps everything (the command and its exit
 # ---- the real tools carry the hook
 print('the UniSense tools')
 for tool in ('shield.py', 'profiles.py', 'privacy.py', 'trafficmap.py', 'internet.py', 'update.py', 'ports.py', 'lists.py',
-             'blockpage.py', 'dnsbl_quick.py', 'dnsclients.py', 'hostnames.py', 'querylog.py'):
+             'blockpage.py', 'dnsbl_quick.py', 'dnsclients.py', 'hostnames.py', 'querylog.py', 'accesspoints.py'):
     src = open(os.path.join(TOOLS, tool)).read()
     t('%s records itself when dev logs are on' % tool, "devlog.watch('%s'" % tool[:-3] in src)
 n = len(records())

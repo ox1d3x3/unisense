@@ -35,6 +35,17 @@ or email.
 Plugin Changelog
 ================
 
+1.45.0
+
+* Network Map: connect OpenWrt access points with a pairing code (UniWRT 2.1
+  or one command on plain OpenWrt). Wi-Fi devices then appear under their
+  access point by themselves, follow when they move, and show network, band,
+  signal and link speed. Access points show their networks, busy channels,
+  model, uptime, load and memory.
+* The access point's own map (UniWRT) shows the names the firewall knows.
+* The account the access point makes can only read who is connected and pass
+  on names; it is asked only while the map is open.
+
 1.44.0
 
 * A full audit, with every issue it found fixed:

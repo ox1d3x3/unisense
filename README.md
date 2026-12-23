@@ -142,6 +142,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 **Network Map** (Lobby → Network Map)
 - An **Internet strip** at the top: the health grade, live download and upload with a small moving graph, data in the last 24 hours, peak, uptime (hover for the last reboot), connections, packets blocked and outages, each a link
 - A live topology you can drag and zoom: Internet (a drawn gateway with live status lights) → the firewall (drawn as a fanless box with a socket for each of its ports) → its devices, left to right, every device with its own wire; devices of several networks come in groups under small headings, or in one list with the network on each card (*Group by network*); phones get a vertical tree
+- **OpenWrt access points tell it who is on their Wi-Fi** ([connect them](#access-points-openwrt-and-uniwrt) with a pairing code): wireless devices place themselves, with network, band and signal bars, and follow when they move
 - Tell it what a device connects through (an access point, a switch) and it hangs off that one; wires show **cable**, **Wi-Fi** or **through the network**; fold an access point's devices away with its dot
 - Every device that is online (ARP) or has a DHCP lease (Kea, Dnsmasq or ISC), grouped by network, with vendor and hostname
 - Live per-device download/upload rates (from pf's connection counters, per device: its IPv4 and IPv6 traffic together, including traffic between your own networks), network totals, search, per-network filters, hide offline devices
@@ -279,7 +280,7 @@ Every device card shows its **Internet data**: the last 24 hours and all time, d
 - **The gateway and the firewall are drawn:** a modem whose *NET* light breathes green while your Internet is up (amber when it loses packets, red and blinking when it's down) and whose *LAN* light flickers with your traffic; and the firewall as a fanless box with one socket per network port (ETH0, ETH1… as printed on the box, ETH0 on the right). A socket's green light is on when a cable is plugged in, its amber light blinks with that port's traffic, and the box's disk light flickers now and then. The lights pause in a background tab and hold still with *reduce motion*.
 - **Cables into the right port:** the Internet cable goes into the port your WAN runs on (for PPPoE, the port it dials over), and each device plugged straight into the firewall gets its cable from its own port. The port is worked out from the network a device is on (when that network runs over one port) or from where your bridge saw it (a LAN bridged over several ports). One socket holds one cable: a device is drawn as a cable when it's the only one found on its port, or when you picked the port. Several on one port (behind a switch, or Wi-Fi clients your bridge saw on the access point's port) leave that socket dotted, *through the network*, until you tell the map more. Put Wi-Fi devices under your access point with *Connected via*.
 - **Click any cable** for its card: its **colour** (every cable from the firewall gets a colour of its own; pick another, or *Auto*), the **port** it is plugged into (for a device straight on the firewall; *Auto* goes back to the detected one), **Disconnect** (the cable is cut on the map, with a spark, and the device is blocked for real: nothing gets through the firewall) or **Reconnect** (the ends join again with a green pulse), and **Details** for its panel. Every cable from the firewall runs in a lane of its own under the box, so none share a line. Colours and ports are saved in the configuration. Click a socket to see what runs over it and what is plugged in. On a phone, use **Firewall port** in the device's *Settings* and its lock to disconnect.
-- **Connected via:** the firewall can't see Wi-Fi or switch ports, so tell it: in a device's panel, pick what it connects through (an access point, a switch). It then hangs off that one, and that device's wire carries the traffic of everything behind it. From an access point you can tick all its devices at once. Loops are refused.
+- **Connected via:** the firewall can't see Wi-Fi or switch ports. Wi-Fi devices place themselves once their [access point is connected](#access-points-openwrt-and-uniwrt); for the rest, tell it: in a device's panel, pick what it connects through (an access point, a switch). It then hangs off that one, and that device's wire carries the traffic of everything behind it. From an access point you can tick all its devices at once. Loops are refused.
 - **Wires by kind:** solid for **cable**, dashed for **Wi-Fi**, dotted for **through the network** (not known). A device under something with the access-point icon is Wi-Fi, under a switch a cable; you can set it yourself. The key is in the corner.
 - **Move around:** a dotted canvas with room to grow, sized to end above the page's bottom bar: drag it, scroll (or pinch) to zoom (when the page itself scrolls, click the map first or hold Ctrl / ⌘, and a hint says so), **+ / −**, and the target button to see everything again. It remembers where you left it. With the map focused: arrow keys move, + and − zoom, 0 shows everything.
 - **On a phone** the map is a vertical tree instead: Internet, the firewall, then each device as a full-width card, indented under what it connects through; tap a device for its panel. The firewall's ports get a row of buttons under it: tap one to see what is plugged in there.
@@ -306,6 +307,28 @@ Everything comes from OPNsense itself — interfaces, gateways, the ARP table, D
 Access is a normal privilege, **Lobby: Network Map**, so you can grant it to other users in *System → Access → Groups*. Those users also need the privileges for the data sources they should see (for example *Diagnostics: ARP Table* and *Interfaces: Overview*).
 
 ---
+
+### Access points (OpenWrt and UniWRT)
+
+A firewall can't see Wi-Fi: every device behind an access point looks the same to it. Connect your OpenWrt access points and each wireless device finds its own place on the map, under the right access point, with its Wi-Fi network, band and signal. When someone walks from one access point to another, the map follows.
+
+<p align="center"><img src="docs/screenshots/networkmap-aps.png" alt="Wi-Fi devices under their access point, with signal bars" width="760"></p>
+
+| | OpenWrt | OpenWrt with [UniWRT](https://github.com/ox1d3x3/uniwrt-luci) 2.1+ |
+|---|---|---|
+| To connect | One command over SSH | One button on its page |
+| Devices, signal and access point health on this map | ✅ | ✅ |
+| Your device names and addresses on the access point's own map | | ✅ |
+
+1. **Get a pairing code.** With UniWRT: *System → UniWRT Theme → UniSense firewall → Connect to UniSense*. Without: the *Access points* dialog shows the command to run.
+2. **Paste it** in *Lobby → Network Map → Access points* and press **Connect**. Repeat for each access point (up to 16).
+
+- **Works with** OpenWrt 23.05, 24.10 and 25.12 running as an access point (same network as the firewall). One that does its own routing hides its devices from the firewall, so only its own health shows.
+- **What you set by hand** through a switch or another device stays. *Connected via* an access point follows the device to the next one.
+- **VLANs:** a device on a Wi-Fi network of its own VLAN stays in that network's group; its panel shows the access point and signal.
+- **The access point's account** can read who is connected and pass on device names, and nothing else. It never sees Wi-Fi passwords. The key is kept in this firewall's configuration (and its backups), like your other service passwords, and never sent to the browser.
+- **Over HTTPS** UniSense accepts only the certificate in the pairing code. If the router makes a new one, connect it again with a new code.
+- **Load:** each access point is asked once every 30 seconds while the map is open, and never otherwise.
 
 ## Traffic Map
 

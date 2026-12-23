@@ -292,6 +292,10 @@ while True:
                            env=dict(os.environ, UNISENSE_DB=sys.argv[2], UNISENSE_CONFIG='/conf/config.xml',
                                     UNISENSE_DEVLOG_CHUNK='1000000'))   # 1 MB pieces: a download takes several
         c.sendall(r.stdout + b'\0\0\0')
+    elif cmd.startswith('unisense accesspoints '):
+        r = subprocess.run([sys.executable, sys.argv[3].replace('devlog.py', 'accesspoints.py')] + shlex.split(cmd)[2:], capture_output=True, timeout=60,
+                           env=dict(os.environ, UNISENSE_DB=sys.argv[2], UNISENSE_AP_DIR=sys.argv[2] + '/ap', UNISENSE_CONFIG_XML='/conf/config.xml'))
+        c.sendall(r.stdout + b'\0\0\0')
     elif cmd == 'unisense trafficmap rates':
         c.sendall(b'{"ok": true, "interval": 4.0, "rates": {"10.10.0.20": [2800000, 4800]}}' + b'\0\0\0')
     elif cmd.startswith('unisense profiles seen'):
@@ -1233,11 +1237,103 @@ t "the controller never opens the recorder's folder itself (the GUI may run as n
 t "no PHP warnings from the dev logs controller" '! grep -qiE "warning|notice|deprecated|fatal" "$S/dl.out"' show
 rm -f /tmp/unisense-dl-test.tar.gz
 
+echo "access points (real model and controller, accesspoints.py for real, a stand-in access point)"
+python3 - "$S/ap.port" <<'PY' &
+import http.server, json, sys
+K = 'a' * 48
+names = []
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        sid, obj, method, args = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['params']
+        if method == 'login':
+            r = [0, {'ubus_rpc_session': '1' * 32}] if args.get('password') == K else [6]
+        elif method == 'names':
+            r = [0, {'ok': True, 'kept': len(args['names'])}]
+        else:
+            r = [0, {'v': 1, 'uniwrt': None, 'host': 'Attic', 'model': 'AP', 'ap': True, 'macs': [], 'stations': [['aa:bb:cc:00:00:01', 'w0', -50, 1000, 1000, 1, 1]],
+                     'radios': [{'dev': 'w0', 'ssid': 'Home', 'band': '5', 'channel': 36, 'busy': 1, 'up': True, 'clients': 1}], 'names_sig': ''}]
+        body = json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': r}).encode()
+        self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+s = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+open(sys.argv[1], 'w').write(str(s.server_port))
+s.serve_forever()
+PY
+AP_PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$S/ap.port" ] && break; sleep 0.3; done
+cat > "$S/ap.php" <<'PHP'
+<?php
+ini_set('display_errors', 'stderr');
+require_once('script/load_phalcon.php');
+$url = 'http://127.0.0.1:' . trim(file_get_contents($argv[1])) . '/ubus';
+$c = new \OPNsense\Unisense\Api\AccesspointsController();
+$req = function ($method, $post = []) use ($c) {
+    $_SERVER['REQUEST_METHOD'] = $method;
+    $_POST = $post;
+    $c->request = new \OPNsense\Mvc\Request();
+    $c->response = new \OPNsense\Mvc\Response();
+};
+$code = function ($o) { return 'USAP1.' . base64_encode(json_encode($o)); };
+$good = ['v' => 1, 'u' => $url, 'k' => str_repeat('a', 48), 'f' => '', 'n' => 'Attic <AP>'];
+$add = function ($v) use ($c, $req) { $req('POST', ['code' => $v]); return $c->addAction(); };
+$n = function () { return count(iterator_to_array((new \OPNsense\Unisense\AccessPoints())->aps->ap->iterateItems())); };
+$say = function ($k, $v) { echo $k, ' ', json_encode($v), "\n"; };
+$req('GET', ['code' => $code($good)]);
+$say('get', $c->addAction());
+$say('bad', array_map(function ($v) use ($add) { return ($r = $add($v))['reason'] ?? $r['error'] ?? '?'; }, [
+    '', 'hello', 'USAP1.', 'USAP1.!!!', 'USAP1.' . base64_encode('[1]'), $code(['u' => 'x']), $code(['u' => ['a']] + $good), $code(['u' => 'https://192.168.1.2/ubus'] + $good)]));
+$say('invalid', array_map(function ($v) use ($add, $code, $good) { return $add($code($v + $good))['result']; }, [
+    ['k' => 'short'], ['u' => 'ftp://x/ubus'], ['u' => 'http://a@evil/ubus'], ['u' => 'http://x/ubus?a=1'], ['u' => "http://x/ubus\n"], ['f' => 'zz']]));
+$say('none', $n());
+$say('refused', array_intersect_key($add($code(['k' => str_repeat('b', 48)] + $good)), ['result' => 1, 'reason' => 1, 'error' => 1]));
+$say('none', $n());
+$r = $add(chunk_split($code($good), 40, "\r\n  "));
+$say('added', [$r['result'], $r['again'] ?? null, $r['status']['aps'][0]['name'] ?? null, array_keys($r['status']['wifi'] ?? [])]);
+$say('leak', strpos(json_encode($r), str_repeat('a', 48)) !== false);
+$id = $r['uuid'];
+$r = $add($code($good));
+$say('again', [$r['result'], $r['again'] ?? null, $n()]);
+$r = $add($code(['k' => str_repeat('c', 48)] + $good));
+$say('kept', [$r['result'], $n()]);
+$req('GET');
+$st = $c->statusAction();
+$say('status', [$st['ok'], count($st['aps']), $st['aps'][0]['ok'] ?? null, strpos(json_encode($st), str_repeat('a', 48)) !== false]);
+$req('POST', ['name' => 'Roof']);
+$say('rename', [$c->renameAction($id)['result'], $c->renameAction('nope')['result']]);
+$req('POST', ['name' => '<b>']);
+$say('rename-bad', $c->renameAction($id)['result']);
+$req('GET');
+$say('del-get', $c->delAction($id)['result']);
+$req('POST');
+$say('del-unknown', $c->delAction('nope; id')['result']);
+$say('del', [$c->delAction($id)['result'], $n()]);
+$r = $add($code($good));
+$say('stay', $r['result']);
+PHP
+: > "$S/configd.log"
+(cd /usr/local/opnsense/mvc && "$PHP" "$S/ap.php" "$S/ap.port") > "$S/ap.out" 2>&1 || true
+out="$(cat "$S/ap.out")"
+ap() { grep -qxF "$1" "$S/ap.out"; }
+t "access points: POST only" 'grep -q "^get .*POST required" "$S/ap.out"' show
+t "damaged or foreign codes are refused before anything is saved" 'ap "bad [\"code\",\"code\",\"code\",\"code\",\"code\",\"code\",\"code\",\"code\"]" && ap "none 0"' show
+t "a code with a wrong key, address or certificate format too" 'ap "invalid [\"failed\",\"failed\",\"failed\",\"failed\",\"failed\",\"failed\"]"' show
+t "a key the access point refuses: explained, and nothing stays" 'grep -q "^refused .*\"reason\":\"answer\".*new code" "$S/ap.out" && [ "$(grep -cx "none 0" "$S/ap.out")" = 2 ]' show
+t "a good code connects (line breaks in it do no harm), with its devices" 'ap "added [\"saved\",false,\"Attic AP\",[\"aa:bb:cc:00:00:01\"]]"' show
+t "the key never goes to the browser" 'ap "leak false"' show
+t "the same access point again: its new key, not a second one" 'ap "again [\"saved\",true,1]"' show
+t "a new key that does not work: the old connection stays" 'ap "kept [\"failed\",1]" && ap "status [true,1,true,false]"' show
+t "rename (checked like any name)" 'ap "rename [\"saved\",\"failed\"]" && ap "rename-bad \"failed\""' show
+t "disconnect: POST only, a known one only" 'ap "del-get \"failed\"" && ap "del-unknown \"failed\"" && ap "del [\"saved\",0]" && ! grep -q "accesspoints leave.*nope" "$S/configd.log"' show
+t "no key on configd's command line, where the log would keep it" '! grep -q "aaaaaaaaaaaaaaaa" "$S/configd.log" && grep -q "^unisense accesspoints test" "$S/configd.log"' show
+t "no PHP warnings" '! grep -qiE "warning|notice|deprecated|fatal" "$S/ap.out"' show
+kill "$AP_PID" 2>/dev/null || true
+
 echo "uninstall (real php)"
 out="$(UNISENSE_PREFIX=/ UNISENSE_PHP="$PHP" sh install.sh --uninstall --yes 2>&1)" || true
 t "uninstall finishes without warnings" '! printf "%s" "$out" | grep -q -E "^ ! |Fatal|Warning|Deprecated"' show
 t "theme switched back to opnsense" '[ "$(theme)" = opnsense ]'
 t "device labels kept in config" 'grep -q "Kitchen speaker" /conf/config.xml'
+t "access points kept in config" 'grep -q "<accesspoints" /conf/config.xml'
 t "cron jobs removed" '! grep -q "unisense geoip update" /conf/config.xml && ! grep -q "unisense trafficmap sample" /conf/config.xml && ! grep -q "unisense shield update" /conf/config.xml && ! grep -q "unisense profiles tick" /conf/config.xml'
 t "profile policies removed" '! grep -q "UniSense profile:" /conf/config.xml'
 t "Privacy policy and rules removed" '! grep -q "UniSense Privacy" /conf/config.xml || ! grep -q "<description>UniSense Privacy</description>" /conf/config.xml'

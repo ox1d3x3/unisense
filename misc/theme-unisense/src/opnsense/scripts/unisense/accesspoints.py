@@ -1,0 +1,354 @@
+#!/usr/local/bin/python3
+"""
+    UniSense access points: who is connected to which OpenWrt access point, and how well.
+
+    The firewall can't see Wi-Fi: every device behind an access point looks the same to it. An OpenWrt
+    access point knows, so it is asked, by the Network Map while that page is open (once per 30 seconds,
+    never otherwise). Each access point made UniSense an account of its own with a pairing code (UniWRT:
+    System > UniWRT Theme > UniSense firewall; plain OpenWrt: unisense-connect.sh). That account can call
+    two things, "unisense.ap status" and "unisense.ap names", and nothing else on the router.
+
+    What goes there: the names and addresses this firewall knows for the devices on your network, so
+    UniWRT's own map can show them too (an access point does not know them itself). They are sent only
+    to an access point that shows them, and only when they changed.
+
+    HTTPS is pinned to the certificate in the pairing code (tlspin.urlopen_only): another one stops the
+    call before the key is sent. A session is used again until the router drops it, so an access point
+    sees one sign-in, not one per poll.
+
+    accesspoints.py status          all access points and their Wi-Fi devices, as JSON
+    accesspoints.py test <uuid>     ask one now, whatever is cached or went wrong before
+    accesspoints.py leave <uuid>    take the names back before the access point is removed
+
+    Copyright (c) 2026 Ox1d3x3 — BSD 2-Clause (see LICENSE)
+"""
+import concurrent.futures
+import fcntl
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+import hostnames
+import shield as sh
+import tlspin
+import trafficmap as tm
+
+DIR = os.environ.get('UNISENSE_AP_DIR', '/var/db/unisense/accesspoints')
+STATE_FILE = os.path.join(DIR, 'state.json')
+PROFILES_STATE = os.environ.get('UNISENSE_PROFILES_STATE', '/var/db/unisense/profiles/state.json')
+# aps: {uuid: what is kept per access point}, last: {mac: [uuid, network name, band, when]},
+# prev: {mac: {uuid: [bytes received, when it connected there]}}
+SHAPE = {'aps': {'*': {}}, 'last': {'*': []}, 'prev': {'*': {}}, 't': 0}
+MAX_APS = 16
+FRESH = 8                   # several open maps share one answer
+TIMEOUT = 5                 # an access point that is off must not hold up the others
+WAIT_REFUSED = 60           # a refused key is not tried again on every poll
+KEEP_LAST = 30 * 86400      # where a device was last connected
+KEEP_MAX = 2000
+NAMES_MAX = 500             # what the access point keeps
+NAMES_BYTES = 60000         # its web server takes 64 KB
+NOBODY = '0' * 32
+UUID = re.compile(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
+BANDS = {'2.4', '5', '6', '60'}
+
+GONE = 'this access point no longer knows UniSense. Make a new code there and add it again'
+
+
+class Refused(IOError):
+    pass
+
+
+def text(v, limit=64):
+    return re.sub(r'[\x00-\x1f\x7f]', '', v)[:limit] if isinstance(v, str) else ''
+
+
+def num(v, low=0, high=1 << 62):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+        return 0
+    return max(low, min(high, v))
+
+
+def settings(root):
+    out = []
+    node = root.find('OPNsense/unisense/accesspoints') if root is not None else None
+    for a in (node.findall('aps/ap') if node is not None else []):
+        if UUID.match(a.get('uuid', '')) and sh.text(a, 'url'):
+            out.append({'id': a.get('uuid'), 'name': sh.text(a, 'name'), 'url': sh.text(a, 'url'),
+                        'secret': sh.text(a, 'secret'), 'fp': sh.text(a, 'fingerprint')})
+    return out[:MAX_APS]
+
+
+def ident(cfg):
+    """changes when it is paired again: what is kept of it is then of no use"""
+    return hashlib.sha256(('%s %s %s' % (cfg['url'], cfg['secret'], cfg['fp'])).encode()).hexdigest()[:16]
+
+
+# ---------------------------------------------------------------- one access point
+class AP:
+    def __init__(self, cfg, kept):
+        self.cfg, self.kept = cfg, kept
+        if kept.get('ident') != ident(cfg):
+            kept.clear()
+            kept['ident'] = ident(cfg)
+
+    def _call(self, sid, obj, method, args):
+        body = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'call', 'params': [sid, obj, method, args]}, ensure_ascii=False).encode()
+        req = urllib.request.Request(self.cfg['url'], data=body, headers={'Content-Type': 'application/json'}, method='POST')
+        try:
+            with tlspin.urlopen_only(req, self.cfg['fp'], timeout=TIMEOUT) as r:
+                d = json.loads(r.read(2 << 20).decode('utf-8', 'replace'))
+        except urllib.error.HTTPError as e:
+            raise IOError('it answered %d: is this still the access point\'s address?' % e.code)
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, tlspin.Changed):
+                raise Refused('its certificate is not the one in the pairing code. If the router made a new one, add it again '
+                              'with a new code; if not, something else may be answering at that address')
+            raise IOError('no answer (%s)' % (getattr(e.reason, 'strerror', None) or e.reason))
+        except OSError as e:
+            raise IOError('no answer (%s)' % (e.strerror or e))
+        except ValueError:
+            raise IOError('it did not answer like an OpenWrt access point')
+        if not isinstance(d, dict):
+            raise IOError('it did not answer like an OpenWrt access point')
+        if isinstance(d.get('error'), dict):
+            return -1, None                     # "Access denied": no such session (any more)
+        res = d.get('result')
+        if not isinstance(res, list) or not res or not isinstance(res[0], int):
+            raise IOError('it did not answer like an OpenWrt access point')
+        return res[0], res[1] if len(res) > 1 else None
+
+    def _login(self):
+        code, d = self._call(NOBODY, 'session', 'login', {'username': 'unisense', 'password': self.cfg['secret']})
+        sid = d.get('ubus_rpc_session') if code == 0 and isinstance(d, dict) else None
+        if not isinstance(sid, str) or not re.match(r'^[0-9a-f]{32}$', sid):
+            raise Refused(GONE)
+        self.kept['sid'] = sid
+
+    def call(self, method, args=None):
+        """with the session kept from the last poll; signs in when there is none or it ran out"""
+        for attempt in (0, 1):
+            fresh = not self.kept.get('sid')
+            if fresh:
+                self._login()
+            code, d = self._call(self.kept['sid'], 'unisense.ap', method, args or {})
+            if code == 0 and isinstance(d, dict) and d.get('error') != 'not-paired':
+                return d
+            self.kept.pop('sid', None)
+            if fresh:
+                break
+        if code == 0:
+            raise Refused(GONE)
+        if code in (3, 4):                      # no such method or object
+            raise Refused('its UniSense helper is gone. Install UniWRT or run unisense-connect.sh there again')
+        raise IOError('it refused the request (%s)' % code)
+
+    def poll(self, names, force=False):
+        """asks it; keeps the answer, or what went wrong"""
+        k, now = self.kept, time.time()
+        if not force and k.get('refused') and now - num(k.get('refused_at')) < WAIT_REFUSED:
+            return
+        try:
+            d = self.call('status')
+        except Refused as e:
+            k.update(error=str(e), refused=True, refused_at=now, sta=[])
+            return
+        except IOError as e:
+            k.update(error=str(e), refused=False, sta=[])
+            return
+        k.update(error='', refused=False, ok_at=int(now), sta=stations(d), info=about(d))
+        if k['info']['uniwrt'] and names and d.get('names_sig') != names['sig']:
+            try:
+                self.call('names', names)
+            except IOError as e:
+                k['names_error'] = str(e)
+            else:
+                k.pop('names_error', None)
+
+
+def about(d):
+    radios = []
+    for r in d.get('radios') if isinstance(d.get('radios'), list) else []:
+        if isinstance(r, dict) and text(r.get('ssid')):
+            radios.append({'dev': text(r.get('dev'), 32), 'ssid': text(r.get('ssid')), 'band': r['band'] if r.get('band') in BANDS else '',
+                           'channel': int(num(r.get('channel'), 0, 1000)), 'up': r.get('up') is not False,
+                           # hostapd counts how busy the channel is from 0 to 255
+                           'busy': None if r.get('busy') is None else round(num(r.get('busy'), 0, 255) / 2.55), 'clients': int(num(r.get('clients'), 0, 10000))})
+    mem = d.get('memory') if isinstance(d.get('memory'), list) and len(d['memory']) == 2 else [0, 0]
+    macs = [hostnames.clean_mac(m) for m in [d.get('mac')] + (d.get('macs') if isinstance(d.get('macs'), list) else [])]
+    return {'host': text(d.get('host')), 'model': text(d.get('model')), 'os': text(d.get('os')), 'uniwrt': text(d.get('uniwrt'), 20),
+            'uptime': int(num(d.get('uptime'))), 'load': round(num(d.get('load'), 0, 10000), 2), 'mem': [int(num(mem[0])), int(num(mem[1]))],
+            'router': d.get('ap') is False, 'macs': list(dict.fromkeys(m for m in macs if m))[:65], 'radios': radios[:32]}
+
+
+def stations(d):
+    """[mac, network name, band, channel, signal dBm, Mbit/s down, up, bytes received]"""
+    nets = {r['dev']: r for r in about(d)['radios']}
+    out = []
+    for s in d.get('stations') if isinstance(d.get('stations'), list) else []:
+        if not isinstance(s, list) or len(s) < 7:
+            continue
+        mac, net = hostnames.clean_mac(s[0]), nets.get(s[1])
+        if mac and net:
+            # the router's view: what it sends (tx) is the device's download; its rates are in kbit/s
+            out.append([mac, net['ssid'], net['band'], net['channel'], int(num(s[2], -120, 0)), round(num(s[4]) / 1000), round(num(s[3]) / 1000), int(num(s[5]))])
+    return out[:1024]
+
+
+# ---------------------------------------------------------------- names for the access points
+def names_for(root):
+    """{sig, names: {mac: [name, address]}} of the devices on the network now: the Network Map's names first"""
+    try:
+        with open(PROFILES_STATE) as f:
+            seen = json.load(f).get('devices')
+    except (OSError, ValueError, AttributeError):
+        seen = None
+    known = hostnames.names(root)
+    nm = root.find('OPNsense/unisense/networkmap') if root is not None else None
+    for d in (nm.findall('devices/device') if nm is not None else []):
+        mac = hostnames.clean_mac(sh.text(d, 'mac'))
+        if mac and sh.text(d, 'name'):
+            known[mac] = sh.text(d, 'name')
+    devices = seen if isinstance(seen, dict) else {}
+    recent = sorted((m for m in devices if isinstance(devices[m], dict)), key=lambda m: (-num(devices[m].get('last')), m))
+    out, size = {}, 0
+    for mac in recent + sorted(m for m in known if m not in devices):
+        ips = devices[mac].get('ips') if mac in devices else None       # {address: when it was seen there}
+        ip = max(((num(t), i) for i, t in ips.items() if ':' not in i), default=(0, ''))[1] if isinstance(ips, dict) else ''
+        name = text(known.get(mac, '')).replace('<', '').replace('>', '')
+        if not hostnames.clean_mac(mac) or not (name or ip):
+            continue
+        size += len(name.encode()) + len(ip) + 32
+        if len(out) >= NAMES_MAX or size > NAMES_BYTES:
+            break
+        out[mac] = [name, ip]
+    sig = hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()[:32]
+    return {'sig': sig, 'names': out}
+
+
+# ---------------------------------------------------------------- together
+def place(state, aps, now):
+    """{mac: where it is connected}. A phone that moved may still be listed by the access point it left
+    (for up to five minutes): the one whose counter moves, else the one it joined last, has it"""
+    here = {}
+    for a in aps:
+        for s in state['aps'].get(a['id'], {}).get('sta') or []:
+            if isinstance(s, list) and len(s) == 8:
+                here.setdefault(s[0], []).append((a['id'], s))
+    prev, state['prev'] = state['prev'], {}
+    out = {}
+    for mac, list_ in here.items():
+        old = prev.get(mac) if isinstance(prev.get(mac), dict) else {}
+        best, kept = None, {}
+        for ap, s in list_:
+            o = old.get(ap)
+            o = o if isinstance(o, list) and len(o) == 2 and s[7] >= num(o[0]) else None     # counters start again: joined again
+            joined = num(o[1]) if o else now
+            if ap not in kept or s[7] > kept[ap][0]:
+                kept[ap] = [s[7], joined]
+            rank = (bool(o) and s[7] > num(o[0]) or not o and bool(old), joined, s[4])
+            if best is None or rank > best[0]:
+                best = (rank, ap, s)
+        state['prev'][mac] = kept
+        ap, s = best[1], best[2]
+        out[mac] = {'ap': ap, 'ssid': s[1], 'band': s[2], 'channel': s[3], 'signal': s[4], 'down': s[5], 'up': s[6], 'now': True, 't': int(now)}
+        state['last'][mac] = [ap, s[1], s[2], int(now)]
+    ids = {a['id'] for a in aps}
+    last = {m: v for m, v in state['last'].items() if len(v) == 4 and v[0] in ids and now - num(v[3]) < KEEP_LAST}
+    if len(last) > KEEP_MAX:
+        last = dict(sorted(last.items(), key=lambda x: -x[1][3])[:KEEP_MAX])
+    state['last'] = last
+    for mac, v in last.items():
+        out.setdefault(mac, {'ap': v[0], 'ssid': v[1], 'band': v[2], 'now': False, 't': int(v[3])})
+    return out
+
+
+def answer(state, aps, now=None):
+    now = time.time() if now is None else now
+    wifi = place(state, aps, now)
+    out = []
+    for a in aps:
+        k = state['aps'].get(a['id'], {})
+        info = k.get('info') if isinstance(k.get('info'), dict) else {}
+        out.append(dict(info, id=a['id'], name=a['name'], page=re.sub(r'^(https?://[^/]+).*$', r'\1/', a['url']), tls=a['url'].startswith('https:'),
+                        ok=not k.get('error') and bool(k.get('ok_at')), error=k.get('error') or '', seen=int(num(k.get('ok_at'))),
+                        clients=sum(1 for w in wifi.values() if w['now'] and w['ap'] == a['id'])))
+    return {'ok': True, 't': int(now), 'aps': out, 'wifi': wifi}
+
+
+def load():
+    state = tm.tidy(tm.load_json(STATE_FILE, {}), SHAPE) if os.path.exists(STATE_FILE) else {}
+    for k, v in SHAPE.items():
+        state.setdefault(k, type(v)())
+    return state
+
+
+def save(state):
+    """root only: it holds the sessions"""
+    fd = os.open(STATE_FILE + '.tmp', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as f:
+        json.dump(state, f, separators=(',', ':'))
+    os.replace(STATE_FILE + '.tmp', STATE_FILE)
+
+
+def run(only=None, force=False):
+    root = sh.config_root()
+    aps = settings(root)
+    if not aps:                                 # nothing connected: nothing to do, nothing to write
+        return {'ok': True, 't': int(time.time()), 'aps': [], 'wifi': {}}
+    os.makedirs(DIR, mode=0o700, exist_ok=True)
+    with open(os.path.join(DIR, 'lock'), 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)        # a second page waits and gets the first one's answer
+        state = load()
+        ids = {a['id'] for a in aps}
+        state['aps'] = {i: k for i, k in state['aps'].items() if i in ids}
+        ask = [a for a in aps if a['id'] == only] if only else aps if force or not 0 <= time.time() - state['t'] < FRESH or \
+            any(state['aps'].get(a['id'], {}).get('ident') != ident(a) for a in aps) else []
+        if ask:
+            names = names_for(root)
+            polls = [AP(a, state['aps'].setdefault(a['id'], {})) for a in ask]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                list(pool.map(lambda p: p.poll(names, force), polls))
+            if not only:
+                state['t'] = int(time.time())
+        res = answer(state, aps)
+        if ask:
+            save(state)
+    return res
+
+
+def leave(uuid):
+    """the names this firewall gave it go; the account stays until "Disconnect" there"""
+    cfg = [a for a in settings(sh.config_root()) if a['id'] == uuid]
+    if not cfg:
+        return {'ok': False, 'error': 'unknown access point'}
+    try:
+        AP(cfg[0], {}).call('names', {'sig': '', 'names': {}})
+        return {'ok': True}
+    except IOError as e:
+        return {'ok': False, 'error': str(e)}
+
+
+def main(argv):
+    cmd = argv[0] if argv else 'status'
+    if cmd == 'status':
+        res = run()
+    elif cmd in ('test', 'leave') and len(argv) == 2 and UUID.match(argv[1]):
+        res = leave(argv[1]) if cmd == 'leave' else run(argv[1], True)
+    else:
+        res = {'ok': False, 'error': 'usage: accesspoints.py status | test <uuid> | leave <uuid>'}
+    json.dump(res, sys.stdout, separators=(',', ':'), ensure_ascii=False)
+    return 0
+
+
+if __name__ == '__main__':
+    try:  # dev logs: records this run when turned on (see devlog.py)
+        import devlog
+        devlog.watch('accesspoints')
+    except Exception:  # noqa: BLE001
+        pass
+    sys.exit(main(sys.argv[1:]))

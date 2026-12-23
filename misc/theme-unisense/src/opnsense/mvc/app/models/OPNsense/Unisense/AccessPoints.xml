@@ -1,0 +1,39 @@
+<model>
+    <mount>//OPNsense/unisense/accesspoints</mount>
+    <version>1.0.0</version>
+    <description>UniSense: OpenWrt access points that tell who is connected to their Wi-Fi</description>
+    <items>
+        <aps>
+            <ap type="ArrayField">
+                <name type="TextField">
+                    <Required>Y</Required>
+                    <Mask>/^[^\x00-\x1f\x7f&lt;&gt;]{1,64}$/u</Mask>
+                    <ValidationMessage>Use up to 64 characters (no &lt; or &gt;).</ValidationMessage>
+                </name>
+                <!-- its /ubus address, from the pairing code -->
+                <url type="TextField">
+                    <Required>Y</Required>
+                    <Mask>/^https?:\/\/([0-9a-zA-Z.\-]{1,253}|\[[0-9a-fA-F:]{2,45}\])(:[0-9]{1,5})?(\/[0-9a-zA-Z._\-]{1,64}){1,4}$/</Mask>
+                    <ValidationMessage>This is not an access point's address.</ValidationMessage>
+                    <Constraints>
+                        <check001>
+                            <type>UniqueConstraint</type>
+                            <ValidationMessage>This access point is already here.</ValidationMessage>
+                        </check001>
+                    </Constraints>
+                </url>
+                <!-- the key of the account the access point made for UniSense -->
+                <secret type="TextField">
+                    <Required>Y</Required>
+                    <Mask>/^[0-9a-f]{48}$/</Mask>
+                    <ValidationMessage>The key in this code is damaged. Copy the whole code.</ValidationMessage>
+                </secret>
+                <!-- SHA-256 of its certificate: the only one accepted (empty: it has no HTTPS) -->
+                <fingerprint type="TextField">
+                    <Mask>/^([0-9a-f]{64})?$/</Mask>
+                    <ValidationMessage>The certificate in this code is damaged. Copy the whole code.</ValidationMessage>
+                </fingerprint>
+            </ap>
+        </aps>
+    </items>
+</model>

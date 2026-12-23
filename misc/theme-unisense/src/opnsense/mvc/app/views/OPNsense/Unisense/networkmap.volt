@@ -63,4 +63,5 @@
 </div>
 
 <script src="{{ cache_safe('/ui/js/unisense/speedgraph.js') }}"></script>
+<script src="{{ cache_safe('/ui/js/unisense/accesspoints.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/networkmap.js') }}"></script>

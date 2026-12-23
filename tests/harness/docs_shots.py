@@ -8,7 +8,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from server import serve
+from server import Handler, demo_aps, serve
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parents[1] / 'docs/screenshots'
@@ -19,12 +19,15 @@ def main():
     ap.add_argument('--core', required=True)
     ap.add_argument('--chrome', default=None)
     ap.add_argument('--port', type=int, default=8780)
+    ap.add_argument('--only', default='', help='write just the screenshots whose name contains this')
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     httpd = serve(a.core, HERE / 'site/pages', a.port)
     base = f'http://127.0.0.1:{a.port}/pages'
 
     def shot(b, name, page, mode='dark', size=(1440, 900), init='', action=None, wait=1200, clip=None, mobile=False):
+        if a.only not in name:
+            return
         ctx = b.new_context(viewport={'width': size[0], 'height': size[1]},
                             device_scale_factor=2 if mobile else 1, is_mobile=mobile, has_touch=mobile)
         ctx.add_init_script(f"localStorage.setItem('unisense.mode', '{mode}');" + init)
@@ -46,6 +49,15 @@ def main():
         pg.screenshot(path=str(OUT / f'{name}.png'), clip=clip)
         ctx.close()
         print('wrote', name)
+
+    def aps(pg):
+        """the access point with its devices, close up"""
+        pg.locator('[data-usn="filters"] button', has_text='LAN').click(); pg.wait_for_timeout(600)
+        pg.click('[data-usn-zoom="in"]'); pg.wait_for_timeout(400)
+        box = pg.locator('.usn-tile[data-mac="b4:fb:e4:12:34:56"]').bounding_box()
+        pg.mouse.move(420, 1000); pg.mouse.down()
+        pg.mouse.move(420 + 480 - box['x'], 1000 + 640 - box['y'], steps=12); pg.mouse.up()
+        pg.mouse.move(1435, 1295); pg.wait_for_timeout(900)
 
     def flyout(pg):
         pg.hover('#mainmenu > div > a[href="#System"]'); pg.wait_for_timeout(400)
@@ -141,6 +153,10 @@ def main():
             pg.mouse.move(1435, 895)
         shot(b, 'trafficmap-block', 'trafficmap', 'light', wait=3500, action=block_panel)
         shot(b, 'networkmap-dark', 'networkmap', 'dark', wait=7000)
+        demo_aps()                      # a connected OpenWrt access point
+        shot(b, 'networkmap-aps', 'networkmap', 'dark', size=(1440, 1300), wait=5000, action=aps,
+             clip={'x': 280, 'y': 505, 'width': 690, 'height': 248})
+        Handler.APS.update(aps=[], wifi={})
         shot(b, 'networkmap-light', 'networkmap', 'light', wait=7000)
         shot(b, 'networkmap-device', 'networkmap', 'light', wait=2500,
              action=lambda pg: (pg.locator('[data-mac="3c:5a:b4:77:88:99"]').dispatch_event('click'), pg.wait_for_timeout(700)))

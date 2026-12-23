@@ -32,7 +32,7 @@ fi
 for f in settheme.php setup_cron.php setup_shield.php setup_privacy.php; do
 	head -n 1 "$TREE/scripts/unisense/$f" | grep -qx '#!/usr/local/bin/php' || { echo "✗ $f shebang"; fail=1; }
 done
-for f in trafficmap.py shield.py privacy.py dnsclients.py lists.py dnsbl_quick.py blockpage.py ports.py internet.py update.py devlog.py hostnames.py querylog.py; do
+for f in trafficmap.py shield.py privacy.py dnsclients.py lists.py dnsbl_quick.py blockpage.py ports.py internet.py update.py devlog.py hostnames.py querylog.py accesspoints.py; do
 	head -n 1 "$TREE/scripts/unisense/$f" | grep -qx '#!/usr/local/bin/python3' || { echo "✗ $f shebang"; fail=1; }
 	python3 -m py_compile "$TREE/scripts/unisense/$f" || { echo "✗ $f syntax"; fail=1; }
 done
@@ -68,7 +68,7 @@ if 'message' in c['trafficmap.flows']:
 for sec in ('geoip.update', 'trafficmap.sample', 'shield.update', 'internet.sample'):
     if 'description' not in c[sec]:
         print('✗ %s needs a description to be selectable in cron' % sec); ok = False
-for sec in ('shield.status', 'shield.alerts', 'shield.hits', 'privacy.summary', 'privacy.log', 'shield.requests', 'blockpage.status', 'devlog.status', 'devlog.state', 'devlog.client', 'devlog.fetch'):
+for sec in ('shield.status', 'shield.alerts', 'shield.hits', 'privacy.summary', 'privacy.log', 'shield.requests', 'blockpage.status', 'accesspoints.status', 'devlog.status', 'devlog.state', 'devlog.client', 'devlog.fetch'):
     if 'message' in c[sec]:
         print('✗ %s must not log a message (the pages poll it)' % sec); ok = False
 # every "unisense <a> <b>" the PHP side runs must name an action ([a.b]; configd splits on dots)

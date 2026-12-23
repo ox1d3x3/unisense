@@ -432,6 +432,23 @@ def validate_label(dev, own_uuid):
     return errs
 
 
+def demo_aps():
+    """one access point (the demo network's u6-lite is it) with five devices, one of them gone"""
+    now = int(time.time())
+    uid = '11111111-2222-3333-4444-555555555555'
+
+    def w(ssid, band, ch, sig, down, up, on=True):
+        return {'ap': uid, 'ssid': ssid, 'band': band, 'channel': ch, 'signal': sig, 'down': down, 'up': up, 'now': on, 't': now if on else now - 7200}
+    Handler.APS['aps'] = [{'id': uid, 'name': 'Upstairs AP', 'page': 'https://192.168.1.2/', 'tls': True, 'ok': True, 'error': '', 'seen': now, 'clients': 4,
+                           'host': 'Upstairs', 'model': 'GL.iNet GL-MT6000', 'os': 'OpenWrt 25.12.4 r32933', 'uniwrt': '2.1.0', 'uptime': 1234567, 'load': 0.12,
+                           'mem': [1000000000, 620000000], 'router': False, 'macs': ['b4:fb:e4:12:34:56', 'b4:fb:e4:12:34:57'],
+                           'radios': [{'dev': 'phy0-ap0', 'ssid': 'Home', 'band': '2.4', 'channel': 6, 'busy': 41, 'up': True, 'clients': 1},
+                                      {'dev': 'phy1-ap0', 'ssid': 'Home', 'band': '5', 'channel': 36, 'busy': 12, 'up': True, 'clients': 3}]}]
+    Handler.APS['wifi'] = {'a4:83:e7:11:22:33': w('Home', '5', 36, -48, 1201, 1201), '3c:5a:b4:77:88:99': w('Home', '5', 36, -63, 866, 720),
+                           '7c:2e:0d:de:ad:01': w('Home', '5', 36, -72, 433, 325), '24:62:ab:00:00:01': w('Home', '2.4', 6, -82, 72, 6),
+                           '8c:85:90:00:00:09': w('Home', '5', 36, -60, 800, 700, False)}
+
+
 class Handler(SimpleHTTPRequestHandler):
     core_www = None
     pages = None
@@ -490,6 +507,32 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'status': 'ok'})
         return self._json({'errorMessage': 'Endpoint not found'}, 404)
 
+    # access points as accesspoints.py answers (tests fill 'aps' and 'wifi'; 'off': no privilege)
+    APS = {'off': False, 'aps': [], 'wifi': {}, 'calls': [], 'refuse': ''}
+
+    def aps_api(self, name):
+        A = Handler.APS
+        if A['off']:
+            return self._json({'status': 403, 'message': 'Forbidden'}, 403)
+        full = {'ok': True, 't': int(time.time()), 'aps': A['aps'], 'wifi': A['wifi']}
+        if name == 'status':
+            return self._json(full)
+        body = self.sh_body()
+        A['calls'].append([name, body])
+        if name == 'add':
+            if not str(body.get('code', '')).startswith('USAP1.'):
+                return self._json({'result': 'failed', 'reason': 'code'})
+            if A['refuse']:
+                return self._json({'result': 'failed', 'reason': 'answer', 'url': 'https://192.168.1.2/ubus', 'error': A['refuse']})
+            demo_aps()
+            full.update(aps=A['aps'], wifi=A['wifi'])
+            return self._json({'result': 'saved', 'uuid': A['aps'][0]['id'], 'again': False, 'status': full})
+        if name.startswith('del/'):
+            A['aps'] = [a for a in A['aps'] if a['id'] != name[4:]]
+            A['wifi'] = {m: w for m, w in A['wifi'].items() if w['ap'] != name[4:]}
+            return self._json({'result': 'saved'})
+        return self._json({'errorMessage': 'Endpoint not found'}, 404)
+
     def api(self):
         path = urlparse(self.path).path
         if path.startswith('/api/q_feeds/') or path.startswith('/api/crowdsec/'):
@@ -502,6 +545,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.shield_api(path[len('/api/unisense/shield/'):])
         if path.startswith('/api/unisense/profiles/'):
             return self.profiles_api(path[len('/api/unisense/profiles/'):])
+        if path.startswith('/api/unisense/accesspoints/'):
+            return self.aps_api(path[len('/api/unisense/accesspoints/'):])
         if path == '/api/unisense/networkmap/usage':
             return self._json(device_usage())
         if path.startswith('/api/unisense/networkmap/'):
