@@ -76,9 +76,27 @@ PF = {'info': {'uptime': 'Enabled for 12 days 06:41:12', 'state-table': {'curren
                      'igc0': {'in4_pass_packets': 5, 'in4_block_packets': 120, 'in6_block_packets': 3, 'out4_block_packets': 1, 'in4_block_bytes': 9000},
                      'pppoe0': {'in4_block_packets': 400, 'references': 3},
                      'lo0': {'in4_block_packets': 0}}}
-t('blocked packets: every real interface, not the "all" group', inet.pf_blocked(PF) == 524, inet.pf_blocked(PF))
+t('blocked packets: every real interface by itself, not the "all" group', inet.pf_blocked(PF) == {'igc0': 124, 'pppoe0': 400, 'lo0': 0}, inet.pf_blocked(PF))
+B = {'igc0': 100, 'bridge0': 1000, 'igc1': 2000, 'igc2': 50}
+BR = {'bridge0': ['igc1', 'igc2']}
+one = lambda now, br=BR, ports=True, before=B: inet.blocked_since(now, before, br, ports)
+# a broadcast that comes in on igc1: checked as a bridged packet, again as igc1's own, and once more as bridge0's
+t('a bridge: one blocked broadcast is not three', one({'igc0': 100, 'bridge0': 1010, 'igc1': 2020, 'igc2': 50}) == 20)
+t('a bridge whose ports are not checked: their copies do not count', one({'igc0': 100, 'bridge0': 1010, 'igc1': 2040, 'igc2': 50}, ports=False) == 10)
+t('traffic between two ports counts, and so does every other interface', one({'igc0': 107, 'bridge0': 1000, 'igc1': 2005, 'igc2': 53}) == 15)
+t('no bridge: a plain sum', one({'igc0': 101, 'bridge0': 1001, 'igc1': 2001, 'igc2': 51}, {}) == 4)
+t('an interface that comes or goes (PPPoE reconnects) is no jump', one({'igc0': 103, 'pppoe0': 900000}, {}) == 3 and inet.blocked_since({'igc0': 5, 'pppoe0': 900000}, {'igc0': 4}, {}, True) == 1)
+t('counters that started again count from zero, each by itself', one({'igc0': 7, 'bridge0': 1000, 'igc1': 2000, 'igc2': 50}) == 7)
+t('the first minute after an update from 1.45 is no jump', inet.blocked_since(B, 987654, BR, True) == 0 and inet.blocked_since(B, None, BR, True) == 0)
+t('members of a bridge out of ifconfig', inet.parse_members('''bridge0: flags=1008843<UP> metric 0 mtu 1500
+\tether 58:9c:fc:10:ff:01
+\tid 00:00:00:00:00:00 priority 32768 hellotime 2 fwddelay 15
+\tmember: igc2 flags=143<LEARNING,DISCOVER,AUTOEDGE,AUTOPTP>
+\t        ifmaxaddr 0 port 3 priority 128 path cost 55
+\tmember: vlan0.20 flags=143<LEARNING>
+''') == ['igc2', 'vlan0.20'])
 t('states, limit, new per second', inet.pf_states(PF) == (1834, 1000000, 12.4))
-t('nothing from pf: zero / unknown', inet.pf_blocked({}) == 0 and inet.pf_states({}) == (None, None, None))
+t('nothing from pf: zero / unknown', inet.pf_blocked({}) == {} and inet.pf_states({}) == (None, None, None))
 t('boot time from kern.boottime', inet.boot_time('{ sec = 1765500000, usec = 12345 } Fri Dec 12 08:40:00 2026') == 1765500000)
 
 with tempfile.NamedTemporaryFile('w', suffix='.xml', delete=False) as f:
@@ -90,21 +108,21 @@ t('the interface of a device, from the configuration', inet.wan_key('pppoe0', f.
 gw = GWS['WAN_PPPOE']
 d = {}
 T0 = 1765500000
-d = inet.add_sample(d, T0, 'pppoe0', (1000, 500), gw, 100, 50)
+d = inet.add_sample(d, T0, 'pppoe0', (1000, 500), gw, {'igc0': 100}, 50)
 t('the first sample: nothing counted yet', d['m'][-1][1:3] == [0, 0] and d['since'] == T0)
-d = inet.add_sample(d, T0 + 60, 'pppoe0', (61000, 3500), gw, 130, 60)
+d = inet.add_sample(d, T0 + 60, 'pppoe0', (61000, 3500), gw, {'igc0': 130}, 60)
 t('a minute later: bytes and blocks since then', d['m'][-1][1:3] == [60000, 3000] and d['m'][-1][6] == 30, d['m'][-1])
-d = inet.add_sample(d, T0 + 120, 'pppoe0', (2000, 100), gw, 5, 60)
+d = inet.add_sample(d, T0 + 120, 'pppoe0', (2000, 100), gw, {'igc0': 5}, 60)
 t('PPPoE reconnected (counters went down): counted from zero, never negative', d['m'][-1][1:3] == [2000, 100] and d['m'][-1][6] == 5, d['m'][-1])
-d = inet.add_sample(d, T0 + 4000, 'pppoe0', (900000, 900000), gw, 10, 60)
+d = inet.add_sample(d, T0 + 4000, 'pppoe0', (900000, 900000), gw, {'igc0': 10}, 60)
 t('after a gap (the box was off): nothing counted across it', d['m'][-1][1:3] == [0, 0])
 down = {'status': 'down', 'loss': '100.0 %', 'delay': '~', 'stddev': '~'}
 for i in range(1, 4):
-    d = inet.add_sample(d, T0 + 4000 + i * 60, 'pppoe0', (900000, 900000), down, 10, 60)
-d = inet.add_sample(d, T0 + 4300, 'pppoe0', (960000, 905000), gw, 10, 60)
+    d = inet.add_sample(d, T0 + 4000 + i * 60, 'pppoe0', (900000, 900000), down, {'igc0': 10}, 60)
+d = inet.add_sample(d, T0 + 4300, 'pppoe0', (960000, 905000), gw, {'igc0': 10}, 60)
 lossy = dict(gw, status='loss', loss='4.0 %', delay='31 ms')
-d = inet.add_sample(d, T0 + 4360, 'pppoe0', (1080000, 911000), lossy, 12, 70)
-d = inet.add_sample(d, T0 + 4420, '', None, None, 12, 70)
+d = inet.add_sample(d, T0 + 4360, 'pppoe0', (1080000, 911000), lossy, {'igc0': 12}, 70)
+d = inet.add_sample(d, T0 + 4420, '', None, None, {'igc0': 12}, 70)
 
 s = inet.summarise(d, T0 + 4430)
 day = s['day']

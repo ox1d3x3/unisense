@@ -358,6 +358,12 @@ os.environ['UNISENSE_CRON_TABS'] = tabs
 
 # ---- export
 print('export')
+os.makedirs(os.path.join(dl.DB_DIR, 'accesspoints'), exist_ok=True)
+with open(os.path.join(dl.DB_DIR, 'accesspoints', 'state.json'), 'w') as f:
+    json.dump({'t': 1, 'aps': {'uuid-of-it': {'ident': 'x', 'sid': 'SESSION77', 'ok_at': int(time.time()) - 60, 'error': 'no answer (timed out)',
+                                              'sta': [['aa:bb:cc:dd:ee:ff', 'My Wi-Fi Name', '5', 36, None, 1, 1, 0]],
+                                              'info': {'model': 'GL-MT6000', 'os': 'OpenWrt 25.12.4', 'uniwrt': '2.1.1', 'macs': ['aa:bb:cc:dd:ee:ff'], 'host': 'my-ap-host',
+                                                       'radios': [{'dev': 'phy0-ap0', 'ssid': 'My Wi-Fi Name', 'band': '5', 'channel': 36, 'busy': 3, 'up': True, 'clients': 1}]}}}}, f)
 ex1 = ctl('export', '1')
 t('export: made, named by date and time', ex1.get('ok') and ex1['name'].startswith('unisense-devlog-') and
   ex1['name'].endswith('.tar.gz') and ex1['events'] > 10, ex1)
@@ -384,6 +390,10 @@ t('snapshot: versions, settings without secrets, files', snap['unisense'] == '9.
   isinstance(snap['unisense_files'], list) and 'hostname' not in snap, snap.get('settings'))
 t('snapshot: UniSense\'s cron jobs, from the cron model\'s crontab', snap.get('cron') ==
   ['*/1 * * * * /usr/local/sbin/configctl -d -- unisense profiles tick'], snap.get('cron'))
+aps = snap.get('access_points') or [{}]
+t('snapshot: how each access point does, without its name, networks, session or devices', len(aps) == 1 and aps[0].get('error') == 'no answer (timed out)' and
+  aps[0].get('model') == 'GL-MT6000' and aps[0].get('without_signal') == 1 and aps[0].get('radios') == [['5', 36, 3, True, 1]] and
+  not [x for x in ('My Wi-Fi Name', 'my-ap-host', 'SESSION77', 'uuid-of-it') if x in blob], aps)
 leaks = [x for x in ('family-alerts-77', 'tk_abcdef', 'pw-smtp', 'mahabub', 'fw@example.net', 'me@example.net', 'admin-x',
                      'pw-agh', 'testing-blocked-website', 'my-bank.example', 'ca-ref-123') if x in blob]
 t('anonymised export: no notification address, SMTP or AdGuard sign-in, CA, or your own sites', not leaks and

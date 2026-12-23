@@ -46,7 +46,9 @@ APP_CLASS = 'AdvancedBlocking.App'
 PROFILE_PREFIX = 'UniSense profile: '
 DEVICE_PREFIX = 'UniSense device: '
 SESSION_IDLE = 1500                 # Technitium drops a session after 30 minutes without a call
-BLOCKED = {'Blocked', 'UpstreamBlocked', 'CacheBlocked'}
+# (its API manual calls the cached one CacheBlocked, its code answers UpstreamBlockedCached)
+UPSTREAM = {'UpstreamBlocked', 'UpstreamBlockedCached', 'CacheBlocked'}
+BLOCKED = {'Blocked'} | UPSTREAM
 # stricter browsing (the app downloads these itself): the same kinds as the built-in blocking's
 STRICT_LISTS = [
     'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/nsfw.txt',
@@ -338,9 +340,17 @@ def _ts(label):
         return 0
 
 
+def last_day(now=None):
+    """the last 24 hours up to this minute. Technitium's own "LastDay" ends with the last full hour, so
+    it would show nothing for up to an hour on a new server and always run that much behind"""
+    hour = int(time.time() if now is None else now) // 3600 * 3600
+    iso = lambda t: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t))  # noqa: E731
+    return {'type': 'Custom', 'start': iso(hour - 23 * 3600), 'end': iso(hour)}
+
+
 def summary(cfg):
     t = Technitium(cfg)
-    d = t.call('/api/dashboard/stats/get', {'type': 'LastDay', 'utc': 'true'})
+    d = t.call('/api/dashboard/stats/get', dict(last_day(), utc='true'))
     st = d.get('stats') or {}
     total, blocked = int(st.get('totalQueries') or 0), int(st.get('totalBlocked') or 0)
     chart = d.get('mainChartData') or {}
@@ -348,7 +358,8 @@ def summary(cfg):
     def at(label, i):
         v = sets.get(label) or []
         return int(v[i] or 0) if i < len(v) else 0
-    series = [{'t': _ts(lab), 'total': at('Total', i), 'blocked': at('Blocked', i)}
+    # a label is the end of its hour
+    series = [{'t': _ts(lab) - 3600, 'total': at('Total', i), 'blocked': at('Blocked', i)}
               for i, lab in enumerate(chart.get('labels') or [])]
     s, on = blocking_state(t)
     return {
@@ -367,7 +378,7 @@ def summary(cfg):
 
 def clients(cfg):
     t = Technitium(cfg)
-    top = t.call('/api/dashboard/stats/getTop', {'type': 'LastDay', 'statsType': 'TopClients', 'limit': 1000})
+    top = t.call('/api/dashboard/stats/getTop', dict(last_day(), statsType='TopClients', limit=1000, noReverseLookup='true'))
     rows = top.get('topClients') or []
     return {'ok': True, 'period': 86400, 'top_only': len(rows) >= 1000,
             'clients': {x.get('name', ''): {'total': int(x.get('hits') or 0), 'blocked': None} for x in rows}}
@@ -433,7 +444,7 @@ def log(cfg, n, since=0, macs=None, profs=None):
             hit = covered(dom, blocked)
             gsvc = next((s for s in privacy.SERVICES if covered(dom, set(s['domains'])) and
                          covered(dom, set(g.get('blocked') or []))), None) if str(gname or '').startswith(('UniSense ',)) else None
-            if rt == 'UpstreamBlocked':
+            if rt in UPSTREAM:
                 w = {'kind': 'list', 'why': 'Blocked by the DNS server Technitium asks'}
             elif sid:
                 w = {'kind': 'service', 'why': 'Blocked service: %s' % privacy.SERVICE_BY_ID.get(sid, {}).get('name', sid), 'rule': rule_,

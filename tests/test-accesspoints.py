@@ -271,7 +271,7 @@ with open(TMP + '/leases', 'w') as f:
 os.utime(TMP + '/leases', (now + 5, now + 5))
 again()
 t('never more than its web server takes', len(r1.names['names']) <= 500 and len(max(r1.bodies, key=len)) < 65536, (len(r1.names['names']), len(max(r1.bodies, key=len))))
-t('leaving takes them back', ap.leave(uid(1)) == {'ok': True} and r1.names == {'sig': '', 'names': {}}, r1.names)
+t('leaving takes them back', ap.leave(uid(1))['ok'] is True and r1.names == {'sig': '', 'names': {}}, r1.names)
 
 print('answers that are not what they should be')
 for name, raw in (('no JSON', b'<html>'), ('a list', b'[]'), ('no result', b'{}'), ('nothing', b''), ('a wrong type', b'{"result": "x"}'), ('an empty result', b'{"result": []}')):
@@ -296,6 +296,90 @@ for junk in ('', '[]', '{"aps": 5, "last": {"x": 1}, "prev": [], "t": "now"}', '
     if not r['aps'][0]['ok']:
         break
 t('a damaged state file repairs itself', r['aps'][0]['ok'], r['aps'][0])
+
+print('one that misbehaves must not take the others with it')
+import socket                                                            # noqa: E402
+
+
+class Odd:
+    """a TCP server that answers with exactly these bytes, or drop by drop"""
+    def __init__(self, data, drip=0):
+        self.s = socket.create_server(('127.0.0.1', 0))
+        self.url = 'http://127.0.0.1:%d/ubus' % self.s.getsockname()[1]
+        self.data, self.drip = data, drip
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while True:
+            c, _ = self.s.accept()
+            threading.Thread(target=self.one, args=(c,), daemon=True).start()
+
+    def one(self, c):
+        try:
+            c.recv(65536)
+            if not self.drip:
+                c.sendall(self.data)
+            else:
+                c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n')
+                while True:
+                    c.sendall(b' ')
+                    time.sleep(self.drip)
+        except OSError:
+            pass
+        c.close()
+
+
+def beside(url, name='Odd', key=K2):
+    config((uid(1), 'Upstairs AP', r1.url, K1, r1.fp), (uid(4), name, url, key, ''))
+    try:
+        r = again()
+    except Exception as e:                                               # noqa: BLE001
+        return False, '%s: %s' % (type(e).__name__, e)
+    return r['aps'][0]['ok'] and not r['aps'][1]['ok'] and bool(r['aps'][1]['error']), [(x['ok'], x['error']) for x in r['aps']]
+
+
+for name, data in (('not a web server (an SSH banner)', b'SSH-2.0-dropbear\r\n'), ('nothing at all', b''), ('half an answer', b'HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{"js'),
+                   ('JSON nested without end', b'HTTP/1.1 200 OK\r\n\r\n' + b'[' * 200000)):
+    ok, got = beside(Odd(data).url)
+    t(name, ok, got)
+hop = Router(K2)
+ok, got = beside(Odd(b'HTTP/1.1 302 Found\r\nLocation: ' + hop.url.encode() + b'\r\nContent-Length: 0\r\n\r\n').url)
+t('one that sends us elsewhere is not followed', ok and not hop.bodies and '302' in got[1][1], (got, hop.bodies))
+ap.DEADLINE, was = 3, ap.DEADLINE
+t0 = time.time()
+ok, got = beside(Odd(b'', drip=0.3).url)
+t('one that answers drop by drop: given up on (%.1f s)' % (time.time() - t0), ok and time.time() - t0 < 4.5 and 'slow' in got[1][1], got)
+t0 = time.time()
+r = ap.leave(uid(4))
+t('leaving such a one does not wait forever either', r['ok'] is False and time.time() - t0 < 4, r)
+ap.DEADLINE = was
+r3.reply = dict(good, radios=[{'dev': ['x'], 'ssid': 'N', 'band': ['5']}, {'dev': 'phy1-ap0', 'ssid': 'N', 'band': {}}], stations=[[A, ['phy1-ap0'], 1, 1, 1, 1, 1], [[1], {}, 1, 1, 1, 1, 1]])
+try:
+    config((uid(1), 'Upstairs AP', r1.url, K1, r1.fp), (uid(2), 'Garage', r3.url, K2, ''))
+    r = again()
+    t('lists where names should be', r['aps'][0]['ok'], r['aps'])
+except Exception as e:                                                   # noqa: BLE001
+    t('lists where names should be', False, '%s: %s' % (type(e).__name__, e))
+r3.reply = dict(good, stations=[[A, 'phy1-ap0', 0, 0, 0, 10, 5]])
+r1.reply['stations'] = []
+w = again()['wifi'][A]
+t('a driver that reports no signal: unknown, not "0 dBm, strong"', w['now'] and w['signal'] is None, w)
+r3.reply = good
+said = subprocess.run([sys.executable, '-c', 'import sys; sys.path.insert(0, %r); import accesspoints as a; a.run(None, True); a.run(None, True)' % str(LIB)], capture_output=True, text=True).stderr
+t('nothing is said while all is well', said == '', said)
+config((uid(1), 'Upstairs AP', r1.url, K1, r1.fp), (uid(3), 'Secret Name', 'http://127.0.0.1:9/ubus', K2, ''))
+said = subprocess.run([sys.executable, '-c', 'import sys; sys.path.insert(0, %r); import accesspoints as a; a.run(None, True); a.run(None, True)' % str(LIB)], capture_output=True, text=True).stderr
+t('a problem is told once for the dev logs, not on every poll, and without the name', said.count('access point 2 of 2: no answer') == 1 and 'Secret Name' not in said and K2 not in said, said)
+r3.reply = good
+config((uid(1), 'Upstairs AP', r1.url, K1, r1.fp), (uid(2), 'Garage', r3.url, K2, ''))
+with open(TMP + '/ap/lock', 'w') as held:
+    import fcntl
+    fcntl.flock(held, fcntl.LOCK_EX)
+    ap.LOCK_WAIT, was = 1, ap.LOCK_WAIT
+    t0 = time.time()
+    r = ap.run()
+    t('another request still busy: the last known answer after a short wait', time.time() - t0 < 3 and len(r['aps']) == 2, r['aps'])
+    ap.LOCK_WAIT = was
 
 print('many')
 r1.reply['stations'] = [sta('aa:bb:%02x:%02x:00:09' % (i >> 8, i & 255), rx=i) for i in range(512)]

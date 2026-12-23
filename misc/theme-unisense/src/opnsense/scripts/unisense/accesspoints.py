@@ -22,13 +22,15 @@
 
     Copyright (c) 2026 Ox1d3x3 — BSD 2-Clause (see LICENSE)
 """
-import concurrent.futures
+import copy
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -47,6 +49,8 @@ SHAPE = {'aps': {'*': {}}, 'last': {'*': []}, 'prev': {'*': {}}, 't': 0}
 MAX_APS = 16
 FRESH = 8                   # several open maps share one answer
 TIMEOUT = 5                 # an access point that is off must not hold up the others
+DEADLINE = 12               # nor one that answers drop by drop: all of its calls together
+LOCK_WAIT = 15              # for another page's poll; then the last known answer
 WAIT_REFUSED = 60           # a refused key is not tried again on every poll
 KEEP_LAST = 30 * 86400      # where a device was last connected
 KEEP_MAX = 2000
@@ -56,6 +60,7 @@ NOBODY = '0' * 32
 UUID = re.compile(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
 BANDS = {'2.4', '5', '6', '60'}
 
+ODD = 'it did not answer like an OpenWrt access point'
 GONE = 'this access point no longer knows UniSense. Make a new code there and add it again'
 
 
@@ -111,15 +116,15 @@ class AP:
             raise IOError('no answer (%s)' % (getattr(e.reason, 'strerror', None) or e.reason))
         except OSError as e:
             raise IOError('no answer (%s)' % (e.strerror or e))
-        except ValueError:
-            raise IOError('it did not answer like an OpenWrt access point')
+        except (ValueError, http.client.HTTPException, RecursionError):
+            raise IOError(ODD)
         if not isinstance(d, dict):
-            raise IOError('it did not answer like an OpenWrt access point')
+            raise IOError(ODD)
         if isinstance(d.get('error'), dict):
             return -1, None                     # "Access denied": no such session (any more)
         res = d.get('result')
         if not isinstance(res, list) or not res or not isinstance(res[0], int):
-            raise IOError('it did not answer like an OpenWrt access point')
+            raise IOError(ODD)
         return res[0], res[1] if len(res) > 1 else None
 
     def _login(self):
@@ -154,13 +159,18 @@ class AP:
             return
         try:
             d = self.call('status')
+            sta, info = stations(d), about(d)
         except Refused as e:
             k.update(error=str(e), refused=True, refused_at=now, sta=[])
             return
         except IOError as e:
             k.update(error=str(e), refused=False, sta=[])
             return
-        k.update(error='', refused=False, ok_at=int(now), sta=stations(d), info=about(d))
+        except Exception as e:                  # an answer no check here thought of: this one's problem only
+            k.update(error=ODD, refused=False, sta=[])
+            print('%s: %s' % (type(e).__name__, e), file=sys.stderr)
+            return
+        k.update(error='', refused=False, ok_at=int(now), sta=sta, info=info)
         if k['info']['uniwrt'] and names and d.get('names_sig') != names['sig']:
             try:
                 self.call('names', names)
@@ -174,7 +184,7 @@ def about(d):
     radios = []
     for r in d.get('radios') if isinstance(d.get('radios'), list) else []:
         if isinstance(r, dict) and text(r.get('ssid')):
-            radios.append({'dev': text(r.get('dev'), 32), 'ssid': text(r.get('ssid')), 'band': r['band'] if r.get('band') in BANDS else '',
+            radios.append({'dev': text(r.get('dev'), 32), 'ssid': text(r.get('ssid')), 'band': r['band'] if isinstance(r.get('band'), str) and r['band'] in BANDS else '',
                            'channel': int(num(r.get('channel'), 0, 1000)), 'up': r.get('up') is not False,
                            # hostapd counts how busy the channel is from 0 to 255
                            'busy': None if r.get('busy') is None else round(num(r.get('busy'), 0, 255) / 2.55), 'clients': int(num(r.get('clients'), 0, 10000))})
@@ -186,16 +196,16 @@ def about(d):
 
 
 def stations(d):
-    """[mac, network name, band, channel, signal dBm, Mbit/s down, up, bytes received]"""
+    """[mac, network name, band, channel, signal dBm (None: the driver does not say), Mbit/s down, up, bytes received]"""
     nets = {r['dev']: r for r in about(d)['radios']}
     out = []
     for s in d.get('stations') if isinstance(d.get('stations'), list) else []:
-        if not isinstance(s, list) or len(s) < 7:
+        if not isinstance(s, list) or len(s) < 7 or not isinstance(s[0], str) or not isinstance(s[1], str):
             continue
         mac, net = hostnames.clean_mac(s[0]), nets.get(s[1])
         if mac and net:
             # the router's view: what it sends (tx) is the device's download; its rates are in kbit/s
-            out.append([mac, net['ssid'], net['band'], net['channel'], int(num(s[2], -120, 0)), round(num(s[4]) / 1000), round(num(s[3]) / 1000), int(num(s[5]))])
+            out.append([mac, net['ssid'], net['band'], net['channel'], int(num(s[2], -120, 0)) or None, round(num(s[4]) / 1000), round(num(s[3]) / 1000), int(num(s[5]))])
     return out[:1024]
 
 
@@ -250,7 +260,7 @@ def place(state, aps, now):
             joined = num(o[1]) if o else now
             if ap not in kept or s[7] > kept[ap][0]:
                 kept[ap] = [s[7], joined]
-            rank = (bool(o) and s[7] > num(o[0]) or not o and bool(old), joined, s[4])
+            rank = (bool(o) and s[7] > num(o[0]) or not o and bool(old), joined, s[4] or -200)
             if best is None or rank > best[0]:
                 best = (rank, ap, s)
         state['prev'][mac] = kept
@@ -295,6 +305,45 @@ def save(state):
     os.replace(STATE_FILE + '.tmp', STATE_FILE)
 
 
+def ask_all(ask, state, names, force):
+    """asks them side by side, each on a copy of what is kept: one that is not done in time changes nothing"""
+    jobs = []
+    for a in ask:
+        job = AP(a, copy.deepcopy(state['aps'].get(a['id'], {})))
+        th = threading.Thread(target=job.poll, args=(names, force), daemon=True)
+        th.start()
+        jobs.append((a, job, th))
+    end = time.monotonic() + DEADLINE
+    for a, job, th in jobs:
+        th.join(max(0, end - time.monotonic()))
+        if th.is_alive():
+            kept = state['aps'].get(a['id'], {})
+            state['aps'][a['id']] = dict(kept, ident=ident(a), error='it is too slow to answer', refused=False, sta=[])
+        else:
+            state['aps'][a['id']] = job.kept
+
+
+def tell(aps, before, state):
+    """a problem that is new goes to the dev logs (stderr), once and without the access point's name"""
+    for i, a in enumerate(aps, 1):
+        err = state['aps'].get(a['id'], {}).get('error') or ''
+        if err and err != before.get(a['id']):
+            print('access point %d of %d: %s' % (i, len(aps), err), file=sys.stderr)
+
+
+def locked(lock):
+    """a second page waits for the first one's answer, but not forever"""
+    end = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            if time.monotonic() > end:
+                return False
+            time.sleep(0.05)
+
+
 def run(only=None, force=False):
     root = sh.config_root()
     aps = settings(root)
@@ -302,17 +351,18 @@ def run(only=None, force=False):
         return {'ok': True, 't': int(time.time()), 'aps': [], 'wifi': {}}
     os.makedirs(DIR, mode=0o700, exist_ok=True)
     with open(os.path.join(DIR, 'lock'), 'w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)        # a second page waits and gets the first one's answer
+        mine = locked(lock)
         state = load()
         ids = {a['id'] for a in aps}
         state['aps'] = {i: k for i, k in state['aps'].items() if i in ids}
+        if not mine:
+            return answer(state, aps)
         ask = [a for a in aps if a['id'] == only] if only else aps if force or not 0 <= time.time() - state['t'] < FRESH or \
             any(state['aps'].get(a['id'], {}).get('ident') != ident(a) for a in aps) else []
         if ask:
-            names = names_for(root)
-            polls = [AP(a, state['aps'].setdefault(a['id'], {})) for a in ask]
-            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-                list(pool.map(lambda p: p.poll(names, force), polls))
+            before = {i: k.get('error') for i, k in state['aps'].items()}
+            ask_all(ask, state, names_for(root), force)
+            tell(aps, before, state)
             if not only:
                 state['t'] = int(time.time())
         res = answer(state, aps)
@@ -326,11 +376,18 @@ def leave(uuid):
     cfg = [a for a in settings(sh.config_root()) if a['id'] == uuid]
     if not cfg:
         return {'ok': False, 'error': 'unknown access point'}
-    try:
-        AP(cfg[0], {}).call('names', {'sig': '', 'names': {}})
-        return {'ok': True}
-    except IOError as e:
-        return {'ok': False, 'error': str(e)}
+    res = {'ok': False, 'error': 'it is too slow to answer'}
+
+    def go():
+        try:
+            AP(cfg[0], {}).call('names', {'sig': '', 'names': {}})
+            res.update(ok=True, error='')
+        except IOError as e:
+            res['error'] = str(e)
+    th = threading.Thread(target=go, daemon=True)
+    th.start()
+    th.join(DEADLINE)
+    return dict(res)
 
 
 def main(argv):

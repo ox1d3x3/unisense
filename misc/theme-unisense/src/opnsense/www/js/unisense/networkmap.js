@@ -607,6 +607,7 @@
         });
         S.aps = d.aps.filter(function (a) { return a && a.id; });
         S.wifi = wifi;
+        S.apsNow = +d.t || Date.now() / 1000;       // the firewall's clock: a phone's may be wrong
         placeAps();
         return true;
     }
@@ -624,11 +625,22 @@
         });
     }
 
-    function loadAps() {
-        return fetchJson('/api/unisense/accesspoints/status', 30000).then(function (d) {
+    /* one that is slow must not have the next refresh ask on top of it; after a change (fresh) an
+       answer from before it is dropped */
+    function loadAps(fresh) {
+        if (S.apsAsked && !fresh) {
+            return S.apsAsked;
+        }
+        var me = fetchJson('/api/unisense/accesspoints/status', 30000).then(function (d) {
+            if (S.apsAsked !== me) {
+                return false;
+            }
+            S.apsAsked = null;
             S.canAps = !!(d && d.ok);
             return useAps(d);
         });
+        S.apsAsked = me;
+        return me;
     }
 
     /* a device that is on now but on none of them has moved to one that is not connected here (or to
@@ -638,7 +650,7 @@
     function wifiOf(mac) {
         var w = S.wifi[mac];
         var d = S.devices[mac];
-        if (!w || (!w.now && d && d.online && Date.now() / 1000 - w.t > LAST_FOR)) {
+        if (!w || (!w.now && d && d.online && S.apsNow - w.t > LAST_FOR)) {
             return null;
         }
         return w;
@@ -893,10 +905,16 @@
         }
         AP.open({
             t: t, post: postJson, copy: copyText,
-            aps: function () { return S.aps; },
+            aps: function () {                  // by the name it has on the map, when it has one of its own there
+                return S.aps.map(function (a) {
+                    var l = S.labels[S.apNode[a.id]];
+                    return l && l.name ? Object.assign({}, a, { name: l.name }) : a;
+                });
+            },
             use: function (d) {                 // just connected: a device moved by hand was moved from its old place
                 var was = {};
                 Object.keys(S.pins).forEach(function (m) { was[m] = drawnUnder(m); });
+                S.apsAsked = null;
                 useAps(d);
                 var moved = Object.keys(was).filter(function (m) { return drawnUnder(m) !== was[m]; });
                 moved.forEach(function (m) { delete S.pins[m]; });
@@ -908,7 +926,7 @@
                 }
                 renderAll();
             },
-            reload: function () { return loadAps().then(renderAll); }
+            reload: function () { return loadAps(true).then(renderAll); }
         });
     }
 
@@ -1500,7 +1518,7 @@
     }
 
     function sigText(w) {
-        return w.ssid + ' · ' + w.signal + ' dBm, ' + AP.word(w.signal, t);
+        return w.ssid + (w.signal ? ' · ' + w.signal + ' dBm, ' + AP.word(w.signal, t) : '');
     }
 
     function tile(d, up, pos, fold) {
@@ -1514,7 +1532,7 @@
         var meta = [netName, d.ips[0] || '', d.vendor || ''].filter(Boolean).map(esc).join(' · ');
         var w = AP && wifiOf(d.mac);
         if (w && w.now) {
-            meta = AP.bars(w.signal, sigText(w)) + [esc(AP.band(w.band)), meta].filter(Boolean).join(' · ');
+            meta = (w.signal ? AP.bars(w.signal, sigText(w)) : '') + [esc(AP.band(w.band)), meta].filter(Boolean).join(' · ');
         }
         var tw = sameName(d);
         var twin = tw.length ? t('twinSame', 'Same name as') + ' ' + tw.map(label).join(', ') : '';
@@ -3435,7 +3453,7 @@
         }
         return [
             [t('wifi', 'Wi-Fi'), net],
-            [t('signal', 'Signal'), AP.bars(w.signal, sigText(w)) + ' ' + esc(w.signal + ' dBm') + ' <small>' + esc(AP.word(w.signal, t)) + '</small>'],
+            [t('signal', 'Signal'), !w.signal ? '&mdash;' : AP.bars(w.signal, sigText(w)) + ' ' + esc(w.signal + ' dBm') + ' <small>' + esc(AP.word(w.signal, t)) + '</small>'],
             [t('linkSpeed', 'Wi-Fi link'), w.down || w.up ? '↓ ' + esc(w.down) + ' · ↑ ' + esc(w.up) + ' Mb/s' : '&mdash;']
         ];
     }

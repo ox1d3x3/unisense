@@ -9,7 +9,8 @@
     route (for PPPoE that is pppoe0): bytes down and up (from its counters), the
     gateway's latency, jitter and loss (dpinger, through the core's
     gateway_status.php), how many packets the firewall blocked (pf's interface
-    counters, through the core's pfstatistics.py) and the open connections
+    counters, through the core's pfstatistics.py; a bridge and its ports count
+    each packet once) and the open connections
     (states). 24 hours of samples are kept in /var/db/unisense/internet.json,
     with a running all-time total of the bytes down and up. The total starts
     from Reporting › Health's traffic history (the RRD of the WAN) when that
@@ -151,15 +152,37 @@ def pf_stats():
 
 
 def pf_blocked(stats):
-    """blocked packets, all real interfaces together (groups such as 'all' are left out)"""
-    total = 0
+    """{interface: packets it blocked}, real interfaces only (groups such as 'all' are left out)"""
+    out = {}
     for name, c in ((stats or {}).get('interfaces') or {}).items():
-        if not re.search(r'\d$', name) or not isinstance(c, dict):
-            continue
-        for k, v in c.items():
-            if k.endswith('_block_packets') and isinstance(v, int):
-                total += v
-    return total
+        if re.search(r'\d$', name) and isinstance(c, dict):
+            out[name] = sum(v for k, v in c.items() if k.endswith('_block_packets') and isinstance(v, int))
+    return out
+
+
+def parse_members(text):
+    return re.findall(r'^\s+member: (\S+)', text or '', re.M)
+
+
+def bridges(names):
+    """({bridge: its ports}, whether pf checks the ports too: net.link.bridge.pfil_member, on by default in OPNsense)"""
+    found = {n: parse_members(run(['/sbin/ifconfig', n])) for n in names if re.match(r'^bridge\d+$', n)}
+    return found, not found or run(['/sbin/sysctl', '-n', 'net.link.bridge.pfil_member']).strip() != '0'
+
+
+def blocked_since(now, before, members, ports_checked):
+    """blocked packets since the last sample, each one once. The kernel shows pf a broadcast on a bridge
+    up to three times (if_bridge.c, bridge_input: as a bridged packet, as the port's own and as the
+    bridge's own), so a bridge counts as the larger of its own number and its ports'. When pf does not
+    check the ports, all they can have is those copies. An interface that was not there before starts at zero"""
+    if not isinstance(now, dict) or not isinstance(before, dict):
+        return 0                                # first sample, or a store from 1.45 (one number for all)
+    grown = {n: delta(v, before[n]) for n, v in now.items() if isinstance(before.get(n), int)}
+    total = 0
+    for br, ports in members.items():
+        ports = sum(grown.pop(p, 0) for p in ports)
+        total += max(grown.pop(br, 0), ports if ports_checked else 0)
+    return total + sum(grown.values())
 
 
 def pf_states(stats):
@@ -223,7 +246,7 @@ def delta(now, before):
     return now - before if now >= before else now
 
 
-def add_sample(d, now, dev, ctr, gw, blocked, states):
+def add_sample(d, now, dev, ctr, gw, blocked, states, members=None, ports_checked=True):
     """one sample into the store; returns the store"""
     prev = d.get('prev') or {}
     rows = d.get('m') or []
@@ -231,8 +254,8 @@ def add_sample(d, now, dev, ctr, gw, blocked, states):
     fresh = prev.get('t') and 0 < now - prev['t'] <= GAP
     if ctr and fresh and prev.get('dev') == dev:
         rx, tx = delta(ctr[0], prev.get('rx')), delta(ctr[1], prev.get('tx'))
-    if fresh and blocked is not None:
-        blk = delta(blocked, prev.get('blk'))
+    if fresh:
+        blk = blocked_since(blocked, prev.get('blk'), members or {}, ports_checked)
     state = 2 if not dev else (gw_state(gw) if gw else 0)
     secs = now - prev['t'] if fresh else 60
     rows.append([int(now), rx, tx, num(gw.get('delay')) if gw else None, num(gw.get('loss')) if gw else None,
@@ -349,7 +372,8 @@ def cmd_sample():
         cur, _limit, _ins = pf_states(stats)
         if not isinstance(d.get('total'), dict):
             seed_total(d, wan_key(dev)[0], time.time())
-        add_sample(d, time.time(), dev, counters(dev), gw, pf_blocked(stats), cur)
+        blocked = pf_blocked(stats)
+        add_sample(d, time.time(), dev, counters(dev), gw, blocked, cur, *bridges(blocked))
         save(d)
 
 

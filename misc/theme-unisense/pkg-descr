@@ -35,6 +35,16 @@ or email.
 Plugin Changelog
 ================
 
+1.45.1
+
+* Access points: one that is slow, broken or answers from elsewhere no longer
+  affects the others; no signal bars when the driver reports none; the list
+  uses the names from the map; problems are recorded in the dev logs.
+* Internet: blocked packets on bridges are counted once; no false peaks after
+  a PPPoE reconnect or a failed reading.
+* Technitium, now tested on a real server: the 24-hour numbers include the
+  current hour; upstream blocks from the cache are shown as blocked.
+
 1.45.0
 
 * Network Map: connect OpenWrt access points with a pairing code (UniWRT 2.1

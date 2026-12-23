@@ -11,6 +11,7 @@ Dns/DnsServer.cs IsAllowedAsync / ProcessBlockedQueryAsync, Apps/AdvancedBlockin
     app's group; the app picks the group of the most specific network that holds the client.
 resolve() below decides each name the same way, so the checks test what a device would get.
 """
+import calendar
 import importlib
 import ipaddress
 import json
@@ -187,7 +188,11 @@ class Handler(BaseHTTPRequestHandler):
             T.config_writes += 1
             return self.ok()
         if p == '/api/dashboard/stats/get':
-            labels = ['2026-12-23T%02d:00:00.0000000Z' % h for h in range(24)]
+            # as the real one (15.6.2): "LastDay" leaves the current hour out, so UniSense asks for its own 24 hours
+            if q.get('type') != 'Custom':
+                return self.err('UniSense should ask for the hours up to now')
+            start, end = (calendar.timegm(time.strptime(q[k], '%Y-%m-%dT%H:%M:%SZ')) for k in ('start', 'end'))
+            labels = [time.strftime('%Y-%m-%dT%H:00:00.0000000Z', time.gmtime(h + 3600)) for h in range(start, end + 1, 3600)]
             return self.ok({'stats': {'totalQueries': 925, 'totalBlocked': 49, 'blockListZones': 307447, 'blockedZones': len(T.blocked)},
                             'mainChartData': {'labels': labels, 'datasets': [
                                 {'label': 'Total', 'data': [30 + i for i in range(24)]},
@@ -196,6 +201,8 @@ class Handler(BaseHTTPRequestHandler):
                             'topDomains': [{'name': 'www.google.com', 'hits': 34}],
                             'topBlockedDomains': [{'name': 'ads.example', 'hits': 20}]})
         if p == '/api/dashboard/stats/getTop':
+            if q.get('type') != 'Custom' or q.get('noReverseLookup') != 'true':
+                return self.err('the hours up to now, and no name lookup per client')
             return self.ok({'topClients': [{'name': '10.10.0.50', 'hits': 463}, {'name': '10.10.0.51', 'hits': 12}]})
         if p == '/api/logs/query':
             if not any(x.get('classPath') == q.get('classPath') for a in T.apps for x in a['dnsApps']):
@@ -424,7 +431,9 @@ def main():
         {'rowNumber': 4, 'timestamp': '2026-12-23T10:00:03Z', 'clientIpAddress': '10.10.0.52', 'protocol': 'Udp', 'responseType': 'Blocked',
          'rcode': 'NxDomain', 'qname': 'ads.example', 'qtype': 'A', 'qclass': 'IN', 'answer': ''},
         {'rowNumber': 5, 'timestamp': '2026-12-23T10:00:04Z', 'clientIpAddress': '10.10.0.52', 'protocol': 'Udp', 'responseType': 'UpstreamBlocked',
-         'rcode': 'NxDomain', 'qname': 'up.example', 'qtype': 'A', 'qclass': 'IN', 'answer': ''}]
+         'rcode': 'NxDomain', 'qname': 'up.example', 'qtype': 'A', 'qclass': 'IN', 'answer': ''},
+        {'rowNumber': 6, 'timestamp': '2026-12-23T10:00:05Z', 'clientIpAddress': '10.10.0.52', 'protocol': 'Udp', 'responseType': 'UpstreamBlockedCached',
+         'rcode': 'NxDomain', 'qname': 'again.example', 'qtype': 'A', 'qclass': 'IN', 'answer': ''}]
     lg = run('log', '50')
     rows = {x['domain']: x for x in lg.get('rows') or []}
     t('log: read from the app that can answer (not Log Exporter), times in UTC', lg.get('ok') and
@@ -436,6 +445,8 @@ def main():
       rows['www.tiktok.com']['mac'] == 'aa:bb:cc:00:00:50' and rows['www.tiktok.com']['profiles'][0]['name'] == 'Kids', rows.get('login.callofduty.com'))
     t('log: a block list, and an upstream block', 'block list' in rows.get('ads.example', {}).get('why', {}).get('why', '') and
       'Technitium asks' in rows.get('up.example', {}).get('why', {}).get('why', ''), (rows.get('ads.example'), rows.get('up.example')))
+
+    t('log: an upstream block answered from the cache is still a block', 'Technitium asks' in rows['again.example'].get('why', {}).get('why', ''), rows.get('again.example'))
 
     print('leaving Technitium')
     T.blocked.add('mine.example')

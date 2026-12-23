@@ -117,10 +117,16 @@ def urlopen(req, timeout=10):
             save(pins)
 
 
+class _Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None                             # the 3xx is the answer (an HTTPError)
+
+
 def urlopen_only(req, fp, timeout=10):
     """HTTPS to a server whose certificate is known in advance (its SHA-256 came with a pairing code):
-    that one or nothing, whoever signed it. Never through a proxy. Without https: a plain request"""
-    handlers = [urllib.request.ProxyHandler({})]
+    that one or nothing, whoever signed it. Never through a proxy, never on to another address.
+    Without https: a plain request"""
+    handlers = [urllib.request.ProxyHandler({}), _Stay()]
     if urllib.parse.urlsplit(req.full_url).scheme == 'https':
         handlers.append(_Handler(fp or '-', []))
     return urllib.request.build_opener(*handlers).open(req, timeout=timeout)

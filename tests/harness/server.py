@@ -160,13 +160,13 @@ MOCKS = {
          'expired': True, 'manufacturer': '', 'hostname': ''}],
     '/api/kea/leases4/search': grid([
         {'address': '192.168.1.31', 'hwaddr': '3c:5a:b4:77:88:99', 'hostname': 'Pixel-9.', 'if': 'igc1', 'if_descr': 'LAN'},
-        {'address': '192.168.1.77', 'hwaddr': '8c:85:90:00:00:09', 'hostname': 'Rehenomas-iPad', 'if': 'igc1', 'if_descr': 'LAN',
+        {'address': '192.168.1.77', 'hwaddr': '8c:85:90:00:00:09', 'hostname': 'Sams-iPad', 'if': 'igc1', 'if_descr': 'LAN',
          'mac_info': 'Apple, Inc.'},
         {'address': '192.168.30.20', 'hwaddr': '9a:00:00:00:00:30', 'hostname': 'guest-laptop', 'if': 'igc1_vlan30',
          'if_descr': 'GUEST'}]),
     '/api/dnsmasq/leases/search': grid([
         {'address': '192.168.1.31', 'hostname': 'pixel-9', 'hwaddr': '3c:5a:b4:77:88:99', 'expire': 2000000000},
-        {'address': '192.168.1.77', 'hostname': 'Rehenomas-iPad', 'hwaddr': '8c:85:90:00:00:09', 'expire': 1999999000},
+        {'address': '192.168.1.77', 'hostname': 'Sams-iPad', 'hwaddr': '8c:85:90:00:00:09', 'expire': 1999999000},
         {'address': '192.168.1.42', 'hostname': '*', 'hwaddr': '7c:2e:0d:de:ad:01', 'expire': 1999998000}]),
     '/api/dnsmasq/settings/get': {'dnsmasq': {'enable': '1', 'dhcp': {'lease_max': ''}}},
     '/api/diagnostics/firewall/pf_states': {'current': '1210', 'limit': '1617800'},
@@ -508,14 +508,17 @@ class Handler(SimpleHTTPRequestHandler):
         return self._json({'errorMessage': 'Endpoint not found'}, 404)
 
     # access points as accesspoints.py answers (tests fill 'aps' and 'wifi'; 'off': no privilege)
-    APS = {'off': False, 'aps': [], 'wifi': {}, 'calls': [], 'refuse': ''}
+    APS = {'off': False, 'aps': [], 'wifi': {}, 'calls': [], 'refuse': '', 'slow': 0, 'asked': 0, 'skew': 0}
 
     def aps_api(self, name):
         A = Handler.APS
         if A['off']:
             return self._json({'status': 403, 'message': 'Forbidden'}, 403)
-        full = {'ok': True, 't': int(time.time()), 'aps': A['aps'], 'wifi': A['wifi']}
+        full = {'ok': True, 't': int(time.time()) + A['skew'], 'aps': A['aps'],
+                'wifi': {m: dict(w, t=w['t'] + A['skew']) for m, w in A['wifi'].items()}}
         if name == 'status':
+            A['asked'] += 1
+            time.sleep(A['slow'])
             return self._json(full)
         body = self.sh_body()
         A['calls'].append([name, body])
@@ -1063,7 +1066,7 @@ class Handler(SimpleHTTPRequestHandler):
     SH_REQS = [
         {'id': 'a1b2c3d4e5f6', 't': int(time.time()) - 600, 'ip': '192.168.1.20', 'name': 'Mahabub', 'site': 'gigabyte.com',
          'kind': 'domain', 'reason': 'BIOS and driver downloads for my motherboard.', 'status': 'pending', 'until': 0},
-        {'id': 'b1b2c3d4e5f6', 't': int(time.time()) - 3600, 'ip': '192.168.20.15', 'name': 'Rehenoma', 'site': 'shop.example.com',
+        {'id': 'b1b2c3d4e5f6', 't': int(time.time()) - 3600, 'ip': '192.168.20.15', 'name': 'Sam', 'site': 'shop.example.com',
          'kind': 'domain', 'reason': 'Uni textbook order <b>urgent</b>', 'status': 'pending', 'until': 0},
         {'id': 'c1b2c3d4e5f6', 't': int(time.time()) - 86400, 'ip': '192.168.1.42', 'name': 'Guest', 'site': 'casino.example',
          'kind': 'domain', 'reason': 'please', 'status': 'declined', 'until': 0}]

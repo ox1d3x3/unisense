@@ -1078,6 +1078,19 @@ def snapshot():
             snap['update'] = scrub(json.load(f))
     except (OSError, ValueError):
         pass
+    try:                                        # access points: how each one does, without names or networks
+        with open(os.path.join(DB_DIR, 'accesspoints', 'state.json')) as f:
+            aps = json.load(f)['aps'].values()
+        snap['access_points'] = []
+        for a in aps:
+            i = a.get('info') or {}
+            snap['access_points'].append({
+                'ok_ago_s': int(time.time() - a['ok_at']) if a.get('ok_at') else None, 'error': a.get('error') or a.get('names_error') or '',
+                'model': i.get('model'), 'os': i.get('os'), 'uniwrt': i.get('uniwrt'), 'router': i.get('router'), 'addresses': len(i.get('macs') or []),
+                'devices': len(a.get('sta') or []), 'without_signal': sum(1 for s in a.get('sta') or [] if s[4] is None),
+                'radios': [[r.get('band'), r.get('channel'), r.get('busy'), r.get('up'), r.get('clients')] for r in i.get('radios') or []]})
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+        pass
     try:
         import xml.etree.ElementTree as ET
         root = ET.parse(CONFIG).getroot()

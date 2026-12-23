@@ -1275,12 +1275,38 @@ def main():
         pg.click(f'.usn-tile[data-mac="{PX}"]'); pg.wait_for_timeout(300)
         check(pg.evaluate('() => window.__x') is None and '<b>Guest</b>' in pg.inner_text('.usn-panel'), 'names from an access point are shown as text, never run')
         pg.keyboard.press('Escape')
+        # one whose driver does not tell the signal
+        _H.APS['wifi'][MB] = dict(_H.APS['wifi'][MB], signal=None)
+        pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(1500)
+        pg.click(f'.usn-tile[data-mac="{MB}"]'); pg.wait_for_timeout(400)
+        txt = pg.inner_text('.usn-panel')
+        check(pg.locator(f'.usn-tile[data-mac="{MB}"] .usn-sig').count() == 0 and 'Home · 5 GHz' in txt and 'null' not in txt and 'dBm' not in txt,
+              'no signal reported: no bars and no made-up number')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+        # a slow answer: the next refresh waits for it instead of asking again
+        _H.APS.update(slow=2, asked=0)
+        for _ in range(3):
+            pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(450)
+        pg.wait_for_timeout(2600)
+        check(_H.APS['asked'] == 1, f'a slow access point is not asked again while it answers ({_H.APS["asked"]})')
+        _H.APS['slow'] = 0
+        # the name given on the map is the one in the list
+        _LB['a1']['name'] = 'Loft'
+        pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(1500)
+        pg.click('[data-usn="aps"]'); pg.wait_for_selector('.usn-ap'); pg.wait_for_timeout(300)
+        check('Loft' in pg.locator('.usn-ap').first.inner_text(), 'the list shows the name it has on the map')
+        pg.click('.usn-modal .close'); pg.wait_for_timeout(300)
+        _LB['a1']['name'] = ''
         # off, then gone from the list
         _H.APS['aps'][0].update(ok=False, error='no answer (timed out)', clients=0)
         for m in list(_H.APS['wifi']):
             _H.APS['wifi'][m]['now'] = False
         pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(1500)
         check(up(pg, PS) == AP, 'an access point that is off keeps its devices for now')
+        _H.APS['skew'] = -7200
+        pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(1500)
+        check(up(pg, PS) == AP, 'also when this device\'s clock is two hours ahead of the firewall\'s')
+        _H.APS['skew'] = 0
         _H.APS['wifi'][PS]['t'] -= 3600
         pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(1500)
         check(up(pg, PS) == '', 'online for an hour without being on any of them: no longer drawn there')
@@ -2093,7 +2119,7 @@ def main():
         pg.click('[data-ush-tab="profiles"]'); pg.wait_for_timeout(800)
         check(pg.evaluate("location.hash") == '#profiles' and pg.is_hidden('#upr-new'), 'Profiles tab in the address; no new-device card there')
         txt = pg.inner_text('#upr')
-        check('Kids' in txt and 'pixel-9' in txt and 'Rehenomas-iPad' in txt, 'profile with device names from the Network Map', txt[:300])
+        check('Kids' in txt and 'pixel-9' in txt and 'Sams-iPad' in txt, 'profile with device names from the Network Map', txt[:300])
         check('Blocks TikTok, Roblox 21:00–07:00' in txt and pg.locator('.upr-prof .upr-now').count() == 1,
               f"the profile card says which services it blocks, when, and that it is on now {pg.inner_text('.upr-rules')!r}")
         check('Quarantined devices' in txt and 'Let back on' in txt, 'quarantined device listed with a way back')
