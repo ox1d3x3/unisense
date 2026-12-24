@@ -963,7 +963,29 @@
 
     var PANES = { networks: paneNetworks, points: panePoints, devices: paneDevices, activity: paneActivity };
 
+    /* a button that is replaced while it is pressed loses its click: new data waits until the finger is up */
+    function release() {
+        if (S.down) {
+            S.down = false;
+            if (S.late) {
+                setTimeout(draw, 0);            // after the click itself
+            }
+        }
+    }
+
+    root.addEventListener('pointerdown', function () { S.down = true; });
+    ['pointerup', 'pointercancel', 'blur'].forEach(function (k) { window.addEventListener(k, release); });
+    window.addEventListener('pointermove', function (e) {
+        if (S.down && !e.buttons) {             // let go outside the window
+            release();
+        }
+    });
+
     function draw() {
+        S.late = S.down;
+        if (S.down) {
+            return;
+        }
         if (!S.st) {
             root.innerHTML = S.failed ? '<div class="utm-banner is-error"><i class="fa fa-triangle-exclamation"></i> Could not read your Wi-Fi. Check your privileges or try again. <button type="button" class="btn btn-default btn-xs" data-uwf="refresh">Try again</button></div>' :
                 '<div class="utm-loading"><i class="fa fa-spinner fa-pulse fa-fw"></i></div>';

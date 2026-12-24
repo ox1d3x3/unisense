@@ -489,6 +489,19 @@ def main():
         wide.click('.uwf-set [data-uwf-opt="history"] + span')
         check(until(lambda: R['opts']['history'] == '0'), 'the switches work there too', R['opts'])
         wide.click('.uwf-set [data-uwf-opt="history"] + span')
+        check(until(lambda: R['opts']['history'] == '1'), 'and back')
+        wide.wait_for_timeout(1500)
+        x = wide.locator('.uwf-set [data-uwf-opt="history"] + span').bounding_box()
+        wide.evaluate('document.querySelector(".uwf-set").dataset.old = "1"')
+        wide.mouse.move(x['x'] + x['width'] / 2, x['y'] + x['height'] / 2)
+        wide.mouse.down()
+        wide.evaluate('document.querySelector(\'[data-uwf="refresh"]\').click()')      # new data while a finger is down
+        wide.wait_for_timeout(4000)
+        held = wide.locator('.uwf-set[data-old]').count() == 1
+        wide.mouse.up()
+        check(until(lambda: R['opts']['history'] == '0') and held, 'new data never takes the button away from under a press', (held, R['opts']))
+        check(until(lambda: wide.locator('.uwf-set[data-old]').count() == 0), 'and is shown right after')
+        wide.click('.uwf-set [data-uwf-opt="history"] + span')
         until(lambda: R['opts']['history'] == '1')
         wide.context.close()
 
