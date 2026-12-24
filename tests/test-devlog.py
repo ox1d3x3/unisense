@@ -576,6 +576,37 @@ time.sleep(1.5)
 key = json.loads(run('key', uid, 'default_radio0', tool='wifi.py').stdout)
 bad = json.loads(run('key', uid, 'nope', tool='wifi.py').stdout)
 run('tick', tool='accesspoints.py')
+# a guest network, its times, and why a device is slow
+GUEST, GKEY = 'Visitors of ' + os.urandom(4).hex(), 'come in ' + os.urandom(5).hex()
+
+
+def put(ops, **more):
+    path = '/tmp/unisense-wifi-' + os.urandom(3).hex()
+    rev = json.loads(run('get', tool='wifi.py').stdout)['aps'][uid]['rev']
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
+        json.dump({'aps': {uid: dict({'rev': rev, 'ops': ops}, **more)}}, f)
+    run('apply', path, tool='wifi.py')
+    settle()
+
+
+def settle():
+    for _ in range(80):
+        if json.loads(run('check', tool='wifi.py').stdout)['job']['done']:
+            break
+        time.sleep(0.5)
+    time.sleep(1.5)
+
+
+put([{'op': 'add', 'guest': True, 'radio': 'radio0', 'ssid': GUEST, 'security': 'mixed', 'key': GKEY}], rate=10)
+made = [x['on'] for x in box.nets if x['ssid'] == GUEST]
+with open(os.environ['UNISENSE_CONFIG_XML'], 'w') as f:
+    f.write('<opnsense><OPNsense><unisense><accesspoints><aps>%s</aps><times><time><ssid>%s</ssid><until>%d</until></time></times></accesspoints></unisense></OPNsense></opnsense>' % (box.xml(uid), GUEST, time.time() - 5))
+for _ in range(2):
+    run('tick', tool='accesspoints.py')
+    time.sleep(1)
+    settle()
+ended = [x['on'] for x in box.nets if x['ssid'] == GUEST]
+run('why', 'aa:bb:cc:00:00:01', tool='wifi.py')
 box.dead = True
 run('tick', tool='accesspoints.py')
 run('get', tool='wifi.py')
@@ -583,8 +614,10 @@ box.dead = False
 said = json.dumps(records()[n:], ensure_ascii=False)
 t('(the change went through while recording, and the runs are in the log)', key == {'ok': True, 'key': NEW} and bad['ok'] is False and '"wifi"' in said and 'apply' in said, (key, said[-300:]))
 t('no Wi-Fi password, network name or key in the dev logs', not [x for x in (PSK, NEW, SSID, box.key) if x in said], [x for x in (PSK, NEW, SSID, box.key) if x in said])
+t('(a guest network was made, and its time ended, while recording)', made == [True] and ended == [False], (made, ended))
+t('nothing of the guest network or its password either', not [x for x in (GUEST, GKEY) if x in said], [x for x in (GUEST, GKEY) if x in said])
 snap = json.dumps(dl.snapshot(), ensure_ascii=False)
-t('nor in the snapshot', not [x for x in (PSK, NEW, SSID, box.key) if x in snap])
+t('nor in the snapshot, guests included', not [x for x in (GUEST, GKEY) if x in snap] and not [x for x in (PSK, NEW, SSID, box.key) if x in snap])
 ctl('stop')
 
 # ---- cost when on: one run's extra time stays small

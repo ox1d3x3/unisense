@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""UniSense's guest Wi-Fi, networks with times, and "Why is it slow?" (wifi.py, wifitimes.py, wifiwhy.py)
+against access points that speak like UniWRT's helper. That the guest network itself keeps guests out is
+tested where it lives, with real packets: ox1d3x3/uniwrt-luci, tests/unisense/test.py.
+
+    python3 tests/test-wifimore.py
+"""
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+TMP = tempfile.mkdtemp()
+os.environ.update(UNISENSE_AP_DIR=TMP + '/ap', UNISENSE_CONFIG_XML=TMP + '/config.xml', UNISENSE_DB=TMP, UNISENSE_PROFILES_DIR=TMP + '/profiles',
+                  UNISENSE_PROFILES_STATE=TMP + '/profiles/state.json', UNISENSE_DNSMASQ_LEASES=TMP + '/leases', PYTHONDONTWRITEBYTECODE='1', TZ='Australia/Perth',
+                  UNISENSE_PING=TMP + '/ping')
+time.tzset()
+ROOT = Path(__file__).resolve().parents[1]
+LIB = ROOT / 'misc/theme-unisense/src/opnsense/scripts/unisense'
+sys.path[:0] = [str(LIB), str(ROOT / 'tests')]
+dns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+dns.bind(('127.0.0.1', 0))
+os.environ['UNISENSE_GUEST_DNS_PORT'] = str(dns.getsockname()[1])
+import accesspoints as ap                                                # noqa: E402
+import shield as sh                                                      # noqa: E402
+import wifi                                                              # noqa: E402
+import wifilog                                                           # noqa: E402
+import wifitimes as wt                                                   # noqa: E402
+import wifiwhy                                                           # noqa: E402
+from fakeap import FakeAP, net, radio                                    # noqa: E402
+
+PASS = FAIL = 0
+SECRET = 'planted ' + os.urandom(6).hex()
+SAID = []
+DNS_ON = [True]
+
+
+def name_server():
+    while True:
+        q, who = dns.recvfrom(600)
+        if DNS_ON[0]:
+            dns.sendto(q[:2] + b'\x81\x80' + q[4:], who)
+
+
+threading.Thread(target=name_server, daemon=True).start()
+
+
+def t(name, cond, detail=''):
+    global PASS, FAIL
+    PASS, FAIL = PASS + bool(cond), FAIL + (not cond)
+    print('  ok  ' if cond else '  FAIL', name, '' if cond else str(detail)[:900])
+
+
+def uid(n):
+    return '%08x-1111-2222-3333-444444444444' % n
+
+
+def config(times='', profiles='', opts=''):
+    with open(TMP + '/config.xml', 'w') as f:
+        f.write('<opnsense><OPNsense><unisense><accesspoints>%s<aps>%s%s</aps><times>%s</times></accesspoints><networkmap><devices/></networkmap><profiles>%s</profiles></unisense></OPNsense></opnsense>'
+                % (opts, one.xml(uid(1), 'Upstairs'), two.xml(uid(2), 'Garage'), times, profiles))
+
+
+def run(tool, *args, timeout=120, **env):
+    r = subprocess.run([sys.executable, str(LIB / tool), *args], capture_output=True, text=True, timeout=timeout, env=dict(os.environ, **env))
+    SAID.append(r.stderr)
+    return json.loads(r.stdout) if r.stdout.strip() else {'nothing': r.stderr[-500:]}
+
+
+def apply(aps):
+    path = '/tmp/unisense-wifi-' + os.urandom(3).hex()
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
+        json.dump({'aps': aps}, f)
+    r = run('wifi.py', 'apply', path)
+    return finish() if r.get('ok') else r
+
+
+def finish(limit=120):
+    end = time.time() + limit
+    while time.time() < end:
+        j = run('wifi.py', 'check')['job']
+        if not j or j['done']:
+            return j['aps'] if j else {}
+        time.sleep(0.4)
+    return {}
+
+
+def fresh():
+    st = ap.load()                                                       # not the answer from a moment ago
+    st['t'] = 0
+    ap.save(st)
+
+
+A = 'aa:bb:cc:00:00:01'
+G = '9a:bb:cc:00:00:09'
+one = FakeAP('Upstairs', [radio('radio0', '2.4', 6), radio('radio1', '5', 36)], [net('default_radio0', 'radio0', 'Home'), net('default_radio1', 'radio1', 'Home'), net('kids', 'radio0', 'Kids', on=False)],
+             [[A, 'Home', '5', -48, 1200900, 866700], [G, 'Our guests', '5', -60, 300000, 200000]])
+two = FakeAP('Garage', [radio('radio0', '2.4', 11)], [net('default_radio0', 'radio0', 'Home', 'wpa2')], [], mac='02:aa:00:00:00:02')
+config()
+revs = lambda: {u: x['rev'] for u, x in run('wifi.py', 'get')['aps'].items()}
+add = lambda radio, **kw: dict({'op': 'add', 'radio': radio, 'ssid': 'Our guests', 'security': 'mixed', 'key': SECRET, 'guest': True}, **kw)
+
+print('a guest network')
+g = run('wifi.py', 'get')
+t('the page learns that it is possible', g['aps'][uid(1)]['guest'] is True and not any(n['guest'] for n in g['aps'][uid(1)]['nets']), g)
+order = []
+hook = lambda m, a: order.append((m, a.get('on') if m == 'guest' else None)) if m in ('guest', 'wifi_set', 'wifi_keep', 'wifi_undo') else None
+one.hook = hook
+r = revs()
+x = apply({uid(1): {'rev': r[uid(1)], 'ops': [add('radio0'), add('radio1')], 'rate': 20}, uid(2): {'rev': r[uid(2)], 'ops': [add('radio0')], 'rate': 20}})
+t('made on both access points', [x.get(uid(i), {}).get('state') for i in (1, 2)] == ['kept', 'kept'], x)
+t('its own network first, then the Wi-Fi', order == [('guest', True), ('wifi_set', None), ('wifi_keep', None)], order)
+t('names are asked at this firewall, because it answers them', one.guest['dns'] == '127.0.0.1' and one.guest['rate'] == 20, one.guest)
+t('the networks are guest networks', [n['guest'] for n in one.nets if n['ssid'] == 'Our guests'] == [True, True], one.nets)
+one.leases = [[G, '172.30.77.21', 'Sams-phone <b>'], ['ff:ff:ff:ff:ff:ff', 'x', 'y'], 5]
+fresh()
+s = run('wifi.py', 'status')
+t('a guest is listed with the name only the access point knows', s['names'].get(G) == ['Sams-phone b', '172.30.77.21'] and s['wifi'][G]['guest'] is True and s['wifi'][A]['guest'] is False, (s['names'], s['wifi']))
+t('and the page sees that it stands', s['aps'][0]['guest'] == {'ok': True, 'error': '', 'rate': 20}, s['aps'][0].get('guest'))
+order.clear()
+x = apply({uid(1): {'rev': revs()[uid(1)], 'ops': [], 'rate': 5}})
+t('another limit: no Wi-Fi restart', x[uid(1)]['state'] == 'kept' and order == [('guest', True)] and one.guest['rate'] == 5, (x, order))
+
+print('its rules are gone')
+one.guest['error'] = 'rules'
+fresh()
+run('accesspoints.py', 'tick')
+t('asked for again within a minute, as it was', order[-1] == ('guest', True) and one.guest == dict(one.guest, dns='127.0.0.1', rate=5, error=''), (order, one.guest))
+t('the dev logs hear of it, without a name', any('lost its rules' in e for e in SAID) and not any('guests' in e and 'Our' in e for e in SAID))
+order.clear()
+run('accesspoints.py', 'tick')
+t('nothing to do: nothing is asked', order == [], order)
+
+print('when it does not work')
+r = revs()
+x = apply({uid(1): {'rev': r[uid(1)], 'ops': [{'op': 'del', 'id': n['id']} for n in one.nets if n['guest']]}})
+t('deleted: its network goes too', x[uid(1)]['state'] == 'kept' and one.guest is None, (x, one.guest))
+one.guest_breaks = 'rules'
+order.clear()
+wifi_before = one.rev()
+x = apply({uid(1): {'rev': revs()[uid(1)], 'ops': [add('radio0')]}})
+t('its rules can\'t be loaded: no Wi-Fi goes on the air', x[uid(1)]['state'] == 'failed' and x[uid(1)]['error'] == 'guest-rules' and one.rev() == wifi_before and ('wifi_set', None) not in order, (x, order))
+t('…and nothing of it stays', one.guest is None)
+one.guest_breaks = ''
+one.broken = {6}
+order.clear()
+x = apply({uid(1): {'rev': revs()[uid(1)], 'ops': [add('radio0')]}})
+t('its Wi-Fi does not come up: undone', x[uid(1)]['state'] == 'undone' and one.rev() == wifi_before, x)
+t('…and its network goes', one.guest is None and order[-1] == ('guest', False), order)
+one.broken = set()
+was_state = one.guest_state
+seen_ok = []
+
+
+def flaky():
+    d = was_state()
+    if d and one.undo:                                                   # the Wi-Fi is on the air, the rules went missing
+        d.update(ok=False, error='rules')
+        seen_ok.append(1)
+    return d
+
+
+one.guest_state, wifi.GIVE_UP = flaky, 75
+t0 = time.time()
+x = apply({uid(1): {'rev': revs()[uid(1)], 'ops': [add('radio0')]}})
+t('on the air, but its rules are gone: that is undone too (%.0f s)' % (time.time() - t0), x[uid(1)]['state'] == 'undone' and seen_ok and not any(n['guest'] for n in one.nets), x)
+one.guest_state = was_state
+DNS_ON[0] = False
+x = apply({uid(1): {'rev': revs()[uid(1)], 'ops': [add('radio0')]}})
+t('no name server on this firewall: the access point uses its own', x[uid(1)]['state'] == 'kept' and one.guest['dns'] == '', one.guest)
+DNS_ON[0] = True
+bad = [run('wifi.py', 'apply', p) for p in []]
+for rate in (-1, 2000, True, '5', None):
+    y = apply({uid(1): {'rev': 'x', 'ops': [], 'rate': rate}})
+    bad.append(y)
+t('a limit has to be a sensible number', all(b.get('error') == 'nothing to change' for b in bad), bad)
+one.hook = None
+
+print('hours, days and ends')
+at = lambda text: time.mktime(time.strptime(text, '%Y-%m-%d %H:%M'))
+e = {'ssid': 'x', 'days': '12345', 'on': '07:00', 'off': '21:00', 'until': 0}           # 2026-12-21 is a Monday
+got = [wt.wanted(e, at('2026-12-%s' % x)) for x in ('21 06:59', '21 07:00', '21 20:59', '21 21:00', '26 12:00')]
+t('on from seven to nine on weekdays', got == [False, True, True, False, False], got)
+n = dict(e, on='18:00', off='02:00', days='5')
+got = [wt.wanted(n, at('2026-12-%s' % x)) for x in ('25 17:59', '25 18:00', '26 01:59', '26 02:00', '26 19:00', '25 01:00')]
+t('past midnight belongs to the evening it started', got == [False, True, True, False, False, False], got)
+d = dict(e, on='06:00', off='06:00', days='1')
+got = [wt.wanted(d, at('2026-12-%s' % x)) for x in ('21 05:59', '21 06:00', '22 05:59', '22 06:00')]
+t('the same time twice: a whole day', got == [False, True, True, False], got)
+u = {'ssid': 'x', 'days': '', 'on': '', 'off': '', 'until': int(at('2026-12-24 20:00'))}
+t('until a moment', [wt.wanted(u, at('2026-12-24 19:59')), wt.wanted(u, at('2026-12-24 20:00'))] == [True, False])
+t('what comes next is known', wt.following(e, at('2026-12-21 08:00')) == [int(at('2026-12-21 21:00')), False] and wt.following(e, at('2026-12-25 22:00')) == [int(at('2026-12-28 07:00')), True] and
+  wt.following(u, at('2026-12-24 12:00')) == [int(at('2026-12-24 20:00')), False] and wt.following(u, at('2026-12-25 12:00')) is None and
+  wt.following(dict(e, until=int(at('2026-12-21 15:00'))), at('2026-12-21 08:00')) == [int(at('2026-12-21 15:00')), False],
+  [wt.following(e, at('2026-12-21 08:00')), wt.following(e, at('2026-12-25 22:00'))])
+every = dict(e, days='1234567')
+ny = subprocess.run([sys.executable, '-c', "import sys, time; sys.path.insert(0, %r); import wifitimes as w; e = %r; a = lambda x: time.mktime(time.strptime(x, '%%Y-%%m-%%d %%H:%%M'));"
+                     "print([w.wanted(e, a('2026-11-01 ' + h)) for h in ('06:59', '07:00', '20:59', '21:00')], time.strftime('%%H:%%M', time.localtime(w.following(e, a('2026-10-31 22:00'))[0])))" % (str(LIB), every)],
+                    capture_output=True, text=True, env=dict(os.environ, TZ='America/New_York')).stdout.strip()
+t('the clock changes: still seven o\'clock', ny == '[False, True, True, False] 07:00', ny)
+
+print('networks with times')
+row = lambda ssid, **k: '<time uuid="%s"><ssid>%s</ssid>%s</time>' % (ssid, ssid, ''.join('<%s>%s</%s>' % (a, b, a) for a, b in k.items()))
+day = time.strftime('%u')
+hours = lambda a, b: {'days': '1234567', 'on': time.strftime('%H:%M', time.localtime(time.time() + a * 3600)), 'off': time.strftime('%H:%M', time.localtime(time.time() + b * 3600))}
+state = lambda ssid, x=one: [n['on'] for n in x.nets if n['ssid'] == ssid]
+tick = lambda: (fresh(), run('accesspoints.py', 'tick'), finish())
+one.hook = hook
+order.clear()
+last = max(x[0] for x in run('wifilog.py', 'log')['events'])
+time.sleep(1.1)
+config(times=row('Home', **hours(-2, 2)))
+tick()
+t('inside its hours and on: nothing happens', order == [] and state('Home') == [True, True] and two.nets[0]['on'], order)
+config(times=row('Home', **hours(2, 4)))
+tick()
+t('outside: off everywhere, one change each', state('Home') == [False, False] and not two.nets[0]['on'] and [o[0] for o in order] == ['wifi_set', 'wifi_keep'], (order, one.nets))
+t('the others stay as they were', state('Kids') == [False] and state('Our guests') == [True])
+order.clear()
+tick()
+tick()
+t('then it is quiet', order == [], order)
+ev = run('wifilog.py', 'log')['events']
+t('the history says why', sorted(x[4] for x in ev if x[1] == 'times-off') == ['Home', 'Home'] and [x for x in ev if x[1] == 'changed' and x[0] > last] == [], ev[:6])
+one.nets[0]['on'] = True                                                 # somebody switches one on by hand
+tick()
+t('a switch by hand holds until the next switching moment', state('Home') == [True, False] and order == [], order)
+one.nets[0]['on'] = False
+config(times=row('Home', **hours(-1, 4)))
+tick()
+t('inside its hours again: on, where it was', state('Home') == [True, True] and two.nets[0]['on'], one.nets)
+one.radios[1]['on'] = False
+one.nets[0]['on'] = one.nets[1]['on'] = False
+os.unlink(wt.FILE)
+config(times=row('Home', **hours(-1, 3)))
+tick()
+t('a radio that is off stays off', state('Home') == [True, False] and one.radios[1]['on'] is False, (one.nets, one.radios))
+one.radios[1]['on'] = one.nets[1]['on'] = True
+
+print('a guest network for an evening')
+order.clear()
+config(times=row('Our guests', until=int(time.time()) + 3600))
+tick()
+s = run('wifi.py', 'status')
+t('before its end: on, and the page knows when it ends', state('Our guests') == [True] and order == [] and s['times'][0]['now'] is True and s['times'][0]['next'][1] is False, s['times'])
+config(times=row('Our guests', until=int(time.time()) - 5))
+two.dead = True
+tick()
+t('after it: off, its rules stay', state('Our guests') == [False] and one.guest is not None, one.nets)
+two.dead = False
+tick()                                                                   # it is seen to be off, and that is the end of it
+one.nets[-1]['on'] = True
+tick()
+t('switched on again by hand: it stays', state('Our guests') == [True])
+
+print('trouble')
+one.nets[-1]['on'] = True
+config(times=row('Kids', **hours(-1, 3)))
+one.hook = lambda m, a: {'v': 1, 'error': 'no-space'} if m == 'wifi_set' else hook(m, a)
+for _ in range(wt.TRIES + 1):
+    tick()
+st = json.load(open(wt.FILE))['Kids'][uid(1)]
+ev = [x[1] for x in run('wifilog.py', 'log')['events']]
+t('ten tries, then it is said once', st[2] == -1 and ev.count('times-failed') == 1, (st, ev[:14]))
+one.hook = hook
+two.nets.append(net('kids2', 'radio0', 'Kids', on=False))
+two.dead = True
+config(times=row('Kids', **hours(-1, 2)))
+tick()
+t('one access point is away: the other gets it', state('Kids') == [True] and state('Kids', two) == [False])
+two.dead = False
+st = ap.load()
+st['aps'][uid(2)]['refused_at'] = 0
+ap.save(st)
+tick()
+t('and it, when it is back', state('Kids', two) == [True], two.nets)
+one.undo = ('0' * 16, (one.radios, one.nets), time.time() + 60)
+order.clear()
+config(times=row('Kids', **hours(2, 3)))
+tick()
+t('somebody\'s change is still being checked: it waits', order == [] and state('Kids') == [True], order)
+one.undo = None
+tick()
+t('and then does it', state('Kids') == [False] and state('Kids', two) == [False])
+hostile = '<time uuid="a"><ssid>x</ssid><on>25:00</on><off>07:00</off><days>1</days></time><time uuid="b"><ssid></ssid><until>5</until></time><time uuid="c"><ssid>y</ssid><until>soon</until></time><time uuid="d"/>'
+config(times=hostile)
+t('damaged settings are left out', wt.settings(sh.config_root()) == [])
+tick()
+t('no times any more: nothing is kept', not os.path.exists(wt.FILE))
+with open(wt.FILE, 'w') as f:
+    f.write('[1, {"x": 5}]')
+config(times=row('Kids', **hours(2, 3)))
+tick()
+t('a damaged state file starts again', isinstance(json.load(open(wt.FILE)).get('Kids'), dict))
+one.hook = None
+
+print('why is it slow?')
+fine = {'ap': 'Upstairs', 'signal': -50, 'average': -52, 'band': '5', 'channel': 36, 'better': False, 'knows': '5', 'busy': 20, 'link': 866, 'gen': 6, 'held': '', 'ping': {'lost': 0, 'avg': 3.1, 'max': 8},
+        'use': {'total': 4e6, 'mine': 1e6, 'top': [['TV', 3e6]]}, 'line': {'state': 0, 'delay': 9.1, 'loss': 0.0}, 'most': 48e6}
+why = lambda **k: wifiwhy.look(dict(fine, **k))
+cases = [('nothing', {}, 'Nothing here holds it back', ''), ('a pause', {'held': 'paused by the profile "Kids"'}, 'It is paused', 'shield'), ('the line is down', {'line': {'state': 2}, 'signal': -80}, 'Your Internet line is down', ''),
+         ('a line that loses packets', {'line': {'state': 1, 'delay': 30, 'loss': 8.0}}, 'Your Internet line has a problem now', ''), ('far away', {'signal': -80, 'average': -79}, 'Its signal is weak', ''),
+         ('further than usual', {'signal': -80, 'average': -55}, 'It is farther from the access point than usual', ''), ('only fair', {'signal': -71}, 'Its signal is only fair', ''),
+         ('the slow band', {'band': '2.4', 'better': True, 'channel': 6}, 'It is on the slow band', 'reconnect'), ('a crowded channel', {'busy': 85}, 'Its channel is crowded', 'radios'),
+         ('a shaky link', {'ping': {'lost': 30, 'avg': 40, 'max': 300}}, 'Its Wi-Fi link is shaky', 'reconnect'), ('a full line', {'use': {'total': 45e6, 'mine': 2e6, 'top': [['PlayStation', 40e6]]}}, 'Your Internet line is full', ''),
+         ('itself', {'use': {'total': 46e6, 'mine': 44e6, 'top': [['Laptop', 44e6]]}}, 'It is not slow: it uses nearly the whole line', ''), ('an old device', {'link': 65, 'gen': 4, 'band': '2.4'}, 'Its Wi-Fi link is slower than your Internet line', '')]
+for name, k, want, act in cases:
+    r = why(**k)
+    t(name, r['headline'].startswith(want) and r['act'] == act and r['tip'].endswith('.') and len(r['checks']) >= 3, r)
+t('a full line names who it is', 'PlayStation' in why(use={'total': 45e6, 'mine': 2e6, 'top': [['PlayStation', 40e6]]})['tip'])
+r = why(band='2.4', better=True, knows='', channel=6, link=72, most=25e6)
+t('a plug that never used 5 GHz is not told to', r['headline'] == 'Nothing here holds it back' and any('can only do 2.4 GHz' in c[1] for c in r['checks']), r)
+t('72 Mb/s on a line of 25: not the reason', 'slower' not in why(link=72, most=25e6)['headline'])
+t('a phone that does not answer a ping is not a problem', why(ping={'lost': 100, 'avg': 0, 'max': 0})['headline'] == 'Nothing here holds it back')
+t('nothing known but the signal', wifiwhy.look({'ap': 'x', 'signal': None, 'band': '5', 'channel': 36})['headline'] == 'Nothing here holds it back')
+BSD = '10 packets transmitted, 9 packets received, 10.0% packet loss\nround-trip min/avg/max/stddev = 1.234/5.678/20.100/3.000 ms\n'
+t('ping, as FreeBSD writes it', wifiwhy.parse_ping(BSD) == {'lost': 10, 'avg': 5.678, 'max': 20.1} and wifiwhy.parse_ping('10 packets transmitted, 0 packets received, 100.0% packet loss')['lost'] == 100 and wifiwhy.parse_ping('') is None)
+with open(TMP + '/ping', 'w') as f:
+    f.write('#!/bin/sh\necho "$@" > %s/ping.args\nprintf "%s"\n' % (TMP, BSD.replace('%', '%%').replace('\n', '\\n')))
+os.chmod(TMP + '/ping', 0o755)
+os.makedirs(TMP + '/profiles', exist_ok=True)
+with open(TMP + '/profiles/state.json', 'w') as f:
+    json.dump({'devices': {A: {'ips': {'192.168.1.20': time.time()}, 'last': time.time()}}}, f)
+config(profiles='<blocked>%s</blocked>' % A)
+fresh()
+t0 = time.time()
+r = run('wifi.py', 'why', A)
+t('for a device that is here (%.1f s)' % (time.time() - t0), r.get('ok') and r['headline'] == 'It is blocked' and any('lost' in c[1] for c in r['checks']) and open(TMP + '/ping.args').read().split()[-1] == '192.168.1.20', r)
+os.unlink(TMP + '/ping.args')
+one.stations[1][2] = '2.4'
+fresh()
+r = run('wifi.py', 'why', G)
+t('a guest: no ping, it is behind the access point', r.get('ok') and not os.path.exists(TMP + '/ping.args'), r)
+t('one that is not here', run('wifi.py', 'why', '02:00:00:00:00:77') == {'ok': False, 'error': 'gone'} and 'usage' in run('wifi.py', 'why', 'x; reboot').get('error', ''))
+
+t('no crash on the way', not [x for x in SAID if 'Traceback' in x], [x for x in SAID if 'Traceback' in x][:1])
+t('no password in what the tools say', not [x for x in SAID if SECRET in x])
+print('%d passed, %d failed' % (PASS, FAIL))
+sys.exit(1 if FAIL else 0)

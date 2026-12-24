@@ -187,6 +187,38 @@
 .uwf-share dt { color: var(--usn-text-3); font-weight: 400; }
 .uwf-share dd { margin: 0; overflow-wrap: anywhere; color: var(--usn-heading); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 600; }
 
+/* why is it slow? */
+.uwf-why { display: flex; gap: 12px; margin-bottom: 14px; padding: 12px 14px; border-radius: var(--utm-radius-sm); background: var(--utm-surface-2); color: var(--utm-text-2); }
+.uwf-why > .fa { flex: none; margin-top: 3px; font-size: 16px; color: var(--utm-text-3); }
+.uwf-why > div { flex: 1 1 auto; min-width: 0; }
+.uwf-why b { color: var(--utm-heading); font-size: 14px; }
+.uwf-why p { margin: 2px 0 0; }
+.uwf-why.is-ok { background: var(--utm-ok-soft); }
+.uwf-why.is-ok > .fa { color: var(--utm-ok); }
+.uwf-why.is-warn { background: var(--utm-warn-soft); }
+.uwf-why.is-warn > .fa { color: var(--utm-warn-text); }
+.uwf-why.is-bad { background: var(--utm-crit-soft); }
+.uwf-why.is-bad > .fa { color: var(--utm-crit-text); }
+.uwf-why ul { margin: 10px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.uwf-why li { display: flex; gap: 6px; padding: 2px 0; }
+.uwf-why li .fa { flex: none; margin-top: 3px; color: var(--utm-text-3); }
+.uwf-why li.is-ok .fa { color: var(--utm-ok); }
+.uwf-why li.is-warn .fa { color: var(--utm-warn-text); }
+.uwf-why li.is-bad .fa { color: var(--utm-crit-text); }
+.uwf-why-foot { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+/* how long, and which days: small buttons to press */
+.uwf-long, .uwf-days { display: flex; flex-wrap: wrap; gap: 6px; }
+.uwf-long label, .uwf-days label { position: relative; margin: 0; font-weight: 400; cursor: pointer; }
+.uwf-long input, .uwf-days input { position: absolute; opacity: 0; pointer-events: none; }
+.uwf-long span, .uwf-days span { display: block; padding: 7px 12px; border: 1px solid var(--usn-line); border-radius: 8px; background: var(--usn-surface); color: var(--usn-text-2); font-size: 13px; }
+.uwf-days span { padding: 7px 9px; }
+.uwf-long input:checked + span, .uwf-days input:checked + span { border-color: var(--usn-accent); background: var(--usn-accent-soft); color: var(--usn-heading); font-weight: 600; }
+.uwf-long input:focus-visible + span, .uwf-days input:focus-visible + span { outline: 2px solid var(--usn-accent); outline-offset: 1px; }
+.uwf-when { display: grid; gap: 10px; margin-top: 10px; }
+.uwf-when[hidden] { display: none; }
+.uwf-hours { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--usn-text-2); }
+.uwf-hours .form-control { width: 120px; }
+.uwf-new.is-guest .fa { color: var(--utm-accent); }
 @media (max-width: 767px) {
   .uwf .uwf-stats { gap: 8px; }
   .uwf-stat { padding: 10px 12px; }

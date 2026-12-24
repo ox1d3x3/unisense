@@ -160,10 +160,22 @@ def main():
         shot(b, 'networkmap-light', 'networkmap', 'light', wait=7000)
         shot(b, 'wifi-networks', 'wifi', 'dark', size=(1440, 980), wait=6000)
 
+        def wifi_guest(pg):
+            pg.click('[data-uwf="guest"]')
+            pg.wait_for_selector('.uwf-long')
+            pg.wait_for_timeout(500)
+            pg.click('label:has(input[name="uwf-long"][value="8"])')
+            pg.select_option('.uwf-modal [data-f="rate"]', '20')
+            pg.evaluate('document.activeElement.blur()')
+            pg.wait_for_timeout(300)
+        shot(b, 'wifi-guest', 'wifi', 'dark', size=(1440, 760), wait=6000, action=wifi_guest)
+
         def wifi_device(pg):
             pg.wait_for_selector('.uwf-dev', timeout=15000)
             pg.click('[data-uwf-dev="48:e1:5c:00:00:21"]')
             pg.wait_for_selector('.uwf-chart svg', timeout=15000)
+            pg.click('[data-uwf-why]')
+            pg.wait_for_selector('.uwf-why ul', timeout=20000)
             pg.wait_for_timeout(500)
         shot(b, 'wifi-devices', 'wifi#devices', 'dark', size=(1440, 900), wait=5000, action=wifi_device)
         shot(b, 'networkmap-device', 'networkmap', 'light', wait=2500,

@@ -1,6 +1,6 @@
 <model>
     <mount>//OPNsense/unisense/accesspoints</mount>
-    <version>1.1.0</version>
+    <version>1.2.0</version>
     <description>UniSense: OpenWrt access points that tell who is connected to their Wi-Fi</description>
     <items>
         <!-- blocked and quarantined devices are also kept off the Wi-Fi (access points that may be managed) -->
@@ -13,6 +13,40 @@
             <Default>1</Default>
             <Required>Y</Required>
         </history>
+        <!-- networks that are on at set times, or until a moment (scripts/unisense/wifitimes.py) -->
+        <times>
+            <time type="ArrayField">
+                <ssid type="TextField">
+                    <Required>Y</Required>
+                    <Mask>/^[^\x00-\x1f\x7f]{1,32}$/u</Mask>
+                    <ValidationMessage>A network name has 1 to 32 characters.</ValidationMessage>
+                    <Constraints>
+                        <check001>
+                            <type>UniqueConstraint</type>
+                            <ValidationMessage>This network already has its times.</ValidationMessage>
+                        </check001>
+                    </Constraints>
+                </ssid>
+                <!-- 1 is Monday; with "on" and "off" -->
+                <days type="TextField">
+                    <Mask>/^[1-7]{0,7}$/</Mask>
+                    <ValidationMessage>Choose at least one day.</ValidationMessage>
+                </days>
+                <on type="TextField">
+                    <Mask>/^(([01][0-9]|2[0-3]):[0-5][0-9])?$/</Mask>
+                    <ValidationMessage>Use a time like 07:00.</ValidationMessage>
+                </on>
+                <off type="TextField">
+                    <Mask>/^(([01][0-9]|2[0-3]):[0-5][0-9])?$/</Mask>
+                    <ValidationMessage>Use a time like 23:00.</ValidationMessage>
+                </off>
+                <!-- its end, in seconds since 1970 -->
+                <until type="IntegerField">
+                    <MinimumValue>0</MinimumValue>
+                    <MaximumValue>99999999999</MaximumValue>
+                </until>
+            </time>
+        </times>
         <aps>
             <ap type="ArrayField">
                 <name type="TextField">

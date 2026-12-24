@@ -82,6 +82,8 @@ jobs:
         run: python3 tests/test-accesspoints.py
       - name: Wi-Fi page backend (settings with confirm or undo, blocks, history, what must not leak)
         run: python3 tests/test-wifi.py
+      - name: Guest Wi-Fi, on and off times, and why a device is slow
+        run: python3 tests/test-wifimore.py
       - name: QR codes, read back with another decoder
         run: |
           python3 -m venv "$RUNNER_TEMP/qr" && "$RUNNER_TEMP/qr/bin/pip" install --quiet numpy zxing-cpp

@@ -143,6 +143,96 @@ class WifiController extends ApiControllerBase
         return $this->request->isPost() ? $this->runJson('unisense wifi kick', [$this->word('mac')]) : self::POST_REQUIRED;
     }
 
+    /** POST {mac}: why is this device slow? It listens and pings for a few seconds */
+    public function whyAction()
+    {
+        return $this->request->isPost() ? $this->runJson('unisense wifi why', [$this->word('mac')]) : self::POST_REQUIRED;
+    }
+
+    /**
+     * POST {ssid, days, on, off, hours, until, from}: when this network is on. days ("12345", 1 is Monday) with
+     * on and off ("07:00"), and/or an end: hours from now, or until (seconds since 1970). Nothing of it: always.
+     * from: the network's name so far (it is being renamed, both keep the times until "from" is cleared)
+     */
+    public function timesAction()
+    {
+        if (!$this->request->isPost()) {
+            return self::POST_REQUIRED;
+        }
+        $in = [];
+        foreach (['ssid', 'days', 'on', 'off', 'from'] as $k) {
+            $in[$k] = $this->word($k);
+        }
+        foreach (['hours', 'until'] as $k) {
+            $v = $this->input($k);
+            $in[$k] = is_int($v) && $v > 0 ? $v : 0;
+        }
+        $r = $this->saveTimes($in);
+        if ($r['ok'] && $this->input('wait') !== true) {        // wait: the page switches it itself, right after this
+            (new Backend())->configdRun('unisense profiles tick', true);
+        }
+        return $r;
+    }
+
+    private function saveTimes($in)
+    {
+        if ($in['ssid'] === '' || $in['hours'] > 24 * 366) {
+            return ['ok' => false, 'error' => 'nothing to change'];
+        }
+        $weekly = $in['on'] !== '' || $in['off'] !== '';
+        if ($weekly && ($in['on'] === '' || $in['off'] === '' || $in['days'] === '')) {
+            return ['ok' => false, 'error' => $in['days'] === '' ? 'Choose at least one day.' : 'Choose both times.'];
+        }
+        $until = $in['hours'] ? time() + $in['hours'] * 3600 : $in['until'];
+        $cnf = Config::getInstance();
+        $cnf->lock();
+        try {
+            $aps = new AccessPoints();
+            $row = null;
+            $from = null;
+            foreach ($aps->times->time->iterateItems() as $uuid => $node) {
+                if ((string)$node->ssid === $in['ssid']) {
+                    $row = $node;
+                } elseif ($in['from'] !== '' && (string)$node->ssid === $in['from']) {
+                    $from = $node;
+                }
+            }
+            if ($from !== null) {
+                $weekly = (string)$from->on !== '';
+                $in = array_merge($in, ['days' => (string)$from->days, 'on' => (string)$from->on, 'off' => (string)$from->off]);
+                $until = (int)(string)$from->until;
+            } elseif ($in['from'] !== '') {
+                $cnf->unlock();
+                return ['ok' => true];          // it had no times
+            }
+            if (!$weekly && !$until) {
+                if ($row !== null) {
+                    $aps->times->time->del($row->getAttributes()['uuid']);
+                }
+            } else {
+                $row = $row ?? $aps->times->time->add();
+                $row->ssid = $in['ssid'];
+                $row->days = $weekly ? $in['days'] : '';
+                $row->on = $weekly ? $in['on'] : '';
+                $row->off = $weekly ? $in['off'] : '';
+                $row->until = $until ? (string)$until : '';
+            }
+            foreach ($aps->performValidation() as $msg) {
+                if (strpos($msg->getField(), 'times.') !== false) {
+                    $cnf->unlock();
+                    return ['ok' => false, 'error' => $msg->getMessage()];
+                }
+            }
+            $aps->serializeToConfig(false, true);
+            $cnf->save(['description' => 'UniSense: when a Wi-Fi network is on']);
+            $cnf->unlock();
+        } catch (\Throwable $e) {
+            $cnf->unlock();
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+        return ['ok' => true, 'until' => $until];
+    }
+
     /** POST {ap, radio}: other networks nearby (the radio leaves its channel for a moment) */
     public function scanAction()
     {

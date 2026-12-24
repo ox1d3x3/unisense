@@ -11,6 +11,7 @@
     wifi.py apply <file>            changes from the page (JSON; the file is read once and deleted): starts a job
     wifi.py check                   how that job is doing
     wifi.py key <uuid> <network>    one network's password, to show or share it
+    wifi.py why <mac>               why is this device slow? (wifiwhy.py; takes a few seconds)
     wifi.py kick <mac>              disconnects a device once, so that it connects again
     wifi.py scan <uuid> <radio>     other networks nearby, and the channels with the least of them
     wifi.py reboot <uuid>
@@ -27,11 +28,13 @@ import json
 import os
 import re
 import secrets
+import socket
 import stat
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 
 import accesspoints as ap
 import shield as sh
@@ -43,6 +46,8 @@ FROM_PAGE = re.compile(r'^(/[A-Za-z0-9._-]+)+/unisense-wifi-[A-Za-z0-9]{6,12}$')
 NAME = re.compile(r'^[A-Za-z0-9_]{1,64}$')
 READ_FOR = 20               # seconds for reading one access point's settings
 SCAN_FOR = 25
+GUEST_FOR = 25              # seconds for the guest network's rules and addresses to stand
+DNS_PORT = int(os.environ.get('UNISENSE_GUEST_DNS_PORT', '53'))
 SETTLE = 4                  # the access point restarts its Wi-Fi a second after its answer
 EVERY = 2
 CHANNEL_FOR = 30            # after that another channel than asked for is fine (radar, a full channel)
@@ -133,7 +138,7 @@ def radio(c, r):
 
 def network(n):
     return {'id': ap.text(n.get('id'), 64), 'radio': ap.text(n.get('radio'), 64), 'ssid': ap.text(n.get('ssid'), 32), 'security': ap.text(n.get('security'), 10),
-            'lan': ap.text(n.get('lan'), 64), **{k: n.get(k) is True for k in ('hidden', 'isolate', 'on', 'has_key', 'simple')}}
+            'lan': ap.text(n.get('lan'), 64), **{k: n.get(k) is True for k in ('hidden', 'isolate', 'on', 'has_key', 'simple', 'guest')}}
 
 
 def rows(v):
@@ -148,7 +153,7 @@ def read_one(uuid):
         f = d.get('features') if isinstance(d.get('features'), dict) else {}
         return {'ok': True, 'rev': ap.text(d.get('rev')), 'radios': [radio(c, r) for r in rows(d.get('radios'))[:8]], 'nets': [network(n) for n in rows(d.get('nets'))[:64]],
                 'others': int(ap.num(d.get('others'))), 'lans': [ap.text(x) for x in d.get('lans') or [] if isinstance(x, str)][:32],
-                'sae': f.get('sae') is True, 'owe': f.get('owe') is True, 'pending': int(ap.num(p.get('left'))) if p else None}
+                'sae': f.get('sae') is True, 'owe': f.get('owe') is True, 'guest': f.get('guest') is True, 'pending': int(ap.num(p.get('left'))) if p else None}
     except IOError as e:
         return {'ok': False, 'error': str(e)}
     except Exception as e:                      # noqa: BLE001 an answer nobody thought of: this one's problem only
@@ -165,6 +170,7 @@ def cmd_get():
 
 def cmd_status():
     import profiles
+    import wifitimes
     root = sh.config_root()
     res = ap.run()
     cfg = profiles.settings(root)
@@ -174,6 +180,9 @@ def cmd_status():
                bedtime=[p['name'] for p in cfg['profiles'] if p['wifi_off'] and p['bedtime']])
     for a in res['aps']:
         a['name'] = ap.shown_name(root, a, a)
+        for mac, who in ((a.get('guest') or {}).pop('leases', None) or {}).items():      # only the access point knows its guests
+            res['names'].setdefault(mac, who)
+    res['times'] = wifitimes.shown(root)
     return res
 
 
@@ -193,9 +202,11 @@ def take(path):
     if not isinstance(aps, dict) or not 1 <= len(aps) <= ap.MAX_APS:
         raise IOError('nothing to change')
     for uuid, x in aps.items():
-        if not ap.UUID.match(uuid) or not isinstance(x, dict) or not isinstance(x.get('rev'), str) or not isinstance(x.get('ops'), list) or not x['ops']:
+        if not ap.UUID.match(uuid) or not isinstance(x, dict) or not isinstance(x.get('rev'), str) or not isinstance(x.get('ops'), list) or not (x['ops'] or 'rate' in x):
             raise IOError('nothing to change')
-    return {u: {'rev': x['rev'], 'ops': x['ops']} for u, x in aps.items()}
+        if 'rate' in x and (isinstance(x['rate'], bool) or not isinstance(x['rate'], int) or not 0 <= x['rate'] <= 1000):
+            raise IOError('nothing to change')
+    return {u: {k: x[k] for k in ('rev', 'ops', 'rate') if k in x} for u, x in aps.items()}
 
 
 def write_job(job):
@@ -214,7 +225,11 @@ def job_running(f):
 
 
 def cmd_apply(path):
-    changes = take(path)
+    return start_job(take(path))
+
+
+def start_job(changes, by=''):
+    """by: 'times' when a network's hours do it, not a person"""
     known = {a['id'] for a in configured()}
     if any(u not in known for u in changes):
         raise IOError('unknown access point')
@@ -222,7 +237,7 @@ def cmd_apply(path):
     with open(JOB_LOCK, 'w') as lock:
         if job_running(lock):
             return {'ok': False, 'error': 'busy'}
-        job = {'id': secrets.token_hex(8), 't': int(time.time()), 'done': False, 'aps': {u: {'state': 'sending'} for u in changes}}
+        job = {'id': secrets.token_hex(8), 't': int(time.time()), 'by': by, 'done': False, 'aps': {u: {'state': 'sending'} for u in changes}}
         write_job(job)
         # the child holds the same lock until it is done; the changes (with passwords) go through a pipe
         p = subprocess.Popen([sys.executable, os.path.abspath(__file__), 'job'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -241,7 +256,7 @@ def cmd_check():
             if not job_running(f):
                 job = tm.load_json(JOB_FILE, job)
                 if not job.get('done'):         # it was stopped halfway: the access point goes back by itself
-                    job.update(done=True, lost=True, aps={u: x if x.get('state') in ('kept', 'failed', 'undone') else {'state': 'undone', 'missing': []} for u, x in job['aps'].items()})
+                    job.update(done=True, lost=True, aps={u: x if x.get('state') in ('kept', 'failed', 'undone') else {'state': 'failed' if x.get('state') in ('sending', 'guest') else 'undone', 'missing': []} for u, x in job['aps'].items()})
     return {'ok': True, 'job': job}
 
 
@@ -291,10 +306,103 @@ def on_air(d):
     return out
 
 
+def answers_names(server, port=53, name=b'openwrt'):
+    """does it answer DNS? A question for openwrt.org, any proper answer will do"""
+    ident = secrets.token_bytes(2)
+    q = ident + b'\x01\x00\x00\x01' + bytes(6) + bytes([len(name)]) + name + b'\x03org\x00\x00\x01\x00\x01'
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(2)
+            s.connect((server, port))
+            for _ in range(2):
+                s.send(q)
+                try:
+                    r = s.recv(600)
+                except socket.timeout:
+                    continue
+                return r[:2] == ident and r[2] & 0x80 and r[3] & 15 in (0, 3)
+    except OSError:
+        pass
+    return False
+
+
+def name_server(url):
+    """who should answer the guests' names: this firewall, at the address the access point sees, when it
+    answers DNS there (then its filters count for guests too). Else '': the access point's own"""
+    to = urllib.parse.urlsplit(url)
+    try:
+        with socket.create_connection((to.hostname, to.port or 443), timeout=3) as s:
+            me = s.getsockname()[0]
+    except (OSError, ValueError):
+        return ''
+    return me if re.match(r'^[0-9.]+$', me) and answers_names(me, DNS_PORT) else ''
+
+
+def guest_ready(c, x, say):
+    """the guest network itself comes first: its rules and addresses have to stand before its Wi-Fi goes on the air"""
+    say('guest')
+    g = (ap.about(ask(c, 'status')).get('guest') or {})
+    args = {'on': True, 'dns': name_server(c.cfg['url'])}
+    if 'rate' in x:
+        args['rate'] = x['rate']
+    ask(c, 'guest', args)
+    good, end = 0, time.monotonic() + GUEST_FOR
+    while time.monotonic() < end:
+        time.sleep(1)
+        try:
+            g = ap.about(ask(c, 'status')).get('guest') or {}
+        except IOError:
+            continue
+        good = good + 1 if g.get('ok') and g.get('rate') == args.get('rate', g.get('rate')) else 0
+        if good >= 2:
+            return
+    e = IOError('guest-' + (g.get('error') or 'network'))
+    e.reason = str(e)
+    raise e
+
+
+def has_guests(d):
+    return any(n.get('guest') is True for n in rows(d.get('nets')))
+
+
 def change(uuid, x, say):
     """sends one access point its change and sees it through. say(state, ...) tells the page"""
     c = client(uuid)
     before = ask(c, 'wifi')
+    guests = any(o.get('op') == 'add' and o.get('guest') is True for o in x['ops'] if isinstance(o, dict))
+    if guests or 'rate' in x:
+        try:
+            guest_ready(c, x, say)
+        except IOError:
+            if not has_guests(before):
+                tidy_guests(c)
+            raise
+        if not x['ops']:
+            return say('kept')
+    done = False
+    try:
+        done = send(c, x, before, say)
+    finally:
+        # none left (deleted, or a new one did not come up): its network goes too
+        if guests or has_guests(before):
+            tidy_guests(c, 1 if done or has_guests(before) else 4)
+
+
+def tidy_guests(c, tries=1):
+    try:
+        while has_guests(ask(c, 'wifi')):
+            tries -= 1
+            if tries < 1:
+                return
+            time.sleep(EVERY)                   # an undo takes a moment
+        ask(c, 'guest', {'on': False})
+    except IOError as e:
+        if getattr(e, 'reason', '') != 'in-use':
+            print('guest network: %s' % e, file=sys.stderr)
+
+
+def send(c, x, before, say):
+    """the change itself, seen through. True: kept"""
     # one that is not on the air already is not this change's fault
     for _ in range(4):
         broken = set(wanted(before)) - set(on_air(ask(c, 'status')))
@@ -303,17 +411,20 @@ def change(uuid, x, say):
         time.sleep(EVERY)                       # or it is only just coming back from the change before
     start = time.monotonic()
     limit = patience(before, x['ops'])
-    d = ask(c, 'wifi_set', dict(x, secs=limit + 15))
+    d = ask(c, 'wifi_set', {'rev': x['rev'], 'ops': x['ops'], 'secs': limit + 15})
     token = d['token']
     limit = min(limit, d['undo'] - 15) if isinstance(d.get('undo'), int) else GIVE_UP
     radar = limit > GIVE_UP
     say('waiting')
-    want, missing, good = wanted(ask(c, 'wifi')), {}, 0
+    now = ask(c, 'wifi')
+    want, missing, good = wanted(now), {}, 0
+    guests = any(n.get('guest') is True and n.get('on') is True for n in rows(now.get('nets')))
     time.sleep(SETTLE)
     while time.monotonic() - start < limit:
         spent = time.monotonic() - start
         try:
-            air = on_air(ask(c, 'status'))
+            d = ask(c, 'status')
+            air, safe = on_air(d), not guests or bool((ap.about(d)['guest'] or {}).get('ok'))
         except ap.Refused:
             raise
         except IOError:                         # reached over the Wi-Fi that restarts, or busy with it
@@ -321,7 +432,7 @@ def change(uuid, x, say):
         if air is not None:
             missing = {k: ch for k, ch in want.items() if k not in air or ch and not air[k]['wait'] and air[k]['channel'] != ch and spent < CHANNEL_FOR}
             lost = set(missing) - broken
-            good = 0 if lost else good + 1
+            good = 0 if lost or not safe else good + 1
             if good >= 2:
                 break
             say('waiting', missing=sorted('%s (%s GHz)' % (k[1], k[0]) for k in lost), radar=limit - GIVE_UP if radar and any(k[0] == '5' for k in lost) and spent > 8 else 0)
@@ -342,6 +453,7 @@ def change(uuid, x, say):
             time.sleep(1)
     air = on_air(ask(c, 'status'))
     say('kept', radar=max([r['wait'] for r in air.values()] or [0]), still=sorted('%s (%s GHz)' % (k[1], k[0]) for k in broken if k in want and k not in air))
+    return True
 
 
 def cmd_job():
@@ -369,7 +481,8 @@ def cmd_job():
     write_job(job)
     import wifilog
     for uuid, x in job['aps'].items():
-        wifilog.event('changed' if x['state'] == 'kept' else 'undone', ap=uuid)
+        if x['state'] != 'kept' or job.get('by') != 'times':          # that writes its own line when it is done
+            wifilog.event('changed' if x['state'] == 'kept' else 'undone', ap=uuid)
     ap.run(minute=True)                         # Wi-Fi that restarted has forgotten who is blocked
     return None
 
@@ -387,6 +500,11 @@ def cmd_kick(mac):
         return {'ok': False, 'error': 'gone'}
     ask(client(w['ap']), 'kick', {'mac': mac})
     return {'ok': True}
+
+
+def cmd_why(mac):
+    import wifiwhy
+    return wifiwhy.why(mac)
 
 
 def cmd_reboot(uuid):
@@ -457,14 +575,14 @@ def cmd_scan(uuid, name):
 
 
 COMMANDS = {'status': (cmd_status, ()), 'get': (cmd_get, ()), 'apply': (cmd_apply, (FROM_PAGE,)), 'check': (cmd_check, ()), 'job': (cmd_job, ()),
-            'key': (cmd_key, (ap.UUID, NAME)), 'kick': (cmd_kick, (re.compile(r'^[0-9a-fA-F:]{17}$'),)), 'scan': (cmd_scan, (ap.UUID, NAME)), 'reboot': (cmd_reboot, (ap.UUID,))}
+            'key': (cmd_key, (ap.UUID, NAME)), 'kick': (cmd_kick, (re.compile(r'^[0-9a-fA-F:]{17}$'),)), 'why': (cmd_why, (re.compile(r'^[0-9a-fA-F:]{17}$'),)), 'scan': (cmd_scan, (ap.UUID, NAME)), 'reboot': (cmd_reboot, (ap.UUID,))}
 
 
 def main(argv):
     fn, want = COMMANDS.get(argv[0] if argv else '', (None, ()))
     args = argv[1:]
     if fn is None or len(args) != len(want) or not all(w.match(a) for w, a in zip(want, args)):
-        res = {'ok': False, 'error': 'usage: wifi.py status | get | apply <file> | check | key <uuid> <network> | kick <mac> | scan <uuid> <radio> | reboot <uuid>'}
+        res = {'ok': False, 'error': 'usage: wifi.py status | get | apply <file> | check | key <uuid> <network> | why <mac> | kick <mac> | scan <uuid> <radio> | reboot <uuid>'}
     else:
         try:
             res = fn(*args)

@@ -1369,7 +1369,7 @@ foreach (iterator_to_array((new \OPNsense\Unisense\AccessPoints())->aps->ap->ite
 $req('POST', ['code' => file_get_contents($argv[1] . '.code')]);
 $id = $ap->addAction()['uuid'];
 $req('GET');
-$say('post-only', array_map(function ($a) use ($c) { return $c->$a()['error'] ?? 'no'; }, ['applyAction', 'keyAction', 'kickAction', 'scanAction', 'rebootAction', 'optionsAction']));
+$say('post-only', array_map(function ($a) use ($c) { return $c->$a()['error'] ?? 'no'; }, ['applyAction', 'keyAction', 'kickAction', 'scanAction', 'rebootAction', 'optionsAction', 'timesAction', 'whyAction']));
 $s = $c->statusAction();
 $say('status', [$s['ok'], $s['aps'][0]['name'], $s['aps'][0]['manage'], array_keys($s['wifi']), $s['options']['wifi_block']]);
 $g = $c->settingsAction();
@@ -1405,6 +1405,37 @@ $m = new \OPNsense\Unisense\AccessPoints();
 $say('saved', [(string)$m->wifi_block, (string)$m->history, (string)(new \OPNsense\Unisense\Profiles())->ev_wifi, count(iterator_to_array($m->aps->ap->iterateItems()))]);
 $req('GET');
 $say('reads', [$c->historyAction('aa:bb:cc:00:00:01', '24')['ok'], $c->historyAction("x' OR 1", '9;id')['ok'], $c->loadAction('24')['ok'], $c->logAction()['ok']]);
+$times = function ($post) use ($req, $c) {
+    $req('POST', $post);
+    return $c->timesAction();
+};
+$rows = function () {
+    $out = [];
+    foreach ((new \OPNsense\Unisense\AccessPoints())->times->time->iterateItems() as $x) {
+        $out[] = [(string)$x->ssid, (string)$x->days, (string)$x->on, (string)$x->off, (string)$x->until === '' ? 0 : (abs((int)(string)$x->until - time() - 28800) < 60 ? '8h' : (string)$x->until)];
+    }
+    sort($out);
+    return $out;
+};
+$say('times-set', [$times(['ssid' => 'Loft "2"', 'days' => '12345', 'on' => '07:00', 'off' => '23:00'])['ok'], $times(['ssid' => 'Gäste & <Co>', 'hours' => 8])['ok'], $rows()]);
+$say('times-bad', array_map(function ($x) use ($times) { return $times($x)['error'] ?? 'no'; }, [['ssid' => ''], ['ssid' => str_repeat('x', 40), 'hours' => 1], ['ssid' => 'a', 'on' => '07:00', 'off' => '23:00'],
+    ['ssid' => 'a', 'days' => '1', 'on' => '25:00', 'off' => '23:00'], ['ssid' => 'a', 'days' => '1', 'on' => '07:00'], ['ssid' => 'a', 'days' => '9', 'on' => '07:00', 'off' => '08:00'], ['ssid' => 'a', 'hours' => 99999999]]));
+$say('times-rename', [$times(['ssid' => 'New', 'from' => 'Loft "2"'])['ok'], count($rows()), $times(['ssid' => 'Loft "2"'])['ok'], $times(['ssid' => 'x', 'from' => 'nobody'])['ok'], $rows()]);
+$req('GET');
+$say('times-page', array_map(function ($x) { return [$x['ssid'], $x['on']]; }, $c->statusAction()['times']));
+$say('times-kept', count(iterator_to_array((new \OPNsense\Unisense\AccessPoints())->aps->ap->iterateItems())));
+$times(['ssid' => 'New']);
+$times(['ssid' => 'Gäste & <Co>']);
+$say('times-clear', $rows());
+$ticks = function () use ($argv) { return substr_count(file_get_contents(dirname($argv[1]) . '/configd.log'), 'unisense profiles tick'); };
+$n = $ticks();
+$times(['ssid' => 'Soon', 'hours' => 1, 'wait' => true]);
+$waited = $ticks() - $n;
+$times(['ssid' => 'Soon']);
+$say('times-tick', [$waited, $ticks() - $n]);
+$req('POST', ['mac' => 'aa:bb:cc:00:00:77']);
+$say('why', $c->whyAction());
+$req('GET');
 $p = new \OPNsense\Unisense\Api\ProfilesController();
 $p->request = new \OPNsense\Mvc\Request();
 $say('profiles', $p->getAction()['wifi']);
@@ -1413,7 +1444,7 @@ PHP
 (cd /usr/local/opnsense/mvc && "$PHP" "$S/wf.php" "$S/wf") > "$S/wf.out" 2>&1 || true
 out="$(cat "$S/wf.out")"
 wf() { grep -qxF "$1" "$S/wf.out"; }
-t "changes and passwords: POST only" 'wf "post-only [\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\"]"' show
+t "changes and passwords: POST only" 'wf "post-only [\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\"]"' show
 t "the page's data" 'wf "status [true,\"Loft\",true,[\"aa:bb:cc:00:00:01\"],false]" && wf "settings [true,\"Home\",true]"' show
 t "a change goes through the controller to the access point, and is confirmed" 'wf "apply true" && wf "job \"kept\"" && grep -q "Loft .*2" "$S/wf.json" && grep -q "only-in-the-file-77" "$S/wf.json"' show
 t "its password is not on configd's command line, and the file is gone" '! grep -q "only-in-the-file" "$S/configd.log" && grep -qE "^unisense wifi apply ./tmp/unisense-wifi-" "$S/configd.log" && wf "left 0"' show
@@ -1421,6 +1452,12 @@ t "nonsense is refused before anything runs" 'wf "nonsense false" && wf "empty f
 t "a password on request, reconnect, scan" 'wf "key {\"ok\":true,\"key\":\"only-in-the-file-77\"}" && wf "kick {\"ok\":true}" && wf "scan true"' show
 t "the page's switches are saved, the access points stay" 'wf "options {\"ok\":true}" && wf "saved [\"1\",\"1\",\"0\",1]"' show
 t "history, channel load and log" 'wf "reads [true,false,true,true]" && wf "profiles true"' show
+t "when a network is on: days and hours, or for some hours" 'wf "times-set [true,true,[[\"G\u00e4ste & <Co>\",\"\",\"\",\"\",\"8h\"],[\"Loft \\\"2\\\"\",\"12345\",\"07:00\",\"23:00\",0]]]"' show
+t "…nonsense is explained" 'wf "times-bad [\"nothing to change\",\"A network name has 1 to 32 characters.\",\"Choose at least one day.\",\"Use a time like 07:00.\",\"Choose both times.\",\"Choose at least one day.\",\"nothing to change\"]"' show
+t "…they move with a network's name" 'wf "times-rename [true,3,true,true,[[\"G\u00e4ste & <Co>\",\"\",\"\",\"\",\"8h\"],[\"New\",\"12345\",\"07:00\",\"23:00\",0]]]"' show
+t "…and reach the page; the access points stay" 'grep -q "^times-page .*\[\"New\",\"07:00\"\]" "$S/wf.out" && wf "times-kept 1" && wf "times-clear []"' show
+t "…put through at once, except where the page does it itself" 'wf "times-tick [0,1]"' show
+t "why is it slow: for a device that is not here" 'wf "why {\"ok\":false,\"error\":\"gone\"}"' show
 t "no PHP warnings" '! grep -qiE "warning|notice|deprecated|fatal" "$S/wf.out"' show
 kill "$WF_PID" 2>/dev/null || true
 t "seeing the Network Map does not include managing the Wi-Fi" 'python3 -c "

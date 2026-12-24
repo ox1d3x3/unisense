@@ -21,7 +21,8 @@
     accesspoints.py test <uuid>     ask one now, whatever is cached or went wrong before
     accesspoints.py leave <uuid>    take the names back before the access point is removed
     accesspoints.py tick            every minute (profiles.py starts it, only when there is an access
-                                    point): history, alerts, and which devices stay off the Wi-Fi
+                                    point): history, alerts, which devices stay off the Wi-Fi, and
+                                    networks with times (wifitimes.py)
 
     Blocked devices: a ban lasts five minutes on the access point and is renewed every minute. With
     the firewall off nobody stays locked out, and an access point that restarts gets them again.
@@ -196,6 +197,14 @@ class AP:
                 k['names_error'] = str(e)
             else:
                 k.pop('names_error', None)
+        g = info['guest']
+        if bans is not None and info['manage'] and g and not g['ok'] and any(r['guest'] for r in info['radios']):
+            # guests on the air without their rules ("firewall stop" on it, for example): put back at once
+            print('the guest network of an access point lost its %s: asked for them again' % g['error'], file=sys.stderr)
+            try:
+                self.call('guest', {'on': True})
+            except IOError as e:
+                print('guest network: %s' % e, file=sys.stderr)
         if bans is not None and info['manage'] and (bans or k.get('bans')):
             try:
                 d = self.call('block', {'macs': bans, 'secs': BAN})
@@ -217,25 +226,39 @@ def about(d):
                            'channel': int(num(r.get('channel'), 0, 1000)), 'up': r.get('up') is not False,
                            # hostapd counts how busy the channel is from 0 to 255
                            'busy': None if r.get('busy') is None else round(num(r.get('busy'), 0, 255) / 2.55),
-                           'wait': int(num(r.get('wait'), 0, 3600)), 'clients': int(num(r.get('clients'), 0, 10000))})
+                           'wait': int(num(r.get('wait'), 0, 3600)), 'clients': int(num(r.get('clients'), 0, 10000)), 'guest': r.get('guest') is True})
     mem = d.get('memory') if isinstance(d.get('memory'), list) and len(d['memory']) == 2 else [0, 0]
     macs = [hostnames.clean_mac(m) for m in [d.get('mac')] + (d.get('macs') if isinstance(d.get('macs'), list) else [])]
     return {'host': text(d.get('host')), 'model': text(d.get('model')), 'os': text(d.get('os')), 'uniwrt': text(d.get('uniwrt'), 20),
             'uptime': int(num(d.get('uptime'))), 'load': round(num(d.get('load'), 0, 10000), 2), 'mem': [int(num(mem[0])), int(num(mem[1]))],
-            'manage': d.get('manage') is True, 'api': int(num(d.get('api'), 1, 99)), 'router': d.get('ap') is False, 'macs': list(dict.fromkeys(m for m in macs if m))[:65], 'radios': radios[:32]}
+            'manage': d.get('manage') is True, 'api': int(num(d.get('api'), 1, 99)), 'router': d.get('ap') is False, 'macs': list(dict.fromkeys(m for m in macs if m))[:65], 'radios': radios[:32], 'guest': guest(d)}
+
+
+def guest(d):
+    """its guest network, or None: does it stand (rules, addresses), and who has an address there"""
+    g = d.get('guest')
+    if not isinstance(g, dict):
+        return None
+    leases = {}
+    for e in g.get('leases') if isinstance(g.get('leases'), list) else []:
+        if isinstance(e, list) and len(e) == 3 and device_mac(e[0]) and len(leases) < 256:
+            leases[device_mac(e[0])] = [text(e[2]).replace('<', '').replace('>', ''), text(e[1], 15)]
+    return {'ok': g.get('ok') is True, 'error': text(g.get('error'), 20), 'rate': int(num(g.get('rate'), 0, 10000)), 'leases': leases}
 
 
 def stations(d):
-    """[mac, network name, band, channel, signal dBm (None: the driver does not say), Mbit/s down, up, bytes received]"""
+    """[mac, network name, band, channel, signal dBm (None: the driver does not say), Mbit/s down, up, bytes received,
+    kind of Wi-Fi, is it a guest network]"""
     nets = {r['dev']: r for r in about(d)['radios']}
     out = []
     for s in d.get('stations') if isinstance(d.get('stations'), list) else []:
         if not isinstance(s, list) or len(s) < 7 or not isinstance(s[0], str) or not isinstance(s[1], str):
             continue
         mac, net = hostnames.clean_mac(s[0]), nets.get(s[1])
+        gen = s[7] if len(s) > 7 and s[7] in (4, 5, 6) and not isinstance(s[7], bool) else 0      # Wi-Fi 4, 5, 6 (or newer); 0: older, or not told
         if mac and net:
             # the router's view: what it sends (tx) is the device's download
-            out.append([mac, net['ssid'], net['band'], net['channel'], int(num(s[2], -120, 0)) or None, round(num(s[4]) / RATE), round(num(s[3]) / RATE), int(num(s[5]))])
+            out.append([mac, net['ssid'], net['band'], net['channel'], int(num(s[2], -120, 0)) or None, round(num(s[4]) / RATE), round(num(s[3]) / RATE), int(num(s[5])), gen, net['guest']])
     return out[:1024]
 
 
@@ -288,7 +311,7 @@ def place(state, aps, now):
     here = {}
     for a in aps:
         for s in state['aps'].get(a['id'], {}).get('sta') or []:
-            if isinstance(s, list) and len(s) == 8:
+            if isinstance(s, list) and len(s) >= 8:
                 here.setdefault(s[0], []).append((a['id'], s))
     prev, state['prev'] = state['prev'], {}
     out = {}
@@ -306,7 +329,8 @@ def place(state, aps, now):
                 best = (rank, ap, s)
         state['prev'][mac] = kept
         ap, s = best[1], best[2]
-        out[mac] = {'ap': ap, 'ssid': s[1], 'band': s[2], 'channel': s[3], 'signal': s[4], 'down': s[5], 'up': s[6], 'now': True, 't': int(now)}
+        out[mac] = {'ap': ap, 'ssid': s[1], 'band': s[2], 'channel': s[3], 'signal': s[4], 'down': s[5], 'up': s[6], 'now': True, 't': int(now),
+                    'gen': s[8] if len(s) > 8 else 0, 'guest': len(s) > 9 and s[9] is True}
         state['last'][mac] = [ap, s[1], s[2], int(now)]
     ids = {a['id'] for a in aps}
     last = {m: v for m, v in state['last'].items() if len(v) == 4 and v[0] in ids and now - num(v[3]) < KEEP_LAST}
@@ -526,7 +550,9 @@ def main(argv):
     if cmd == 'status':
         res = run()
     elif cmd == 'tick':
-        run(minute=True)
+        res = run(minute=True)
+        import wifitimes
+        wifitimes.tick(sh.config_root(), res)
         return 0
     elif cmd in ('test', 'leave') and len(argv) == 2 and UUID.match(argv[1]):
         res = leave(argv[1]) if cmd == 'leave' else run(argv[1], True)

@@ -35,6 +35,15 @@ or email.
 Plugin Changelog
 ================
 
+1.47.0
+
+* Lobby: Wi-Fi makes a guest Wi-Fi in one tap (UniWRT 2.3): Internet only, no
+  VLAN needed, with an end, a speed limit for all guests and a QR code. It goes
+  on the air only once the access point has shown that its rules are loaded.
+* Networks can be on at set days and hours, or end after some hours.
+* "Why is it slow?" on each Wi-Fi device: signal, band, channel, link speed,
+  Internet line and who uses it, with one answer and one thing to do.
+
 1.46.2
 
 * The block page is really restarted after an update, also when its pid file

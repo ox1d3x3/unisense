@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+from xml.sax.saxutils import escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,7 +19,7 @@ from fakeap import FakeAP, net, radio                                    # noqa:
 
 TMP = tempfile.mkdtemp(prefix='wifirig.')
 ENV = dict(os.environ, UNISENSE_AP_DIR=TMP + '/ap', UNISENSE_CONFIG_XML=TMP + '/config.xml', UNISENSE_DB=TMP, UNISENSE_PROFILES_DIR=TMP + '/profiles',
-           UNISENSE_PROFILES_STATE=TMP + '/profiles/state.json', UNISENSE_DNSMASQ_LEASES=TMP + '/leases', PYTHONDONTWRITEBYTECODE='1')
+           UNISENSE_PROFILES_STATE=TMP + '/profiles/state.json', UNISENSE_DNSMASQ_LEASES=TMP + '/leases', UNISENSE_PING=TMP + '/ping', PYTHONDONTWRITEBYTECODE='1')
 UP, DOWN = '0a000001-1111-2222-3333-444444444444', '0a000002-1111-2222-3333-444444444444'
 WHO = [('48:e1:5c:00:00:21', 'Sams-iPad', '192.168.1.77', 'Home', '5', -52, 866), ('9c:5a:81:00:00:31', 'pixel-9', '192.168.1.31', 'Home', '5', -47, 1201),
        ('a4:83:e7:00:00:20', 'mahabubs-macbook', '192.168.1.20', 'Home', '5', -61, 780), ('d8:3a:dd:00:00:15', 'driveway-cam', '192.168.20.15', 'Smart Home', '2.4', -79, 39),
@@ -37,8 +38,11 @@ def start():
                    [[m, s, b, sig, mb * 1000, mb * 900] for m, _, _, s, b, sig, mb in WHO], wired=[['02:cc:00:00:00:01', 'lan2']])
         b = FakeAP('garage', [radio('radio0', '2.4', 11), radio('radio1', '5', 149)], [net('default_radio0', 'radio0', 'Home'), net('default_radio1', 'radio1', 'Home')], [], mac='02:aa:00:00:00:02')
         a.scan = [{'ssid': 'Neighbour', 'channel': 6, 'mhz': 2437, 'signal': -55}, {'ssid': 'NextDoor <b>', 'channel': 1, 'mhz': 2412, 'signal': -78}]
-        R.update(a=a, b=b, opts={'wifi_block': '0', 'history': '1', 'ev_wifi': '1'}, blocked=[], aps=[(UP, 'Upstairs AP', a), (DOWN, 'Garage', b)], calls=[], lost=False)
+        R.update(a=a, b=b, opts={'wifi_block': '0', 'history': '1', 'ev_wifi': '1'}, blocked=[], aps=[(UP, 'Upstairs AP', a), (DOWN, 'Garage', b)], calls=[], lost=False, times=[])
         os.makedirs(TMP + '/profiles')
+        with open(TMP + '/ping', 'w') as f:
+            f.write('#!/bin/sh\nsleep 1\nprintf "10 packets transmitted, 7 packets received, 30.0%% packet loss\\nround-trip min/avg/max/stddev = 3.1/48.2/190.4/60.1 ms\\n"\n')
+        os.chmod(TMP + '/ping', 0o755)
         with open(TMP + '/profiles/state.json', 'w') as f:
             json.dump({'devices': {m: {'ips': {ip: time.time()}, 'last': time.time()} for m, _, ip, _, _, _, _ in WHO}}, f)
         config()
@@ -50,9 +54,10 @@ def start():
 def config():
     o = R['opts']
     with open(TMP + '/config.xml', 'w') as f:
-        f.write('<opnsense><OPNsense><unisense><accesspoints><wifi_block>%s</wifi_block><history>%s</history><aps>%s</aps></accesspoints><networkmap><devices>%s</devices></networkmap>'
+        f.write('<opnsense><OPNsense><unisense><accesspoints><wifi_block>%s</wifi_block><history>%s</history><aps>%s</aps><times>%s</times></accesspoints><networkmap><devices>%s</devices></networkmap>'
                 '<profiles><blocked>%s</blocked><ev_wifi>%s</ev_wifi><ntfy_url>https://ntfy.example/x</ntfy_url></profiles></unisense></OPNsense></opnsense>' % (
                     o['wifi_block'], o['history'], ''.join(x.xml(u, n) for u, n, x in R['aps']),
+                    ''.join('<time>%s</time>' % ''.join('<%s>%s</%s>' % (k, escape(str(v)), k) for k, v in t.items() if v) for t in R['times']),
                     ''.join('<device uuid="%s"><mac>%s</mac><name>%s</name></device>' % (m, m, n) for m, n, *_ in WHO), ','.join(R['blocked']), o['ev_wifi']))
 
 
@@ -111,10 +116,25 @@ def api(name, method, body, blocked):
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
             json.dump({'aps': body.get('aps')}, f)
         return run('wifi.py', 'apply', path)
+    if p[0] == 'times':                                                  # what saveTimes() in the controller does
+        old, rest = [t for t in r['times'] if t['ssid'] == body['ssid']], [t for t in r['times'] if t['ssid'] != body['ssid']]
+        if body.get('from'):
+            old = [t for t in rest if t['ssid'] == body['from']]
+            if old:
+                r['times'].append(dict(old[0], ssid=body['ssid']))
+            t = {}
+        else:
+            t = {k: body.get(k, '') for k in ('ssid', 'days', 'on', 'off')}
+            t['until'] = int(time.time()) + body['hours'] * 3600 if body.get('hours') else 0
+            r['times'] = rest + ([t] if t['on'] or t['until'] else [])
+        config()
+        if body.get('wait') is not True:
+            run('accesspoints.py', 'tick')
+        return {'ok': True, 'until': t.get('until', 0)}
     if p[0] == 'options':
         r['opts'].update({k: v for k, v in body.items() if k in r['opts']})
         config()
         run('accesspoints.py', 'tick')
         return {'ok': True}
-    args = {'key': ('ap', 'net'), 'kick': ('mac',), 'scan': ('ap', 'radio'), 'reboot': ('ap',)}.get(p[0])
+    args = {'key': ('ap', 'net'), 'kick': ('mac',), 'why': ('mac',), 'scan': ('ap', 'radio'), 'reboot': ('ap',)}.get(p[0])
     return run('wifi.py', p[0], *[str(body.get(k, '')) for k in args]) if args else {'ok': False, 'error': 'unknown'}
