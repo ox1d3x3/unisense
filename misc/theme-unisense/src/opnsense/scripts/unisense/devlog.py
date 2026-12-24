@@ -83,7 +83,7 @@ ERRORS_KEEP = 200
 FLUSH_EVENTS = 50
 FLUSH_SECS = 10
 QUIET = {'status', 'flows', 'conns', 'history', 'hits', 'alerts', 'get', 'usage', 'devices', 'list', 'device', 'check',
-         'log', 'summary', 'clients', 'seen', 'rates'}
+         'log', 'summary', 'clients', 'seen', 'rates', 'load'}
 QUIET_SLOW = 1.5                 # a quiet poll slower than this is kept
 ROUTINE = {'sample', 'tick'}     # the every-minute jobs: a fine, quick run keeps one line (its timing)
 ROUTINE_SLOW = 3.0
@@ -1129,12 +1129,15 @@ def snapshot():
 
 # --------------------------------------------------------------- anonymising
 _V4 = re.compile(r'(?<![\d.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![\d.])')
-_MAC = re.compile(r'(?<![0-9A-Fa-f:])[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}(?![0-9A-Fa-f:])')
-_V6 = re.compile(r'(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{0,4}:){3,7}[0-9A-Fa-f]{1,4}(?![0-9A-Fa-f:])')
+# an address may stand beside a colon that isn't part of it: "dev:<mac>|", "ip:<v6>", "<mac>: timed out", "<mac>:386:-305" (a place on the map)
+_FROM = r'(?:(?<![0-9A-Fa-f:])|(?<=[G-Zg-z]:))'
+_TO = r'(?![0-9A-Fa-f]|:[0-9A-Fa-f:])'
+_MAC = re.compile(_FROM + r'[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}(?:%s|(?=:-?\d{1,5}:-?\d{1,5}(?![\w:])))' % _TO)
+_V6 = re.compile(_FROM + r'(?!:[^:])(?:[0-9A-Fa-f]{0,4}:){3,7}[0-9A-Fa-f]{1,4}' + _TO)
 NAME_KEYS = {'name', 'label', 'host', 'hostname', 'device', 'descr', 'description', 'names'}
 FIXED_KEYS = {'src', 'cmd', 'kind', 'fn', 'type', 'method', 'page', 't', 'pid'}   # the record's own structure
 NO_NAME_KEYS = {'url', 'where', 'run', 'args', 'trace'}                       # addresses yes, names no
-DOMAIN_KEYS = {'allow', 'block', 'extras'}            # your own allowed and blocked sites: how many, not which
+DOMAIN_KEYS = {'allow', 'allow_for', 'block', 'extras'}            # your own allowed and blocked sites: how many, not which
 _FLUSH = re.compile(r'(flush:)([^,\s\'"]+)')
 KEEP_IPS = {'0.0.0.0', '127.0.0.1', '255.255.255.255', '::1', '::'}
 
@@ -1202,7 +1205,7 @@ class Anon:
     def __call__(self, v, key=''):
         k = str(key).lower()
         if isinstance(v, dict):
-            return {kk: self(x, kk) for kk, x in v.items()}
+            return {self.text(kk, names=False) if isinstance(kk, str) and ':' in kk else kk: self(x, kk) for kk, x in v.items()}
         if isinstance(v, list):
             return [self(x, key) for x in v]
         if isinstance(v, str):
@@ -1239,7 +1242,7 @@ class Summary:
         self.n = 0
         self.t0 = self.t1 = None
         self.versions = None
-        self.seen_versions = []     # UniSense versions, in the order their recordings started
+        self.seen_versions = []     # UniSense versions, oldest first
         self.recorded = 0.0         # seconds actually recorded (start → stop), over every recording
         self.on_since = None
         self.limit = 0.0
@@ -1258,10 +1261,17 @@ class Summary:
         d = max(0, t - self.on_since)
         return min(d, self.limit) if self.limit else d
 
+    def _version(self, v):
+        if v in self.seen_versions:
+            self.seen_versions.remove(v)
+        self.seen_versions.append(v)
+
     def add(self, r):
         import heapq
         self.n += 1
         t = r.get('t') or 0
+        if r.get('src') == 'devlog' and r.get('reason') == 'time up' and self.on_since is not None and self.limit:
+            t = min(t, self.on_since + self.limit)       # noticed only when somebody looked: it ended before that
         self.t0 = t if self.t0 is None or t < self.t0 else self.t0
         self.t1 = t if self.t1 is None or t > self.t1 else self.t1
         k = r.get('kind')
@@ -1272,13 +1282,17 @@ class Summary:
             self.limit = float(r.get('hours') or 0) * 3600   # it stops by itself then (0: until stopped)
             self.recordings += 1
             if r.get('unisense'):
-                # the newest recording's versions; earlier UniSense versions are named after them
+                # the newest versions; earlier UniSense versions are named after them
                 self.versions = (r.get('unisense'), r.get('opnsense') or '?', r.get('python') or '?', r.get('system') or '?')
-                if r['unisense'] not in self.seen_versions:
-                    self.seen_versions.append(r['unisense'])
+                self._version(r['unisense'])
         elif r.get('src') == 'devlog' and k == 'stop' and self.on_since is not None:
             self.recorded += self._span(t)
             self.on_since = None
+        elif r.get('src') == 'update' and k == 'exec' and r.get('rc') == 0 and self.versions:
+            m = re.search(r' install --version (\d[\w.]*)', str(r.get('run')))
+            if m:                                        # updated while recording
+                self.versions = (m.group(1),) + self.versions[1:]
+                self._version(m.group(1))
         bad = k in ERROR_KINDS or (k == 'end' and r.get('code') not in (0, None, False, 'crash')) or \
             (k == 'client' and r.get('type') in ('error', 'rejection', 'console'))
         if bad:
@@ -1366,7 +1380,7 @@ class Summary:
             v = self.versions
             earlier = [x for x in self.seen_versions if x != v[0]]
             w('Versions: UniSense %s, OPNsense %s, Python %s, %s%s' % (
-                v[0], v[1], v[2], v[3], ' (earlier recordings: UniSense %s)' % ', '.join(earlier) if earlier else ''))
+                v[0], v[1], v[2], v[3], ' (earlier: %s)' % ', '.join(earlier) if earlier else ''))
         w('')
         w('== Problems (%d)' % sum(g['n'] for g in self.groups.values()))
         if not self.groups:

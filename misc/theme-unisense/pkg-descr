@@ -35,6 +35,16 @@ or email.
 Plugin Changelog
 ================
 
+1.46.2
+
+* The block page is really restarted after an update, also when its pid file
+  has gone missing (the old one kept running until now).
+* Dev logs: MAC and IPv6 addresses beside a colon are masked in an export too
+  (positions on the Network Map, sites allowed for one device); updates made
+  while recording and the real end of a recording are in the summary.
+* Less work: the nightly list of networks is only worked through when it
+  changed; the dashboard asks for the services every two minutes.
+
 1.46.1
 
 * Lobby: Wi-Fi uses the whole screen: the state of the Wi-Fi in four numbers,

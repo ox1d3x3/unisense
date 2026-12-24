@@ -65,6 +65,8 @@ import shield  # noqa: E402
 DIR = os.environ.get('UNISENSE_BLOCKPAGE_DIR', '/var/db/unisense/blockpage')
 CONF = os.path.join(DIR, 'conf.json')
 PIDFILE = os.environ.get('UNISENSE_BLOCKPAGE_PID', '/var/run/unisense-blockpage.pid')
+PGREP = '/bin/pgrep' if os.path.exists('/bin/pgrep') else 'pgrep'
+PORTS = tuple(int(x) for x in os.environ.get('UNISENSE_BLOCKPAGE_PORTS', '80,443').split(','))
 OPENSSL = os.environ.get('UNISENSE_OPENSSL', '/usr/bin/openssl')
 PRIVACY_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'privacy.py')
 HOST_RE = re.compile(r'^(?=.{1,253}$)[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*$')
@@ -587,7 +589,7 @@ def serve():
     if not conf.get('enabled') or not conf.get('address'):
         print('the block page is off')
         return 1
-    servers = start_servers(conf, before_serving=drop_privileges)
+    servers = start_servers(conf, *PORTS, before_serving=drop_privileges)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *a: stop.set())
     signal.signal(signal.SIGINT, lambda *a: stop.set())
@@ -598,37 +600,55 @@ def serve():
 
 
 def running():
+    """the pid of the server that runs, or 0. Asked of the system: a pid file can go missing while its server
+    lives on (seen on a real firewall: it kept the ports, and every update's new server could not start)"""
+    return (servers_up() or [0])[0]
+
+
+def servers_up():
+    me = os.path.abspath(__file__).replace('.', '[.]')
     try:
-        with open(PIDFILE) as f:
-            pid = int(f.read().strip())
-        os.kill(pid, 0)
-        return pid
-    except (OSError, ValueError):
-        return 0
+        r = subprocess.run([PGREP, '-f', 'python[0-9.]* %s serve$' % me], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [int(x) for x in r.stdout.split() if x.isdigit()]
 
 
 def stop():
-    pid = running()
-    if pid:
-        os.kill(pid, signal.SIGTERM)
-        for _ in range(30):
-            if not running():
+    for sig, wait in ((signal.SIGTERM, 40), (signal.SIGKILL, 20)):
+        for pid in servers_up():
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        for _ in range(wait):
+            if not servers_up():
                 break
             time.sleep(0.1)
+        else:
+            continue
+        break
     try:
-        os.unlink(PIDFILE)
+        os.unlink(PIDFILE)          # 1.46 and older kept one
     except OSError:
         pass
 
 
 def start():
-    if running():
-        return
+    """start it, and wait until it answers (or gave up)"""
     conf = load_conf()
-    if not conf.get('enabled'):
+    if not conf.get('enabled') or not conf.get('address') or running():
         return
-    subprocess.run(['/usr/sbin/daemon', '-f', '-p', PIDFILE, sys.executable, os.path.abspath(__file__), 'serve'],
-                   check=False, timeout=10)
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), 'serve'], cwd='/', start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for i in range(40):
+        time.sleep(0.1)
+        try:
+            socket.create_connection((conf['address'], PORTS[0]), timeout=0.5).close()
+            break
+        except OSError:
+            if i > 9 and not running():
+                break
 
 
 def main(argv):
@@ -645,7 +665,6 @@ def main(argv):
     elif cmd != 'status':
         sys.stderr.write(__doc__)
         return 2
-    time.sleep(0.3 if cmd in ('start', 'restart') else 0)
     conf = load_conf()
     print(json.dumps({'ok': True, 'running': bool(running()), 'pid': running(), 'enabled': bool(conf.get('enabled')),
                       'address': conf.get('address', ''), 'https': bool(conf.get('ca'))}))

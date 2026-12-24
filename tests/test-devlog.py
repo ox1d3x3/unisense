@@ -399,6 +399,21 @@ leaks = [x for x in ('family-alerts-77', 'tk_abcdef', 'pw-smtp', 'mahabub', 'fw@
 t('anonymised export: no notification address, SMTP or AdGuard sign-in, CA, or your own sites', not leaks and
   snap['settings']['profiles']['ntfy_url'] == 'https://push.example.net/…' and snap['settings']['privacy']['block'] == '(2 entries)'
   and snap['settings']['privacy']['allow'] == '(1 entry)', (leaks, snap['settings'].get('privacy'), snap['settings'].get('profiles')))
+A = dl.Anon('')
+M = 'aa:bb:cc:dd:ee:0f'
+got = [A({'layout': M + ':386:-305,' + M + ':-20:0'})['layout'], A({'text': M + ': timed out'})['text'], A({'x': 'dev:' + M + '|shop.example'})['x'],
+       A({'text': 'fd00:1:2:3::9: refused'})['text'], A({'x': 'ip:fd00:1:2:3::9'})['x'], A({M: 1}), A({'text': 'at 10:20:30, shield.py:fetch_text:569'})['text']]
+t('anonymised: also beside a colon (positions on the map, "dev:", "ip:", an error text) and as a key',
+  got == ['mac-1:386:-305,mac-1:-20:0', 'mac-1: timed out', 'dev:mac-1|shop.example', 'lan-ip-1: refused', 'ip:lan-ip-1', {'mac-1': 1}, 'at 10:20:30, shield.py:fetch_text:569'], got)
+t('anonymised: sites allowed for one device are counted, not named', A({'allow_for': 'dev:' + M + '|shop.example,prof:x|b.example'})['allow_for'] == '(2 entries)')
+S = dl.Summary()
+for r in ({'t': 1000, 'src': 'devlog', 'kind': 'start', 'hours': 1, 'unisense': '1.0.0'}, {'t': 1500, 'src': 'update', 'cmd': 'apply', 'kind': 'exec', 'rc': 0, 'run': '/bin/sh /tmp/x.sh install --version 1.1.0 --no-activate --yes'},
+          {'t': 1600, 'src': 'update', 'cmd': 'apply', 'kind': 'exec', 'rc': 1, 'run': '/bin/sh /tmp/x.sh install --version 1.2.0 --no-activate --yes'},
+          {'t': 9000, 'src': 'devlog', 'kind': 'stop', 'reason': 'time up', 'hours': 1}):
+    S.add(r)
+txt = S.text()
+t('summary: an update made while recording is named', 'UniSense 1.1.0' in txt and 'earlier: 1.0.0' in txt and '1.2.0' not in txt, txt[:400])
+t('summary: a recording that ran out ends when it ran out, not when that was noticed', '→ ' + dl._when(4600) in txt and '1.0 h' in txt, txt[:200])
 t('anonymised: a site cleared from the DNS cache is a token too', dl.Anon('')({'run': 'privacy.py apply dnsbl,quick,flush:www.example.org'})['run']
   == 'privacy.py apply dnsbl,quick,flush:site-1')
 t('export: the browser\'s events are in it', '"type":"api"' in files['devlog.jsonl'] and 'x is undefined' in files['devlog.jsonl'])

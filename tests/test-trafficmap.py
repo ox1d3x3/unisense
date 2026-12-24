@@ -170,6 +170,14 @@ def main():
         t('%s written' % f, (work / 'db' / f).stat().st_size > 0)
     r = run(['update'], env)
     t('same month is not downloaded again', 'is current' in r.stdout, r.stdout)
+    was = (work / 'db/asn4.bin').read_bytes()
+    (work / 'db/asn4.bin').write_bytes(was[:-22])
+    r = run(['update'], env)
+    t('the same list of networks again: not worked through again', (work / 'db/asn4.bin').stat().st_size == len(was) - 22 and
+      json.loads((work / 'db/meta.json').read_text())['asn']['ranges'] == meta['asn']['ranges'], r.stdout)
+    os.unlink(work / 'db/asn4.bin')
+    r = run(['update'], env)
+    t('…unless a file is missing', (work / 'db/asn4.bin').exists() and (work / 'db/asn4.bin').read_bytes() == was, r.stdout)
 
     print('live speeds per device, for the Network Map (1.39: instead of core\'s iftop sampling)')
     local = lambda k: f"""all tcp 10.20.0.30:445 <- 10.10.0.20:52000       ESTABLISHED:ESTABLISHED

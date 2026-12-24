@@ -193,7 +193,10 @@ backend_on() {
 	fi
 	# the block page: (re)start it with this release's script when it is switched on
 	if [ -x "$CONFIGCTL" ] && grep -q '"enabled": *true' /var/db/unisense/blockpage/conf.json 2>/dev/null; then
-		"$CONFIGCTL" unisense blockpage restart >/dev/null 2>&1 || warn "could not start the block page (configctl unisense blockpage start)"
+		case "$("$CONFIGCTL" unisense blockpage restart 2>&1)" in
+			*'"running": true'*) ;;
+			*) warn "the block page did not start (try: configctl unisense blockpage restart)" ;;
+		esac
 	fi
 	# first download in the background (about 40 MB on disk; takes a minute)
 	if [ ! -f "${DB_DIR}/meta.json" ] && [ -x "$CONFIGCTL" ]; then

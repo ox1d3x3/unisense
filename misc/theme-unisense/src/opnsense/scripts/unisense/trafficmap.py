@@ -26,6 +26,7 @@
 """
 import gzip
 import fcntl
+import hashlib
 import ipaddress
 import json
 import mmap
@@ -104,6 +105,14 @@ def download(url, dest):
             shutil.copyfileobj(resp, f)
     if os.path.getsize(dest) < 1024:
         raise IOError('download too small')
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for part in iter(lambda: f.read(1 << 20), b''):
+            h.update(part)
+    return h.hexdigest()
 
 
 def ip_bytes(text):
@@ -210,8 +219,14 @@ def cmd_update(force=False):
         try:
             src = os.path.join(work, 'asn.tsv.gz')
             download(ASN_URL, src)
-            n = compile_asn(src)
-            meta['asn'] = {'updated': int(time.time()), 'ranges': n, 'source': ASN_URL}
+            same = '1:' + sha256(src)        # 1: raise it when compile_asn writes something else
+            old = meta.get('asn') or {}
+            if not force and old.get('file') == same and all(
+                    os.path.exists(os.path.join(DB_DIR, x)) for x in ('asn4.bin', 'asn6.bin', 'asn-names.txt')):
+                n = old.get('ranges', 0)     # the list has not changed: no need for 13 s of work and 260 MB
+            else:
+                n = compile_asn(src)
+            meta['asn'] = {'updated': int(time.time()), 'ranges': n, 'source': ASN_URL, 'file': same}
             print('networks: %d ranges' % n)
         except Exception as e:  # keep the previous database
             errors.append('networks: %s' % e)

@@ -11,6 +11,7 @@ import importlib
 import json
 import os
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
@@ -286,6 +287,41 @@ def run(work):
         t('…and requests are saved', st == 200 and len(inbox) == 1, (st, body[:200], inbox))
     else:
         print('  (skipped: not root)')
+
+    print('start, stop and restart')
+    hp4, sp4 = free_port(), free_port()
+    (bp_dir / 'conf.json').write_text(json.dumps({'enabled': True, 'address': '127.0.0.1', 'domain': 'lan.internal', 'ca': False}))
+    os.chmod(work, 0o755)
+    env = dict(os.environ, UNISENSE_BLOCKPAGE_PORTS='%d,%d' % (hp4, sp4), UNISENSE_BLOCKPAGE_PID=str(work / 'old.pid'))
+
+    def ctl(cmd):
+        t0 = time.time()
+        r = subprocess.run([sys.executable, str(SCRIPTS / 'blockpage.py'), cmd], env=env, capture_output=True, text=True, timeout=30)
+        return dict(json.loads(r.stdout), took=time.time() - t0)
+
+    def answers():
+        try:
+            socket.create_connection(('127.0.0.1', hp4), timeout=2).close()
+            return True
+        except OSError:
+            return False
+    try:
+        t('off: nothing runs', ctl('status')['running'] is False and not answers())
+        a = ctl('start')
+        t('start: it answers when the command returns', a['running'] and answers(), a)
+        b = ctl('start')
+        t('start again: the same server', b['pid'] == a['pid'], (a, b))
+        # as on a real firewall: the server lives, its pid file is gone
+        c = ctl('restart')
+        t('restart without a pid file: the old server goes, a new one answers', c['running'] and c['pid'] != a['pid'] and answers() and
+          c['took'] < 8, (a, c))
+        # one that does not listen to a polite request
+        os.kill(c['pid'], signal.SIGSTOP)
+        d = ctl('restart')
+        t('restart when the old one hangs: it is ended', d['running'] and d['pid'] != c['pid'] and answers(), (c, d))
+        t('stop: gone, the port is free', ctl('stop')['running'] is False and not answers())
+    finally:
+        subprocess.run(['pkill', '-9', '-f', 'blockpage.py serve$'], check=False)
 
     print('no CA chosen')
     hp2, sp2 = free_port(), free_port()

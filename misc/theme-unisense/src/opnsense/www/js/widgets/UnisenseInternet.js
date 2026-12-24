@@ -993,8 +993,13 @@ export default class UnisenseInternet extends BaseWidget {
 
     async svcTick(root) {
         const T = (k, f) => this.t(k, f);
-        const d = await this.get('/api/core/service/search');
         const box = root.find('[data-usd="svcs"]');
+        // asking every service takes the firewall two seconds of work: every two minutes is enough
+        if (box.children('.usd-svc').length && Date.now() - (this.svcAt || 0) < 115000) {
+            return;
+        }
+        this.svcAt = Date.now();
+        const d = await this.get('/api/core/service/search');
         const rows = d && Array.isArray(d.rows) ? d.rows.slice() : null;
         if (!rows) {
             box.html(`<span class="usd-none">${T('noAccess', 'not available')}</span>`);
