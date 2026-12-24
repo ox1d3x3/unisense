@@ -1369,7 +1369,7 @@ foreach (iterator_to_array((new \OPNsense\Unisense\AccessPoints())->aps->ap->ite
 $req('POST', ['code' => file_get_contents($argv[1] . '.code')]);
 $id = $ap->addAction()['uuid'];
 $req('GET');
-$say('post-only', array_map(function ($a) use ($c) { return $c->$a()['error'] ?? 'no'; }, ['applyAction', 'keyAction', 'kickAction', 'scanAction', 'rebootAction', 'optionsAction', 'timesAction', 'whyAction']));
+$say('post-only', array_map(function ($a) use ($c) { return $c->$a()['error'] ?? 'no'; }, ['applyAction', 'keyAction', 'kickAction', 'scanAction', 'rebootAction', 'optionsAction', 'timesAction', 'whyAction', 'toolAction']));
 $s = $c->statusAction();
 $say('status', [$s['ok'], $s['aps'][0]['name'], $s['aps'][0]['manage'], array_keys($s['wifi']), $s['options']['wifi_block']]);
 $g = $c->settingsAction();
@@ -1435,6 +1435,10 @@ $times(['ssid' => 'Soon']);
 $say('times-tick', [$waited, $ticks() - $n]);
 $req('POST', ['mac' => 'aa:bb:cc:00:00:77']);
 $say('why', $c->whyAction());
+$apid = array_key_first(iterator_to_array((new \OPNsense\Unisense\AccessPoints())->aps->ap->iterateItems()));
+$tool = function ($post) use ($req, $c) { $req('POST', $post); return $c->toolAction(); };
+$log = $tool(['ap' => $apid, 'do' => 'log']);
+$say('tool', [$tool(['ap' => $apid, 'do' => 'find']), count($log['lines'] ?? []), strpos($tool(['ap' => $apid, 'do' => 'rm -rf'])['error'] ?? '', 'usage') === 0]);
 $req('GET');
 $p = new \OPNsense\Unisense\Api\ProfilesController();
 $p->request = new \OPNsense\Mvc\Request();
@@ -1444,7 +1448,7 @@ PHP
 (cd /usr/local/opnsense/mvc && "$PHP" "$S/wf.php" "$S/wf") > "$S/wf.out" 2>&1 || true
 out="$(cat "$S/wf.out")"
 wf() { grep -qxF "$1" "$S/wf.out"; }
-t "changes and passwords: POST only" 'wf "post-only [\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\"]"' show
+t "changes and passwords: POST only" 'wf "post-only [\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\"]"' show
 t "the page's data" 'wf "status [true,\"Loft\",true,[\"aa:bb:cc:00:00:01\"],false]" && wf "settings [true,\"Home\",true]"' show
 t "a change goes through the controller to the access point, and is confirmed" 'wf "apply true" && wf "job \"kept\"" && grep -q "Loft .*2" "$S/wf.json" && grep -q "only-in-the-file-77" "$S/wf.json"' show
 t "its password is not on configd's command line, and the file is gone" '! grep -q "only-in-the-file" "$S/configd.log" && grep -qE "^unisense wifi apply ./tmp/unisense-wifi-" "$S/configd.log" && wf "left 0"' show
@@ -1457,6 +1461,7 @@ t "…nonsense is explained" 'wf "times-bad [\"nothing to change\",\"A network n
 t "…they move with a network's name" 'wf "times-rename [true,3,true,true,[[\"G\u00e4ste & <Co>\",\"\",\"\",\"\",\"8h\"],[\"New\",\"12345\",\"07:00\",\"23:00\",0]]]"' show
 t "…and reach the page; the access points stay" 'grep -q "^times-page .*\[\"New\",\"07:00\"\]" "$S/wf.out" && wf "times-kept 1" && wf "times-clear []"' show
 t "…put through at once, except where the page does it itself" 'wf "times-tick [0,1]"' show
+t "small things on the access point: only the known ones" 'wf "tool [{\"ok\":true},10,true]"' show
 t "why is it slow: for a device that is not here" 'wf "why {\"ok\":false,\"error\":\"gone\"}"' show
 t "no PHP warnings" '! grep -qiE "warning|notice|deprecated|fatal" "$S/wf.out"' show
 kill "$WF_PID" 2>/dev/null || true

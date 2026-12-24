@@ -16,6 +16,8 @@
             <pattern>api/unisense/wifi/*</pattern>
             <pattern>api/unisense/accesspoints/*</pattern>
             <pattern>api/unisense/profiles/block*</pattern>
+            <pattern>api/unisense/networkmap/usage*</pattern>
+            <pattern>api/unisense/networkmap/rates*</pattern>
         </patterns>
     </page-unisense-wifi>
     <page-unisense-internet>

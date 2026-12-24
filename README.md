@@ -335,7 +335,9 @@ A firewall can't see Wi-Fi: every device behind an access point looks the same t
 
 *Lobby → Wi-Fi* runs your OpenWrt access points from the firewall. You allow it once on each access point; after that you rarely need its own page.
 
-<p align="center"><img src="docs/screenshots/wifi-networks.png" alt="The Wi-Fi page: one card for each network" width="100%"></p>
+The **overview** shows all of it at once: the networks with who is on them and what they use now, tips on what could be better (each with a button), how busy the air was in the last 24 hours, every device with its signal, speed and data, and beside that the access point's health and controls.
+
+<p align="center"><img src="docs/screenshots/wifi-networks.png" alt="The Wi-Fi overview: networks, tips, the last 24 hours, devices, and the access point with its health and controls" width="100%"></p>
 
 - **Networks:** one card for each Wi-Fi name, however many access points and bands it is on. Change the name, password or security, switch it on and off, add one for your smart home, or **share** it with a QR code (made in your browser).
 - **Guest Wi-Fi in one tap:** visitors get the Internet and nothing else: not your devices, not the firewall, not each other. Choose how long (3 hours to a week, or until you switch it off) and, if you like, a speed limit for all guests together. Then a QR code to join.
@@ -343,6 +345,7 @@ A firewall can't see Wi-Fi: every device behind an access point looks the same t
 <p align="center"><img src="docs/screenshots/wifi-guest.png" alt="Making a guest Wi-Fi: name, password, how long and a speed limit" width="100%"></p>
 
 - **On and off times:** under *Edit*, choose days and hours for a network, or let it end after some hours. Good for a children's network at bedtime, or guests off at night.
+- **Health and controls of the access point** (UniWRT 2.4): processor, memory, storage, temperature and the speed of each network port. Restart only the Wi-Fi, make its lights blink to find it, switch the lights off for the night (OpenWrt 25.12), or read its log.
 - **Access points:** channel, width and power of each radio, how busy the channel was in the last 24 hours, and a search for the quietest channel. Radar channels are marked, because they can interrupt a match.
 - **Devices:** signal, link speed and access point of each device, and its last 24 hours as a graph. **Reconnect** or **block** it from there.
 - **Why is it slow?** One button on a device. UniSense looks at its signal, band, channel, link speed, your Internet line and who is using it, pings the device ten times, and gives you one answer and one thing to do.
@@ -357,7 +360,7 @@ A firewall can't see Wi-Fi: every device behind an access point looks the same t
 
 **Times** follow this firewall's clock. A network you switch by hand stays that way until its next switching time. The other networks stay on the air while one switches. Only on a radar channel, where the network is the only one on its radio, does it take about a minute to come on.
 
-**What it needs:** OpenWrt 23.05, 24.10 or 25.12 with UniWRT 2.3 (or the connect script), and HTTPS on the access point. With UniWRT 2.2 everything but the guest Wi-Fi works. **Where things are kept:** the settings and Wi-Fi passwords stay on the access point; a password is read only when you press *Show* or *Share*, or use a network in a new place. The page has a privilege of its own, *Lobby: Wi-Fi*.
+**What it needs:** OpenWrt 23.05, 24.10 or 25.12 with UniWRT 2.3 (or the connect script), and HTTPS on the access point. With UniWRT 2.2 everything but the guest Wi-Fi works; health, ports, lights and log need 2.4. **Where things are kept:** the settings and Wi-Fi passwords stay on the access point; a password is read only when you press *Show* or *Share*, or use a network in a new place. The page has a privilege of its own, *Lobby: Wi-Fi*.
 
 ## Traffic Map
 

@@ -279,6 +279,10 @@ def device_usage():
         day = [(i + 1) * 731_000_000 % 9_000_000_000, (i + 1) * 61_000_000 % 900_000_000]
         out[a['mac']] = {'day': day, 'all': [day[0] * (40 + i * 7), day[1] * (35 + i * 5)], 'first': now - (60 + i) * 86400,
                          'last': now, 'ip': a['ip']}
+    import wifirig
+    for i, (mac, _, ip, *_) in enumerate(wifirig.WHO):                    # the devices of the Wi-Fi page
+        day = [[4_100_000_000, 210_000_000], [9_800_000_000, 640_000_000], [15_200_000_000, 1_900_000_000], [88_000_000, 6_300_000_000], [900_000, 400_000]][i]
+        out.setdefault(mac, {'day': day, 'all': [day[0] * 40, day[1] * 35], 'first': now - 60 * 86400, 'last': now, 'ip': ip})
     return {'ok': True, 'now': now, 'since': now - 90 * 86400, 'devices': out}
 
 
@@ -684,7 +688,7 @@ class Handler(SimpleHTTPRequestHandler):
             rates = {ip: [random.randint(20000, 90000000), random.randint(10000, 9000000)] for ip in ips if random.random() < 0.6}
             # per MAC: the PS5 also has IPv6 traffic its address alone wouldn't show (tests look for 7 Mbps down)
             return self._json({'ok': True, 'interval': 4.0, 'rates': rates,
-                               'macs': {'7c:2e:0d:de:ad:01': [7000000, 300000]} if Handler.RATES.get('mac', True) else {}})
+                               'macs': {'7c:2e:0d:de:ad:01': [7000000, 300000], '9c:5a:81:00:00:31': [23400000, 1200000], 'd8:3a:dd:00:00:15': [40000, 3100000]} if Handler.RATES.get('mac', True) else {}})
         if self.command != 'POST':
             return self._json({'errorMessage': 'POST required'}, 405)
         if name in ('add_device', 'set_device'):

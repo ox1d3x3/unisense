@@ -514,6 +514,17 @@ def cmd_reboot(uuid):
     return {'ok': True}
 
 
+def cmd_tool(uuid, what):
+    """small things on the access point: find (blink), dark, lights, wifi (restarts only that), log"""
+    d = ask(client(uuid), 'tool', {'what': what})
+    if what == 'log':                           # for the page alone: it is full of names and addresses
+        return {'ok': True, 'lines': [ap.text(x, 400) for x in d.get('lines') or [] if isinstance(x, str)][-300:]}
+    if what == 'wifi':
+        import wifilog
+        wifilog.event('restart', ap=uuid, a='wifi')
+    return {'ok': True}
+
+
 def signed(v):
     v = int(ap.num(v, -200))                    # sent as an unsigned number
     return v - (1 << 32) if v > 1 << 31 else v
@@ -575,14 +586,15 @@ def cmd_scan(uuid, name):
 
 
 COMMANDS = {'status': (cmd_status, ()), 'get': (cmd_get, ()), 'apply': (cmd_apply, (FROM_PAGE,)), 'check': (cmd_check, ()), 'job': (cmd_job, ()),
-            'key': (cmd_key, (ap.UUID, NAME)), 'kick': (cmd_kick, (re.compile(r'^[0-9a-fA-F:]{17}$'),)), 'why': (cmd_why, (re.compile(r'^[0-9a-fA-F:]{17}$'),)), 'scan': (cmd_scan, (ap.UUID, NAME)), 'reboot': (cmd_reboot, (ap.UUID,))}
+            'key': (cmd_key, (ap.UUID, NAME)), 'kick': (cmd_kick, (re.compile(r'^[0-9a-fA-F:]{17}$'),)), 'why': (cmd_why, (re.compile(r'^[0-9a-fA-F:]{17}$'),)), 'scan': (cmd_scan, (ap.UUID, NAME)), 'reboot': (cmd_reboot, (ap.UUID,)),
+            'tool': (cmd_tool, (ap.UUID, re.compile(r'^(find|dark|lights|wifi|log)$')))}
 
 
 def main(argv):
     fn, want = COMMANDS.get(argv[0] if argv else '', (None, ()))
     args = argv[1:]
     if fn is None or len(args) != len(want) or not all(w.match(a) for w, a in zip(want, args)):
-        res = {'ok': False, 'error': 'usage: wifi.py status | get | apply <file> | check | key <uuid> <network> | why <mac> | kick <mac> | scan <uuid> <radio> | reboot <uuid>'}
+        res = {'ok': False, 'error': 'usage: wifi.py status | get | apply <file> | check | key <uuid> <network> | why <mac> | kick <mac> | scan <uuid> <radio> | reboot <uuid> | tool <uuid> <what>'}
     else:
         try:
             res = fn(*args)

@@ -607,6 +607,7 @@ for _ in range(2):
     settle()
 ended = [x['on'] for x in box.nets if x['ssid'] == GUEST]
 run('why', 'aa:bb:cc:00:00:01', tool='wifi.py')
+got = json.loads(run('tool', uid, 'log', tool='wifi.py').stdout)
 box.dead = True
 run('tick', tool='accesspoints.py')
 run('get', tool='wifi.py')
@@ -615,6 +616,7 @@ said = json.dumps(records()[n:], ensure_ascii=False)
 t('(the change went through while recording, and the runs are in the log)', key == {'ok': True, 'key': NEW} and bad['ok'] is False and '"wifi"' in said and 'apply' in said, (key, said[-300:]))
 t('no Wi-Fi password, network name or key in the dev logs', not [x for x in (PSK, NEW, SSID, box.key) if x in said], [x for x in (PSK, NEW, SSID, box.key) if x in said])
 t('(a guest network was made, and its time ended, while recording)', made == [True] and ended == [False], (made, ended))
+t('nor a line of the access point\'s own log', len(got.get('lines') or []) == 10 and 'authenticated' not in said and '"tool"' in said, (got, said[-200:]))
 t('nothing of the guest network or its password either', not [x for x in (GUEST, GKEY) if x in said], [x for x in (GUEST, GKEY) if x in said])
 snap = json.dumps(dl.snapshot(), ensure_ascii=False)
 t('nor in the snapshot, guests included', not [x for x in (GUEST, GKEY) if x in snap] and not [x for x in (PSK, NEW, SSID, box.key) if x in snap])

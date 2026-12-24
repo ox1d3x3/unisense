@@ -118,9 +118,26 @@ t('made on both access points', [x.get(uid(i), {}).get('state') for i in (1, 2)]
 t('its own network first, then the Wi-Fi', order == [('guest', True), ('wifi_set', None), ('wifi_keep', None)], order)
 t('names are asked at this firewall, because it answers them', one.guest['dns'] == '127.0.0.1' and one.guest['rate'] == 20, one.guest)
 t('the networks are guest networks', [n['guest'] for n in one.nets if n['ssid'] == 'Our guests'] == [True, True], one.nets)
-one.leases = [[G, '172.30.77.21', 'Sams-phone <b>'], ['ff:ff:ff:ff:ff:ff', 'x', 'y'], 5]
+# ---- how the access point itself does, and small things on it
 fresh()
-s = run('wifi.py', 'status')
+y = [a for a in run('wifi.py', 'status')['aps'] if a['id'] == uid(1)][0]['sys']
+t('processor, heat, room, sockets and lights', y == {'cpu': 7, 'temp': 58, 'flash': [96000000, 61000000], 'ports': [['lan2', True, 1000], ['lan3', False, 0], ['lan4', True, 100], ['wan', True, 1000]], 'lights': True}, y)
+t('an odd answer does no harm', [ap.machine({'sys': x}) for x in (None, 5, [])] == [None] * 3 and
+  ap.machine({'sys': {'cpu': 'x', 'temp': -5, 'flash': 'full', 'ports': [1, ['a'], ['<b>', 1, 'fast'], ['', True, 1]], 'lights': 'yes'}}) ==
+  {'cpu': 0, 'temp': 0, 'flash': [0, 0], 'ports': [['<b>', False, 0]], 'lights': None}, ap.machine({'sys': {'cpu': 'x', 'ports': [['<b>', 1, 'fast']]}}))
+t('blink, lights, only the Wi-Fi', [run('wifi.py', 'tool', uid(1), w).get('ok') for w in ('find', 'dark', 'lights', 'wifi')] == [True] * 4 and one.tools == ['find', 'dark', 'lights', 'wifi'], one.tools)
+n = len(one.tools)
+t('nothing else gets there', [run('wifi.py', 'tool', uid(1), w).get('ok') for w in ('reboot', 'log;x', '')] == [False] * 3 and run('wifi.py', 'tool', uid(7), 'find')['ok'] is False and len(one.tools) == n)
+d = run('wifi.py', 'tool', uid(1), 'log')
+t('its log', d['ok'] and len(d['lines']) == 10 and d['lines'][3].endswith('<b>authenticated</b> & "ok"'), d)
+
+one.leases = [[G, '172.30.77.21', 'Sams-phone <b>'], ['ff:ff:ff:ff:ff:ff', 'x', 'y'], 5]
+for _ in range(10):                             # a look that the change itself started may still be on its way back
+    fresh()
+    s = run('wifi.py', 'status')
+    if G in s['names']:
+        break
+    time.sleep(0.5)
 t('a guest is listed with the name only the access point knows', s['names'].get(G) == ['Sams-phone b', '172.30.77.21'] and s['wifi'][G]['guest'] is True and s['wifi'][A]['guest'] is False, (s['names'], s['wifi']))
 t('and the page sees that it stands', s['aps'][0]['guest'] == {'ok': True, 'error': '', 'rate': 20}, s['aps'][0].get('guest'))
 order.clear()

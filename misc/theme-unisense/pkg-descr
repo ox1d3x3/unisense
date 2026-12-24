@@ -35,6 +35,15 @@ or email.
 Plugin Changelog
 ================
 
+1.48.0
+
+* Lobby: Wi-Fi opens with an overview: networks with their devices and speed,
+  tips with a button to fix each, the last 24 hours of every band, a table of
+  all devices with signal, speed now and data, and the page's switches.
+* With UniWRT 2.4: the access point's processor, memory, storage, temperature
+  and network ports; restart only its Wi-Fi, find it by its lights, switch the
+  lights off, read its log.
+
 1.47.1
 
 * Fixed: no Wi-Fi change could be saved on OPNsense 26.7 ("usage: wifi.py ...").

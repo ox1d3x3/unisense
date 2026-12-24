@@ -29,9 +29,11 @@ def net(id, radio, ssid, security='mixed', key='correct horse 1', on=True, hidde
 
 
 class FakeAP:
-    def __init__(self, host, radios, nets, stations=(), mac='02:aa:00:00:00:01', manage=True, uniwrt='2.3.0', wired=None):
+    def __init__(self, host, radios, nets, stations=(), mac='02:aa:00:00:00:01', manage=True, uniwrt='2.4.0', wired=None):
         self.host, self.radios, self.nets, self.stations, self.mac = host, radios, nets, [list(s) for s in stations], mac
-        self.manage, self.uniwrt, self.wired, self.api = manage, uniwrt, wired, 3
+        self.manage, self.uniwrt, self.wired, self.api = manage, uniwrt, wired, 4
+        self.lights, self.tools = True, []
+        self.sockets = [['lan2', True, 1000], ['lan3', False, 0], ['lan4', True, 100], ['wan', True, 1000]]
         self.guest = None                       # its guest network: {dns, rate, at (when it stands), error}
         self.leases, self.gen, self.guest_takes = [], {}, 1.0
         self.key = secrets.token_hex(24)
@@ -123,7 +125,8 @@ class FakeAP:
                 sta.append([s[0], dev[0]['dev'], s[3], s[5] * 100, s[4] * 100,       # hostapd's own unit: 10 bit/s
                             int(time.time() * 1000) % 10 ** 9, 5, self.gen.get(s[0], 6)])
         return {'v': 1, 'api': self.api, 'manage': self.manage, 'uniwrt': self.uniwrt, 'host': self.host, 'model': 'AP 3000', 'os': 'OpenWrt 25.12.4', 'uptime': 93784, 'load': 0.2,
-                'memory': [512000000, 300000000], 'ap': True, 'mac': self.mac, 'macs': [self.mac], 'radios': air, 'stations': sta, 'wired': self.wired, 'names_sig': '', 'guest': self.guest_state()}
+                'memory': [512000000, 300000000], 'ap': True, 'mac': self.mac, 'macs': [self.mac], 'radios': air, 'stations': sta, 'wired': self.wired, 'names_sig': '', 'guest': self.guest_state(),
+                **({'sys': {'cpu': 7, 'temp': 58, 'flash': [96000000, 61000000], 'ports': self.sockets, 'lights': self.lights}} if self.api > 3 else {})}
 
     def guest_state(self):
         if not self.guest or self.api < 3:
@@ -223,6 +226,14 @@ class FakeAP:
 
     def do_reboot(self, a):
         return {'v': 1, 'ok': True}
+
+    def do_tool(self, a):
+        self.tools.append(a['what'])
+        if a['what'] in ('dark', 'lights'):
+            self.lights = a['what'] == 'lights'
+        if a['what'] == 'log':
+            return {'v': 1, 'ok': True, 'lines': ['Thu Dec 24 15:0%d:00 2026 daemon.info hostapd: phy1-ap0: STA aa:bb:cc:00:00:0%d <b>authenticated</b> & "ok"' % (i, i) for i in range(10)]}
+        return {'v': 1, 'ok': True} if a['what'] in ('dark', 'lights', 'find', 'wifi') else {'v': 1, 'error': 'bad'}
 
     # ------------------------------------------------------------ iwinfo
     def of(self, a):

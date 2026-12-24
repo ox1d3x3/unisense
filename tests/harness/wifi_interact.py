@@ -5,6 +5,7 @@ access points (wifirig.py), so a click here goes all the way.
 Usage: wifi_interact.py --core /path/to/core [--shots]      (after render.py for that core)
 """
 import argparse
+import re
 import sys
 import time
 from pathlib import Path
@@ -69,7 +70,7 @@ def main():
 
         print('networks')
         pg.goto(url)
-        pg.wait_for_selector('.uwf-new', timeout=20000)
+        pg.wait_for_selector('[data-uwf="new"]', timeout=20000)
         pg.wait_for_timeout(500)
         names = pg.locator('.uwf-net .uwf-net-name b').all_inner_texts()
         check(names[:2] == ['Home', 'Smart Home'] and names[-1] == 'Guests', f'one card for each name, those in use first ({names})')
@@ -298,7 +299,7 @@ def main():
         pg.click('[data-uwf-tab="points"]')
         pg.wait_for_selector('.uwf-spark svg')
         t = pg.inner_text('[data-uwf-ap="%s"]' % wifirig.UP)
-        check('Channel 6 · 20 MHz · 16% busy' in t and 'Plugged into it' in t and '02:cc:00:00:00:01' in t and 'pixel-9' in t and 'UniWRT 2.3.0' in t, 'an access point: channels, how busy, cabled devices', t)
+        check('Channel 6 · 20 MHz · 16% busy' in t and 'Plugged into it' in t and '02:cc:00:00:00:01' in t and 'pixel-9' in t and 'UniWRT 2.4.0' in t, 'an access point: channels, how busy, cabled devices', t)
         pg.screenshot(path=str(out / 'wifi-points.png'))
         pg.click('[data-uwf-radios="%s"]' % wifirig.UP)
         pg.wait_for_selector('[data-radio="0"]')
@@ -402,7 +403,7 @@ def main():
         check(pg.locator('[data-uwf-edit], [data-uwf="new"], [data-uwf-net-on]').count() == 0 and 'Home' in pg.inner_text('.uwf-nets'), 'and shows the networks without buttons that would not work')
         pg.screenshot(path=str(out / 'wifi-lookonly.png'))
         up.manage = garage.manage = True
-        garage.api, garage.uniwrt = 3, '2.3.0'
+        garage.api, garage.uniwrt = 4, '2.4.0'
         up.sessions.clear()
         garage.sessions.clear()
         garage.dead = True
@@ -416,14 +417,14 @@ def main():
         R['lost'] = False
         time.sleep(8.5)
         pg.click('[data-uwf="refresh"]')
-        pg.wait_for_selector('.uwf-new', timeout=20000)
+        pg.wait_for_selector('[data-uwf="new"]', timeout=20000)
         check(not errs, 'no console errors', errs)
 
         print('phone')
         ctx = b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, color_scheme='dark')
         pg = ctx.new_page()
         pg.goto(url)
-        pg.wait_for_selector('.uwf-new', timeout=20000)
+        pg.wait_for_selector('[data-uwf="new"]', timeout=20000)
         pg.wait_for_timeout(500)
         for tab in ('networks', 'points', 'devices', 'activity'):
             pg.locator('[data-uwf-tab="%s"]' % tab).tap()
@@ -437,6 +438,59 @@ def main():
         pg.wait_for_timeout(600)
         pg.screenshot(path=str(out / 'wifi-phone-edit.png'))
         ctx.close()
+
+        print('the overview')
+        wide = b.new_context(viewport={'width': 1854, 'height': 1988}).new_page()      # his window
+        wide.on('pageerror', lambda e: errs.append(str(e)))
+        wide.goto(url)
+        wide.wait_for_selector('.uwf-tr:nth-child(6)', timeout=20000)
+        wide.wait_for_selector('.uwf-air', timeout=20000)
+        check(until(lambda: '↓ 23 Mb/s' in wide.inner_text('.uwf-table')), 'the devices with what they use now', wide.inner_text('.uwf-table'))
+        t = wide.inner_text('.uwf-table')
+        check(t.index('mahabubs-macbook') < t.index('pixel-9') < t.index('driveway-cam') < t.index('shelly-plug-1') and '↓ 15 GB' in t and '↑ 6.3 GB' in t and '-47 dBm' in t, 'the last 24 hours, most data first', t)
+        t = wide.inner_text('.uwf-check-up')
+        check('driveway-cam has a weak signal' in t and 'Smart Home could also offer WPA3' in t, 'what could be better, in words', t)
+        n = wide.locator('.uwf-check-up li').count()
+        wide.click('.uwf-check-up li:has-text("WPA3") [data-uwf-hide]')
+        wide.wait_for_timeout(300)
+        wide.reload()
+        wide.wait_for_selector('.uwf-check-up li', timeout=20000)
+        check('WPA3' not in wide.inner_text('.uwf-check-up'), 'a hidden tip stays hidden', (n, wide.inner_text('.uwf-check-up')))
+        wide.wait_for_selector('.uwf-air', timeout=20000)
+        said = wide.inner_text('.uwf-air >> nth=0')
+        wide.hover('.uwf-air >> nth=0 >> .uwf-chart')
+        check(until(lambda: re.search(r'\d+:\d+.*% busy, \d+ devices?, channel \d+', wide.inner_text('.uwf-air >> nth=0'))), 'the day chart: the moment under the mouse in words', wide.inner_text('.uwf-air >> nth=0'))
+        wide.hover('.uwf-stat >> nth=0')
+        check(until(lambda: wide.inner_text('.uwf-air >> nth=0') == said), 'and back')
+        m = wide.locator('.uwf-mini >> nth=0')
+        t = m.inner_text()
+        check(all(x in t for x in ('7%', '41% of 512 MB', '61 MB free', '58 °C', '1 Gb/s', '100 Mb/s', 'free')), 'how the access point itself does', t)
+        low = wide.evaluate('Math.max(...[...document.querySelectorAll(".uwf-main, .uwf-side")].map(x => x.getBoundingClientRect().bottom)) / innerHeight')
+        check(low > 0.7, f'his window is filled to {low:.0%}')
+        wide.screenshot(path=str(out / 'wifi-overview.png'))
+        up.tools.clear()
+        m.locator('[data-uwf-tool="find"]').click()
+        check(until(lambda: up.tools == ['find'] and 'blink for 20 seconds' in wide.inner_text('.uwf-note')), 'Find it', up.tools)
+        m.locator('[data-uwf-tool="dark"]').click()
+        check(until(lambda: up.tools == ['find', 'dark'] and wide.locator('.uwf-mini >> nth=0').locator('[data-uwf-tool="lights"]').count() == 1), 'Lights off, then the button switches them on', up.tools)
+        m.locator('[data-uwf-ask^="wifi:"]').click()
+        check('Every device drops off' in m.inner_text() and up.tools == ['find', 'dark'], 'Restart Wi-Fi asks first', m.inner_text())
+        m.locator('[data-uwf="no"]').click()
+        m.locator('[data-uwf-ask^="wifi:"]').click()
+        m.locator('[data-uwf-rewifi]').click()
+        check(until(lambda: up.tools == ['find', 'dark', 'wifi']), 'and then does it', up.tools)
+        m.locator('[data-uwf-log]').click()
+        check(until(lambda: '<b>authenticated</b> & "ok"' in (wide.inner_text('.uwf-lines') if wide.locator('.uwf-lines').count() else '')), 'its log, as it is')
+        wide.fill('.uwf-modal [data-f="find"]', '00:07')
+        check(len(wide.inner_text('.uwf-lines').splitlines()) == 1, 'only the lines with a word', wide.inner_text('.uwf-lines'))
+        wide.screenshot(path=str(out / 'wifi-log.png'))
+        wide.click('.uwf-modal .modal-footer .btn-primary')
+        wide.wait_for_timeout(600)
+        wide.click('.uwf-set [data-uwf-opt="history"] + span')
+        check(until(lambda: R['opts']['history'] == '0'), 'the switches work there too', R['opts'])
+        wide.click('.uwf-set [data-uwf-opt="history"] + span')
+        until(lambda: R['opts']['history'] == '1')
+        wide.context.close()
 
         print('a wide screen with one access point, look only')
         keep, R['aps'] = R['aps'], R['aps'][:1]
@@ -457,7 +511,7 @@ def main():
         check(edge('.uwf-stat') == [0, 0] and edge('.uwf-net, .uwf-side') == [0, 0], 'networks: from edge to edge', (edge('.uwf-stat'), edge('.uwf-net, .uwf-side')))
         check('Upstairs AP' in pg.inner_text('.uwf-mini') and pg.locator('.uwf-side .uwf-log li').count() >= 3, 'the access point and what happened lately beside them')
         pg.screenshot(path=str(out / 'wifi-wide-networks.png'))
-        pg.click('.uwf-who button:has-text("pixel-9")')
+        pg.click('.uwf-tr button:has-text("pixel-9")')
         pg.wait_for_selector('.uwf-one .uwf-chart')
         check('pixel-9' in pg.inner_text('.uwf-one') and pg.get_attribute('[data-uwf-tab="devices"]', 'aria-selected') == 'true' and pg.locator('.uwf-dev .uwf-panel').count() == 0, 'a click on a device there: its details beside the list')
         pg.click('[data-uwf-dev="%s"]' % wifirig.WHO[3][0])
@@ -479,7 +533,7 @@ def main():
         check(edge('.uwf-ap') == [0, 0] and pg.locator('.uwf-ap .uwf-spark').first.bounding_box()['width'] > 300, 'one access point takes the whole width')
         pg.screenshot(path=str(out / 'wifi-wide-points.png'))
         R['aps'] = keep
-        up.manage, up.api, up.uniwrt = True, 3, '2.3.0'
+        up.manage, up.api, up.uniwrt = True, 4, '2.4.0'
         up.sessions.clear()
         ctx.close()
 

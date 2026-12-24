@@ -137,7 +137,7 @@ def parse_ping(text):
 
 def ping(ip):
     try:
-        r = subprocess.run([os.environ.get('UNISENSE_PING', '/sbin/ping'), '-c', '10', '-i', '0.2', ip], capture_output=True, text=True, timeout=8)
+        r = subprocess.run([os.environ.get('UNISENSE_PING', '/sbin/ping'), '-c', '10', '-i', '0.2', '-t', '6', ip], capture_output=True, text=True, timeout=8)
         return parse_ping(r.stdout)
     except subprocess.TimeoutExpired as e:
         return parse_ping((e.stdout or b'').decode() if isinstance(e.stdout, bytes) else e.stdout or '')

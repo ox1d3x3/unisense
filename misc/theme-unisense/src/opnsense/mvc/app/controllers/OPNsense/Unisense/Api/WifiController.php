@@ -137,6 +137,12 @@ class WifiController extends ApiControllerBase
         return $this->request->isPost() ? $this->runJson('unisense wifi key', [$this->word('ap'), $this->word('net')]) : self::POST_REQUIRED;
     }
 
+    /** POST {ap, do}: find (its lights blink), dark, lights, wifi (restarts only that), log (its last lines) */
+    public function toolAction()
+    {
+        return $this->request->isPost() ? $this->runJson('unisense wifi tool', [$this->word('ap'), $this->word('do')]) : self::POST_REQUIRED;
+    }
+
     /** POST {mac}: disconnects a device once */
     public function kickAction()
     {

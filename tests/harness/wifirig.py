@@ -136,5 +136,5 @@ def api(name, method, body, blocked):
         config()
         run('accesspoints.py', 'tick')
         return {'ok': True}
-    args = {'key': ('ap', 'net'), 'kick': ('mac',), 'why': ('mac',), 'scan': ('ap', 'radio'), 'reboot': ('ap',)}.get(p[0])
+    args = {'key': ('ap', 'net'), 'kick': ('mac',), 'why': ('mac',), 'scan': ('ap', 'radio'), 'reboot': ('ap',), 'tool': ('ap', 'do')}.get(p[0])
     return run('wifi.py', p[0], *[str(body.get(k, '')) for k in args]) if args else {'ok': False, 'error': 'unknown'}

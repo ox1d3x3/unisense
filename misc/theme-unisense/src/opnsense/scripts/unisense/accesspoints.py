@@ -231,7 +231,18 @@ def about(d):
     macs = [hostnames.clean_mac(m) for m in [d.get('mac')] + (d.get('macs') if isinstance(d.get('macs'), list) else [])]
     return {'host': text(d.get('host')), 'model': text(d.get('model')), 'os': text(d.get('os')), 'uniwrt': text(d.get('uniwrt'), 20),
             'uptime': int(num(d.get('uptime'))), 'load': round(num(d.get('load'), 0, 10000), 2), 'mem': [int(num(mem[0])), int(num(mem[1]))],
-            'manage': d.get('manage') is True, 'api': int(num(d.get('api'), 1, 99)), 'router': d.get('ap') is False, 'macs': list(dict.fromkeys(m for m in macs if m))[:65], 'radios': radios[:32], 'guest': guest(d)}
+            'manage': d.get('manage') is True, 'api': int(num(d.get('api'), 1, 99)), 'router': d.get('ap') is False, 'macs': list(dict.fromkeys(m for m in macs if m))[:65], 'radios': radios[:32], 'guest': guest(d), 'sys': machine(d)}
+
+
+def machine(d):
+    """how the access point itself does (from UniWRT 2.4 on, else None): processor and flash use, heat, network sockets, lights"""
+    y = d.get('sys')
+    if not isinstance(y, dict):
+        return None
+    flash = y['flash'] if isinstance(y.get('flash'), list) and len(y['flash']) == 2 else [0, 0]
+    ports = [[text(p[0], 15), p[1] is True, int(num(p[2], 0, 1000000))] for p in (y['ports'] if isinstance(y.get('ports'), list) else [])[:16] if isinstance(p, list) and len(p) == 3 and text(p[0])]
+    return {'cpu': None if y.get('cpu') is None else int(num(y['cpu'], 0, 100)), 'temp': int(num(y.get('temp'), 0, 200)), 'flash': [int(num(flash[0])), int(num(flash[1]))],
+            'ports': ports, 'lights': y['lights'] if isinstance(y.get('lights'), bool) else None}
 
 
 def guest(d):
