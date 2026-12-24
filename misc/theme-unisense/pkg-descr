@@ -35,6 +35,13 @@ or email.
 Plugin Changelog
 ================
 
+1.47.1
+
+* Fixed: no Wi-Fi change could be saved on OPNsense 26.7 ("usage: wifi.py ...").
+  Its PHP 8.5 names temporary files differently, and UniSense refused the name.
+* Fixed: names and Wi-Fi passwords with &, < or > were shown, shared and saved
+  wrongly (with extra characters).
+
 1.47.0
 
 * Lobby: Wi-Fi makes a guest Wi-Fi in one tap (UniWRT 2.3): Internet only, no

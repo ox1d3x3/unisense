@@ -122,7 +122,7 @@ def main():
         check('1 to 32' in pg.inner_text('[data-f="msg"]'), 'a new one needs a name')
         evil = 'Mo\'s "x" <img src=x onerror=alert(1)>'[:32]
         pg.fill('[data-f="ssid"]', evil)
-        pg.fill('#uwf-key', 'p;a:s,s"w\\ord')
+        pg.fill('#uwf-key', 'p;a:s,s"w\\o&lt;<d')
         pg.uncheck('[data-spot="3"]')
         pg.uncheck('[data-spot="4"]')
         pg.click('[data-f="save"]')
@@ -135,9 +135,9 @@ def main():
         pg.wait_for_timeout(500)
         pg.locator('.uwf-share svg').screenshot(path=str(out / 'wifi-qr.png'))
         got = zxingcpp.read_barcodes(np.array(Image.open(out / 'wifi-qr.png').convert('L')))
-        want = 'WIFI:T:WPA;S:' + evil.replace('"', '\\"') + ';P:p\\;a\\:s\\,s\\"w\\\\ord;;'
+        want = 'WIFI:T:WPA;S:' + evil.replace('"', '\\"') + ';P:p\\;a\\:s\\,s\\"w\\\\o&lt\\;<d;;'
         check(len(got) == 1 and got[0].text == want, 'Share: a phone reads the right name and password', [x.text for x in got])
-        check(pg.inner_text('[data-f="pw"]') == 'p;a:s,s"w\\ord', 'and it can be read')
+        check(pg.inner_text('[data-f="pw"]') == 'p;a:s,s"w\\o&lt;<d', 'and it can be read')
         pg.screenshot(path=str(out / 'wifi-share.png'))
         pg.click('.uwf-modal .modal-footer .btn-primary')
         pg.wait_for_timeout(500)

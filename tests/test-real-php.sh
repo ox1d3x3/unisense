@@ -108,17 +108,17 @@ class UsDash extends \OPNsense\Core\Api\DashboardController
 }
 $c = (new ReflectionClass('UsDash'))->newInstanceWithoutConstructor();
 $p = new ReflectionProperty('OPNsense\Core\Api\DashboardController', 'acl');
-$p->setAccessible(true);
+
 $p->setValue($c, new class { public function isPageAccessible($u, $e) { return true; } });
 if (property_exists('OPNsense\Core\Api\DashboardController', 'usermdl')) {        // 26.1 and later: no saved dashboard
     $u = new ReflectionProperty('OPNsense\Core\Api\DashboardController', 'usermdl');
-    $u->setAccessible(true);
+
     $u->setValue($c, new class { public function getUserByName($n) { return null; } });
 }
 try {
     if (method_exists('OPNsense\Core\Api\DashboardController', 'getAvailableModules')) {   // 26.7 and later
         $m = new ReflectionMethod('OPNsense\Core\Api\DashboardController', 'getAvailableModules');
-        $m->setAccessible(true);
+
         $mods = $m->invoke($c);
     } else {                                                                                   // 25.7, 26.1
         $mods = $c->getDashboardAction()['modules'];
@@ -209,7 +209,7 @@ require_once('script/load_phalcon.php');
 $c = new \OPNsense\Unisense\Api\NetworkmapController();
 $call = function ($name, ...$args) use ($c) {
     $m = new ReflectionMethod($c, $name);
-    $m->setAccessible(true);
+
     return $m->invoke($c, ...$args);
 };
 $rev = function () { clearstatcache(); return count(glob('/conf/backup/config-*.xml')); };
@@ -441,7 +441,7 @@ $m->setNodes(['forgotten' => $argv[1]]);
 $m->serializeToConfig();
 \OPNsense\Core\Config::getInstance()->save();
 $f = new ReflectionMethod($c, 'forgottenWith');
-$f->setAccessible(true);
+
 echo json_encode($f->invoke($c, !empty($argv[2]))), "\n";
 PHP
 : > "$S/configd.log"
@@ -464,7 +464,7 @@ require_once('script/load_phalcon.php');
 // the controller's save path without an HTTP request
 $c = new \OPNsense\Unisense\Api\ShieldController();
 $change = new ReflectionMethod($c, 'change');
-$change->setAccessible(true);
+
 $run = function ($fn) use ($c, $change) {
     $r = $change->invoke($c, $fn, 'test');
     return ($r['result'] ?? '') . (isset($r['validations']) ? ':' . implode(',', array_keys($r['validations'])) : '') .
@@ -876,7 +876,7 @@ ini_set('display_errors', 'stderr');
 require_once('script/load_phalcon.php');
 $c = new \OPNsense\Unisense\Api\ProfilesController();
 $change = new ReflectionMethod($c, 'change');
-$change->setAccessible(true);
+
 $r = $change->invoke($c, function ($m) {
     $n = $m->profiles->profile->Add();
     $n->setNodes(['name' => 'Kids', 'devices' => 'aa:aa:aa:aa:aa:03', 'bedtime' => '1']);
@@ -976,7 +976,7 @@ ini_set('display_errors', 'stderr');
 require_once('script/load_phalcon.php');
 $c = new \OPNsense\Unisense\Api\PrivacyController();
 $change = new ReflectionMethod($c, 'change');
-$change->setAccessible(true);
+
 $get = $c->getAction();
 echo json_encode(['extras' => $get['info']['extras'], 'ifs' => array_column($get['info']['interfaces'], 'name'),
     'redirect' => $get['info']['redirect'], 'services' => count($get['info']['services'])]), "\n";
@@ -992,7 +992,7 @@ $r = $change->invoke($c, function ($s) { $s['services'] = ['tiktok']; $s['safese
 echo $r['result'], ' ', implode(',', $r['settings']['services']), ' ', json_encode($r['settings']['safesearch']), "\n";
 echo 'core-safe ', json_encode($c->getAction()['info']['safesearch_core']), "\n";
 $lh = new ReflectionMethod($c, 'listHealth');
-$lh->setAccessible(true);
+
 echo 'lists ', implode(' | ', array_column($lh->invoke($c, false)['lists'] ?? [], 'name')), "\n";
 $r = $change->invoke($c, function ($s) { $s['provider'] = 'adguard'; $s['agh_url'] = 'http://192.168.1.5:3000'; return $s; }, 't');
 echo 'agh-move ', $r['result'], ' ', isset($r['adguard']) ? 'synced' : 'not', "\n";
@@ -1025,7 +1025,7 @@ ini_set('display_errors', 'stderr');
 require_once('script/load_phalcon.php');
 $c = new \OPNsense\Unisense\Api\PrivacyController();
 $change = new ReflectionMethod($c, 'change');
-$change->setAccessible(true);
+
 $r = $change->invoke($c, function ($s) { $s['provider'] = 'pihole'; $s['agh_url'] = 'http://192.168.1.10'; return $s; }, 't');
 echo 'ph-move ', $r['result'], ' ', isset($r['adguard']) ? 'synced' : 'not', "\n";
 $r = $change->invoke($c, function ($s) { $s['services'] = ['roblox']; return $s; }, 't');
@@ -1063,7 +1063,7 @@ ini_set('display_errors', 'stderr');
 require_once('script/load_phalcon.php');
 $c = new \OPNsense\Unisense\Api\PrivacyController();
 $change = new ReflectionMethod($c, 'change');
-$change->setAccessible(true);
+
 /* 1.44: the save fails after the old server was cleaned: its entries are put back */
 $change->invoke($c, function ($s) { $s['provider'] = 'pihole'; $s['agh_url'] = 'http://192.168.1.10'; return $s; }, 't');
 $calls = 0;

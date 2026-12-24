@@ -42,7 +42,7 @@ import trafficmap as tm
 
 JOB_FILE = os.path.join(ap.DIR, 'job.json')
 JOB_LOCK = os.path.join(ap.DIR, 'job.lock')
-FROM_PAGE = re.compile(r'^(/[A-Za-z0-9._-]+)+/unisense-wifi-[A-Za-z0-9]{6,12}$')
+FROM_PAGE = re.compile(r'^(/[A-Za-z0-9._-]+)+/unisense-wifi-[A-Za-z0-9]{6,64}$')      # tempnam(): 6 characters, 19 since PHP 8.4
 NAME = re.compile(r'^[A-Za-z0-9_]{1,64}$')
 READ_FOR = 20               # seconds for reading one access point's settings
 SCAN_FOR = 25

@@ -736,7 +736,9 @@ export default class UnisenseInternet extends BaseWidget {
     }
 
     esc(v) {
-        return $('<i>').text(v === undefined || v === null ? '' : String(v)).html();
+        // OPNsense's API has already written & < > as entities: undo that, so it is escaped exactly once
+        const s = (v === undefined || v === null ? '' : String(v)).replace(/&(amp|lt|gt);/g, (m, e) => ({ amp: '&', lt: '<', gt: '>' }[e]));
+        return $('<i>').text(s).html();
     }
 
     async extrasTick() {

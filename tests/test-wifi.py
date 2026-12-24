@@ -55,12 +55,16 @@ def run(tool, *args, timeout=120):
 
 
 def page(changes, name='/tmp/unisense-wifi-', mode=0o600):
-    path = name + os.urandom(3).hex()
+    path = name + os.urandom(10).hex()[:page.n]                     # PHP's tempnam(): 19 characters since 8.4, 6 before
+    page.n = 25 - page.n
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
         json.dump(changes, f)
     os.chmod(path, mode)
     r = run('wifi.py', 'apply', path)
     return r, path
+
+
+page.n = 19
 
 
 def change(ops, uuid=None, rev=None, wait=True):

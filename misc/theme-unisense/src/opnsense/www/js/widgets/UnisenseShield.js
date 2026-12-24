@@ -76,7 +76,7 @@ export default class UnisenseShield extends BaseWidget {
         const root = $(`#uss-${this.id}`);
         const T = (k, f) => this.t(k, f);
         const fmt = (n) => Number(n || 0).toLocaleString();
-        const esc = (s) => $('<i>').text(String(s)).html();
+        const esc = (s) => $('<i>').text(String(s).replace(/&(amp|lt|gt);/g, (m, e) => ({ amp: '&', lt: '<', gt: '>' }[e]))).html();
         if (!st || !st.ok) {
             root.find('.uss-state-text').text('–');
             root.find('.uss-state-sub').text(T('unavailable', 'Shield status is not available'));

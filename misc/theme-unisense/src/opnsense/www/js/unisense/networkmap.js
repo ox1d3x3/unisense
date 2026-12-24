@@ -194,6 +194,22 @@
         return [];
     }
 
+    /* OPNsense's API writes & < > as &amp; &lt; &gt; in every answer: read them back once, here */
+    function plain(v) {
+        if (typeof v === 'string') {
+            return v.indexOf('&') === -1 ? v : v.replace(/&(amp|lt|gt);/g, function (m, e) { return { amp: '&', lt: '<', gt: '>' }[e]; });
+        }
+        if (Array.isArray(v)) {
+            return v.map(plain);
+        }
+        if (v && typeof v === 'object') {
+            var out = {};
+            Object.keys(v).forEach(function (k) { out[plain(k)] = plain(v[k]); });
+            return out;
+        }
+        return v;
+    }
+
     function fetchJson(url, timeoutMs) {
         var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, timeoutMs || 20000) : null;
@@ -205,7 +221,7 @@
             if (!r.ok) {
                 return null;
             }
-            return r.json().catch(function () { return null; });
+            return r.json().then(plain).catch(function () { return null; });
         }).catch(function () {
             return null;
         }).then(function (v) {
@@ -225,8 +241,8 @@
                 contentType: 'application/json; charset=utf-8',
                 data: JSON.stringify(payload || {}),
                 global: false,
-                success: function (data) { resolve(data || {}); },
-                error: function (xhr) { resolve((xhr && xhr.responseJSON) || { result: 'failed' }); }
+                success: function (data) { resolve(plain(data || {})); },
+                error: function (xhr) { resolve(plain((xhr && xhr.responseJSON) || { result: 'failed' })); }
             });
         });
     }

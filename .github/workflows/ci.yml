@@ -129,7 +129,7 @@ jobs:
             '/security/q-feeds-connector/src/opnsense/mvc/' '/security/crowdsec/src/opnsense/mvc/'
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: ${{ matrix.core == '26.7' && '8.5' || '8.3' }}     # what that OPNsense runs
           extensions: phalcon5, simplexml, dom, json, gettext
           tools: none
           coverage: none

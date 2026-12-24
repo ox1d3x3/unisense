@@ -74,7 +74,7 @@ def run(tool, *args, timeout=120, **env):
 
 
 def apply(aps):
-    path = '/tmp/unisense-wifi-' + os.urandom(3).hex()
+    path = '/tmp/unisense-wifi-' + os.urandom(10).hex()[:19]
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
         json.dump({'aps': aps}, f)
     r = run('wifi.py', 'apply', path)

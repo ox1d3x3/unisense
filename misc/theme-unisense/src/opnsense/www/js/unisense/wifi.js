@@ -70,9 +70,25 @@
         return WHY[e] || cap(e || 'no answer');
     }
 
+    /* OPNsense's API writes & < > as &amp; &lt; &gt; in every answer: read them back once, here */
+    function plain(v) {
+        if (typeof v === 'string') {
+            return v.indexOf('&') === -1 ? v : v.replace(/&(amp|lt|gt);/g, function (m, e) { return { amp: '&', lt: '<', gt: '>' }[e]; });
+        }
+        if (Array.isArray(v)) {
+            return v.map(plain);
+        }
+        if (v && typeof v === 'object') {
+            var out = {};
+            Object.keys(v).forEach(function (k) { out[plain(k)] = plain(v[k]); });
+            return out;
+        }
+        return v;
+    }
+
     function get(url) {
         return fetch(API + url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } }).then(function (r) {
-            return r.ok ? r.json().catch(function () { return null; }) : null;
+            return r.ok ? r.json().then(plain).catch(function () { return null; }) : null;
         }).catch(function () { return null; });
     }
 
@@ -81,7 +97,7 @@
             window.jQuery.ajax({
                 url: url.charAt(0) === '/' ? url : API + url, type: 'POST', dataType: 'json', data: JSON.stringify(body || {}),
                 contentType: 'application/json; charset=utf-8', global: false, timeout: 100000,
-                success: resolve, error: function () { resolve(null); }
+                success: function (d) { resolve(plain(d)); }, error: function () { resolve(null); }
             });
         });
     }

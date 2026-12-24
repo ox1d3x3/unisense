@@ -112,7 +112,7 @@ def api(name, method, body, blocked):
     if method != 'POST':
         return {'ok': False, 'error': 'POST required'}
     if p[0] == 'apply':
-        path = '/tmp/unisense-wifi-' + os.urandom(3).hex()
+        path = '/tmp/unisense-wifi-' + os.urandom(10).hex()[:19]
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
             json.dump({'aps': body.get('aps')}, f)
         return run('wifi.py', 'apply', path)

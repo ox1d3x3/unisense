@@ -564,7 +564,7 @@ with open(os.environ['UNISENSE_CONFIG_XML'], 'w') as f:
 ctl('start', '1')
 n = len(records())
 rev = json.loads(run('get', tool='wifi.py').stdout)['aps'][uid]['rev']
-ask = '/tmp/unisense-wifi-' + os.urandom(3).hex()
+ask = '/tmp/unisense-wifi-' + os.urandom(10).hex()[:19]
 with os.fdopen(os.open(ask, os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
     json.dump({'aps': {uid: {'rev': rev, 'ops': [{'op': 'net', 'id': 'default_radio0', 'key': NEW, 'ssid': SSID + ' 2'}]}}}, f)
 run('apply', ask, tool='wifi.py')
@@ -581,7 +581,7 @@ GUEST, GKEY = 'Visitors of ' + os.urandom(4).hex(), 'come in ' + os.urandom(5).h
 
 
 def put(ops, **more):
-    path = '/tmp/unisense-wifi-' + os.urandom(3).hex()
+    path = '/tmp/unisense-wifi-' + os.urandom(10).hex()[:19]
     rev = json.loads(run('get', tool='wifi.py').stdout)['aps'][uid]['rev']
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
         json.dump({'aps': {uid: dict({'rev': rev, 'ops': ops}, **more)}}, f)

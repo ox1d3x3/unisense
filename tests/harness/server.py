@@ -457,7 +457,8 @@ class Handler(SimpleHTTPRequestHandler):
         pass
 
     def _json(self, obj, code=200):
-        body = json.dumps(obj).encode()
+        # like OPNsense's Response.php: htmlspecialchars(json, ENT_NOQUOTES)
+        body = json.dumps(obj).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').encode()
         self.send_response(code)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
@@ -919,7 +920,7 @@ class Handler(SimpleHTTPRequestHandler):
                 {'id': 'bogons', 'ok': True, 'level': 'ok', 'title': 'Bogon addresses dropped on WAN', 'detail': 'Spoofed and unroutable sources are dropped on WAN.', 'url': '#'},
                 {'id': 'dnssec', 'ok': True, 'level': 'ok', 'title': 'DNSSEC validation', 'detail': 'Forged DNS answers are rejected.', 'url': '#'},
                 {'id': 'dnsbl', 'ok': False, 'level': 'info', 'title': 'DNS blocklist for malware domains',
-                 'detail': 'Shield blocks bad addresses; Unbound can also block bad domain names. Turn on a blocklist under Services &gt; Unbound DNS &gt; Blocklist.', 'url': '#'},
+                 'detail': 'Shield blocks bad addresses; Unbound can also block bad domain names. Turn on a blocklist under Services > Unbound DNS > Blocklist.', 'url': '#'},
                 {'id': 'shield', 'ok': True, 'level': 'ok', 'title': 'Shield threat lists', 'detail': 'Botnet and criminal networks are blocked for every device.', 'url': '#'},
                 {'id': 'exposed', 'ok': False, 'level': 'info', 'title': 'Nothing open to the whole Internet',
                  'detail': '2 port forward(s) and 0 WAN rule(s) accept connections from anywhere. Country blocking and the scanner lists protect them; limit the source where you can.', 'url': '#'}]
