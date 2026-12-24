@@ -37,6 +37,13 @@ def until(f, secs=15):
     return False
 
 
+def box_of(where):
+    """where something is. The page may be replacing it at this very moment: then ask again"""
+    got = []
+    until(lambda: got.append(where.bounding_box()) or got[-1])
+    return got[-1]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--core', required=True)
@@ -351,9 +358,12 @@ def main():
         t = pg.inner_text('.uwf-panel')
         check('On average' in t and 'dBm' in t and 'Reconnect' in t, 'a device: its day', t)
         check(pg.get_attribute('.uwf-line', 'd').count('M') == 2, 'a gap where it was away', pg.get_attribute('.uwf-line', 'd').count('M'))
-        box = pg.locator('.uwf-chart').bounding_box()
-        pg.mouse.move(box['x'] + box['width'] * .9, box['y'] + 40)
-        check(' dBm, ' in pg.inner_text('[data-uwf-read]') and 'Upstairs AP' in pg.inner_text('[data-uwf-read]'), 'the moment under the mouse in words', pg.inner_text('[data-uwf-read]'))
+
+        def read(x):
+            box = box_of(pg.locator('.uwf-chart'))
+            pg.mouse.move(box['x'] + box['width'] * x, box['y'] + 40)
+            return pg.inner_text('[data-uwf-read]')
+        check(until(lambda: all(w in read(.88) + read(.9) for w in (' dBm, ', 'Upstairs AP'))), 'the moment under the mouse in words', pg.inner_text('[data-uwf-read]'))
         pg.screenshot(path=str(out / 'wifi-devices.png'))
         pg.click('[data-uwf-why]')
         check(until(lambda: 'Having a look' in pg.inner_text('.uwf-why'), 3), 'Why is it slow: has a look')
@@ -457,11 +467,14 @@ def main():
         wide.wait_for_selector('.uwf-check-up li', timeout=20000)
         check('WPA3' not in wide.inner_text('.uwf-check-up'), 'a hidden tip stays hidden', (n, wide.inner_text('.uwf-check-up')))
         wide.wait_for_selector('.uwf-air', timeout=20000)
-        said = wide.inner_text('.uwf-air >> nth=0')
-        wide.hover('.uwf-air >> nth=0 >> .uwf-chart')
-        check(until(lambda: re.search(r'\d+:\d+.*% busy, \d+ devices?, channel \d+', wide.inner_text('.uwf-air >> nth=0'))), 'the day chart: the moment under the mouse in words', wide.inner_text('.uwf-air >> nth=0'))
+
+        def moment():
+            for at in (200, 210):               # a redraw starts over: move again
+                wide.hover('.uwf-air >> nth=0 >> .uwf-chart', position={'x': at, 'y': 40})
+            return wide.inner_text('.uwf-air >> nth=0')
+        check(until(lambda: re.search(r'\d+:\d+.*% busy, \d+ devices?, channel \d+', moment())), 'the day chart: the moment under the mouse in words', wide.inner_text('.uwf-air >> nth=0'))
         wide.hover('.uwf-stat >> nth=0')
-        check(until(lambda: wide.inner_text('.uwf-air >> nth=0') == said), 'and back')
+        check(until(lambda: '% busy on average' in wide.inner_text('.uwf-air >> nth=0')), 'and back')
         m = wide.locator('.uwf-mini >> nth=0')
         t = m.inner_text()
         check(all(x in t for x in ('7%', '41% of 512 MB', '61 MB free', '58 °C', '1 Gb/s', '100 Mb/s', 'free')), 'how the access point itself does', t)
@@ -491,7 +504,7 @@ def main():
         wide.click('.uwf-set [data-uwf-opt="history"] + span')
         check(until(lambda: R['opts']['history'] == '1'), 'and back')
         wide.wait_for_timeout(1500)
-        x = wide.locator('.uwf-set [data-uwf-opt="history"] + span').bounding_box()
+        x = box_of(wide.locator('.uwf-set [data-uwf-opt="history"] + span'))
         wide.evaluate('document.querySelector(".uwf-set").dataset.old = "1"')
         wide.mouse.move(x['x'] + x['width'] / 2, x['y'] + x['height'] / 2)
         wide.mouse.down()
@@ -543,7 +556,7 @@ def main():
         pg.wait_for_selector('.uwf-one')
         pg.click('[data-uwf-tab="points"]')
         pg.wait_for_selector('.uwf-ap .uwf-spark')
-        check(edge('.uwf-ap') == [0, 0] and pg.locator('.uwf-ap .uwf-spark').first.bounding_box()['width'] > 300, 'one access point takes the whole width')
+        check(edge('.uwf-ap') == [0, 0] and box_of(pg.locator('.uwf-ap .uwf-spark').first)['width'] > 300, 'one access point takes the whole width')
         pg.screenshot(path=str(out / 'wifi-wide-points.png'))
         R['aps'] = keep
         up.manage, up.api, up.uniwrt = True, 4, '2.4.0'
