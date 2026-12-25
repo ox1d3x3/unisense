@@ -41,6 +41,11 @@
         guest: 'The guest network on the access point was not ready. Try again in a moment.', 'no-guest': 'This access point has no nftables or dnsmasq, which a guest network needs.',
         'guest-rules': 'The access point could not load the rules that keep guests out of your network, so no guest Wi-Fi was made. Is the package kmod-nft-nat on it?',
         'guest-network': 'The guest network did not come up on the access point, so no guest Wi-Fi was made.', 'guest-addresses': 'The access point could not hand out addresses to guests (dnsmasq did not start), so no guest Wi-Fi was made.',
+        home: 'The rules of the smart-home Wi-Fi were not in place. Try again in a moment.', 'home-rules': 'The access point could not load the rules that keep smart devices apart, so no smart-home Wi-Fi was made.',
+        'home-bridger': 'The package bridger on this access point takes packets past the rules that keep smart devices apart. Remove it there first.',
+        'home-bypass': 'Something on this access point takes packets past the rules that keep smart devices apart, so its smart-home Wi-Fi stays off.',
+        'home-router': 'This only works on an access point that is part of your home network, not on one that is a router itself.',
+        'home-lan': 'This Wi-Fi is on a network of its own on the access point already, so it stays as it is.',
         'no-lights': 'OpenWrt can switch the lights only from 25.12 on.',
         'not-allowed': 'The access point no longer allows managing.', 'no-space': 'The access point has no room to save it.', 'no-save': 'The access point could not save it.'
     };
@@ -217,6 +222,7 @@
             g.main = main;
             g.fixed = g.members.some(function (m) { return !m.simple; });
             g.guest = g.members.some(function (m) { return m.guest; }) || g.live.some(function (l) { return l.guest; });
+            g.home = g.members.some(function (m) { return m.home; }) || g.live.some(function (l) { return l.home; });
             g.time = timeOf(g.ssid);
             g.bands = BANDS.filter(function (b) { return g.members.some(function (m) { return m.band === b && (m.up || !g.on); }) || g.live.some(function (l) { return l.band === b; }); });
         });
@@ -353,8 +359,8 @@
         var j = S.job;
         var parts = Object.keys(j.aps).map(function (id) {
             var x = j.aps[id];
-            return '<li><i class="fa fa-fw ' + (x.state === 'kept' ? 'fa-check' : x.state === 'sending' || x.state === 'guest' || x.state === 'waiting' ? 'fa-spinner fa-pulse' : 'fa-rotate-left') + '"></i> <b>' + esc(apName(id)) + '</b> ' +
-                (x.state === 'sending' ? 'gets the change' : x.state === 'guest' ? 'makes the guest network and checks that its rules hold' : x.state === 'waiting' ? (x.missing && x.missing.length ? 'waiting for ' + esc(list(x.missing)) + (x.radar ? '. 5 GHz listens for radar before it starts, ' + (x.radar > 60 ? 'on this channel for up to ten minutes' : 'for about a minute') : '') : 'its Wi-Fi restarts') : x.state === 'kept' ? 'is done' : 'went back') + '</li>';
+            return '<li><i class="fa fa-fw ' + (x.state === 'kept' ? 'fa-check' : x.state === 'sending' || x.state === 'guest' || x.state === 'home' || x.state === 'waiting' ? 'fa-spinner fa-pulse' : 'fa-rotate-left') + '"></i> <b>' + esc(apName(id)) + '</b> ' +
+                (x.state === 'sending' ? 'gets the change' : x.state === 'guest' ? 'makes the guest network and checks that its rules hold' : x.state === 'home' ? 'loads the rules that keep smart devices apart' : x.state === 'waiting' ? (x.missing && x.missing.length ? 'waiting for ' + esc(list(x.missing)) + (x.radar ? '. 5 GHz listens for radar before it starts, ' + (x.radar > 60 ? 'on this channel for up to ten minutes' : 'for about a minute') : '') : 'its Wi-Fi restarts') : x.state === 'kept' ? 'is done' : 'went back') + '</li>';
         }).join('');
         return '<div class="uwf-job" role="status"><b>Changing your Wi-Fi…</b><ul>' + (parts || '<li><i class="fa fa-fw fa-spinner fa-pulse"></i> Waiting for the firewall</li>') + '</ul>' +
             '<small>Wi-Fi devices drop off for a few seconds. If yours does too, this page carries on when it is back. A network that does not come back is undone.</small></div>';
@@ -384,6 +390,9 @@
         }).join('') + aps().filter(function (a) { return a.ok && a.guest && !a.guest.ok && a.radios.some(function (r) { return r.guest; }); }).map(function (a) {
             return '<div class="utm-banner is-error"><i class="fa fa-triangle-exclamation"></i><span>The guest network on <b>' + esc(a.name) + '</b> lost ' + (a.guest.error === 'rules' ? 'its firewall rules' : a.guest.error === 'addresses' ? 'its address service' : 'its network') +
                 '. UniSense asks for ' + (a.guest.error === 'rules' ? 'them' : 'it') + ' again every minute. If this stays, switch the guest Wi-Fi off and look at the log of the access point.</span></div>';
+        }).join('') + aps().filter(function (a) { return a.ok && a.home && !a.home.ok; }).map(function (a) {
+            return '<div class="utm-banner is-error"><i class="fa fa-triangle-exclamation"></i><span>The smart-home Wi-Fi on <b>' + esc(a.name) + '</b> is kept off. ' + esc(WHY['home-' + a.home.error] ? WHY['home-' + a.home.error].replace(/, so .*/, '.') : 'The rules that keep its devices apart are not in place.') +
+                ' Switch it on on its card to try again.</span></div>';
         }).join('') + aps().filter(function (a) { return S.cfg && S.cfg[a.id] && !S.cfg[a.id].ok; }).map(function (a) {
             return '<div class="utm-banner is-warn"><i class="fa fa-triangle-exclamation"></i><span>The settings of <b>' + esc(a.name) + '</b> could not be read: ' + esc(why(S.cfg[a.id].error)) + '</span></div>';
         }).join('');
@@ -469,13 +478,23 @@
         return !S.rates ? '–' : d + u < 1000 ? 'quiet' : '↓ ' + esc(speedText(d)) + ' <small>↑ ' + esc(speedText(u)) + '</small>';
     }
 
+    /* how the access points of a smart-home network have it: the first one that says so */
+    function homeOf(g) {
+        return aps().filter(function (a) { return a.home && (!g || g.members.concat(g.live).some(function (m) { return m.ap === a.id && m.home; })); }).map(function (a) { return a.home; })[0] || null;
+    }
+
+    function homeChips(g) {
+        var h = g.home && homeOf(g);
+        return !g.home ? '' : chip('smart home: only answers', 'is-ok') + (h ? chip(h.who === 'some' ? 'used by ' + (h.macs.length === 1 ? esc(nameOf(h.macs[0])) : esc(plural(h.macs.length, 'device', 'devices'))) : 'used by everyone at home') + (h.inet ? '' : chip('no Internet')) : '');
+    }
+
     function netCard(g, i) {
         var can = g.members.length > 0, m = g.main;
         var sec = m ? (SEC[m.security] ? SEC[m.security][0] : 'Set up on the access point') : '';
-        return '<li class="utm-card uwf-net' + (g.on ? '' : ' is-off') + '"><div class="uwf-net-head"><span class="uwf-ico"><i class="fa ' + (g.guest ? 'fa-user-group' : 'fa-wifi') + '"></i></span><span class="uwf-net-name"><b>' + esc(g.ssid) + '</b><small>' +
+        return '<li class="utm-card uwf-net' + (g.on ? '' : ' is-off') + '"><div class="uwf-net-head"><span class="uwf-ico"><i class="fa ' + (g.guest ? 'fa-user-group' : g.home ? 'fa-plug' : 'fa-wifi') + '"></i></span><span class="uwf-net-name"><b>' + esc(g.ssid) + '</b><small>' +
             esc(places(g).join(', ')) + '</small></span>' +
             (can ? '<label class="ush-switch" title="' + (g.on ? 'On' : 'Off') + '"><input type="checkbox" data-uwf-net-on="' + i + '"' + (g.on ? ' checked' : '') + (S.job ? ' disabled' : '') + ' aria-label="' + esc(g.ssid) + ' on"><span></span></label>' : '') + '</div>' +
-            '<div class="uwf-chips">' + (g.guest ? chip('guests: Internet only', 'is-ok') : '') + timeChips(g) + g.bands.map(function (b) { return chip(b + ' GHz'); }).join('') + (sec ? chip('<i class="fa ' + (m.security === 'open' ? 'fa-lock-open' : 'fa-lock') + '"></i> ' + esc(sec), m.security === 'open' ? 'is-warn' : '') : '') +
+            '<div class="uwf-chips">' + (g.guest ? chip('guests: Internet only', 'is-ok') : '') + homeChips(g) + timeChips(g) + g.bands.map(function (b) { return chip(b + ' GHz'); }).join('') + (sec ? chip('<i class="fa ' + (m.security === 'open' ? 'fa-lock-open' : 'fa-lock') + '"></i> ' + esc(sec), m.security === 'open' ? 'is-warn' : '') : '') +
             (m && m.hidden ? chip('hidden') : '') + (m && m.isolate && !g.guest ? chip('devices kept apart') : '') + '</div>' + onNet(g) +
             '<div class="uwf-net-foot"><button type="button" class="btn btn-link btn-sm" data-uwf-net-devices="' + i + '">' + (g.n > WHO ? 'All ' : '') + esc(plural(g.n, 'device', 'devices')) + '</button><span></span>' +
             (can && !g.fixed && g.on ? '<button type="button" class="btn btn-default btn-sm" data-uwf-share="' + i + '"><i class="fa fa-qrcode"></i> Share</button>' : '') +
@@ -488,7 +507,9 @@
         return tiles() + '<div class="uwf-split"><div class="uwf-main">' + checkup(nets) + '<div><ul class="uwf-nets">' + nets.map(netCard).join('') + '</ul>' +
             (managed().length ? '<div class="uwf-more-nets">' + (nets.some(function (g) { return g.guest; }) ? '' : '<button type="button" class="is-guest" data-uwf="guest"' + (hosts().length ? no : ' disabled') + '><i class="fa fa-user-group"></i><span><b>Guest Wi-Fi</b><small>' +
                 (hosts().length ? 'One tap: Internet for visitors, and nothing of yours' : 'Update UniWRT to 2.3 on your access point for this') + '</small></span></button>') +
-            '<button type="button" data-uwf="new"' + no + '><i class="fa fa-plus"></i><span><b>New Wi-Fi network</b><small>For your smart home, for example</small></span></button></div>' : '') +
+            (nets.some(function (g) { return g.home; }) ? '' : '<button type="button" class="is-guest" data-uwf="home"' + (houses().length ? no : ' disabled') + '><i class="fa fa-plug"></i><span><b>Smart-home Wi-Fi</b><small>' +
+                (houses().length ? 'For TVs, plugs and cameras: they answer you, and can\'t reach your computers' : 'Update UniWRT to 2.6 on your access point for this') + '</small></span></button>') +
+            '<button type="button" data-uwf="new"' + no + '><i class="fa fa-plus"></i><span><b>New Wi-Fi network</b><small>Another name for your own network</small></span></button></div>' : '') +
             (nets.length ? '' : '<div class="utm-empty">No access point is answering.</div>') + '</div>' + airCard() + busyDevices() + '</div><div class="uwf-side">' + beside() + '</div></div>';
     }
 
@@ -536,7 +557,7 @@
             var able = g.members.every(function (m) { return S.cfg[m.ap].sae; }), edit = btn('data-uwf-edit="' + i + '"' + (S.job ? ' disabled' : ''), 'Edit');
             if (g.main.security === 'open') {
                 add('open:' + g.ssid, 'is-warn', 'fa-lock-open', g.ssid + ' has no password', 'Anyone nearby can join it' + (g.guest ? '.' : ' and reach your devices.'), edit);
-            } else if (g.main.security === 'wpa2' && able) {
+            } else if (g.main.security === 'wpa2' && able && !g.home) {
                 add('wpa3:' + g.ssid, '', 'fa-lock', g.ssid + ' could also offer WPA3', 'With "WPA2 and WPA3", newer devices are better protected and older ones go on with WPA2. Leave it for cameras and plugs that are fussy.', edit);
             }
         });
@@ -1082,6 +1103,111 @@
         return managed().filter(function (a) { return S.cfg[a.id].guest; });
     }
 
+    /* ... and a smart-home Wi-Fi */
+    function houses() {
+        return managed().filter(function (a) { return S.cfg[a.id].home; });
+    }
+
+    /* who may use the smart devices, and may they use the Internet */
+    function homeBox(h) {
+        var smart = devices().filter(function (m) { var w = S.st.wifi[m]; return w.guest || networks().some(function (g) { return g.home && g.ssid === w.ssid; }); });
+        var all = Object.keys(S.st.names).concat(h.macs).filter(function (m, i, a) { return a.indexOf(m) === i && smart.indexOf(m) === -1; });
+        var named = all.filter(function (m) { return nameOf(m) !== m || h.macs.indexOf(m) !== -1; }).sort(function (a, b) {
+            return (h.macs.indexOf(b) !== -1) - (h.macs.indexOf(a) !== -1) || nameOf(a).localeCompare(nameOf(b));
+        });
+        return '<div class="uwf-f"><b>Who may use its devices</b><div class="uwf-long" role="radiogroup" aria-label="Who may use its devices">' + [['all', 'Everyone at home'], ['some', 'Only these']].map(function (x) {
+            return '<label><input type="radio" name="uwf-mine" value="' + x[0] + '"' + (h.who === x[0] ? ' checked' : '') + '><span>' + x[1] + '</span></label>';
+        }).join('') + '</div><div data-f="mine" class="uwf-mine"><input type="search" class="form-control" data-f="mine-find" placeholder="Find a device" aria-label="Find a device"><div class="uwf-mine-list">' + named.map(function (m) {
+            return '<label><input type="checkbox" data-mine="' + esc(m) + '"' + (h.macs.indexOf(m) !== -1 ? ' checked' : '') + '><span>' + esc(nameOf(m)) + '<small>' + esc(S.st.names[m] && S.st.names[m][1] || m) + '</small></span></label>';
+        }).join('') + '</div><small>Your phones and computers, and a server that records your cameras or runs your smart home.</small></div></div>' +
+            '<label class="uwf-check"><input type="checkbox" data-f="inet"' + (h.inet ? ' checked' : '') + '><span>They may use the Internet<small>Most plugs, TVs and speakers need it for their app. Cameras that record at home do not.</small></span></label>';
+    }
+
+    function homeSaid(el) {
+        var x = el.querySelector('input[name="uwf-mine"]:checked');
+        return { inet: !!el.val('inet'), who: x ? x.value : 'all', macs: Array.prototype.filter.call(el.querySelectorAll('[data-mine]'), function (b) { return b.checked; }).map(function (b) { return b.getAttribute('data-mine'); }).sort() };
+    }
+
+    function homeHint(el) {
+        var q = (el.val('mine-find') || '').toLowerCase();
+        el.querySelector('[data-f="mine"]').hidden = homeSaid(el).who !== 'some';
+        el.querySelectorAll('.uwf-mine-list label').forEach(function (l) { l.hidden = q && l.textContent.toLowerCase().indexOf(q) === -1; });
+    }
+
+    /* what is wrong with it, in words, or nothing */
+    function homeWrong(h) {
+        return h.who === 'some' && !h.macs.length ? 'Choose at least one device, or let everyone at home use them.' : h.macs.length > 64 ? 'Choose at most 64 devices, or let everyone at home use them.' : '';
+    }
+
+    function newHome() {
+        var mine = networks().filter(function (g) { return !g.guest && g.members.length; }), first = mine.filter(function (g) { return g.on; })[0], name = (first ? first.ssid : 'My') + ' IoT';
+        var some = mine.filter(function (g) { return g.members.every(function (m) { return houses().some(function (a) { return a.id === m.ap; }); }); }), left = managed().filter(function (a) { return !S.cfg[a.id].home; });
+        var el = dialog('Smart-home Wi-Fi', '<p class="usn-hint">For TVs, plugs, cameras and speakers. They stay in your network and answer your devices, but can\'t open anything themselves: not your computers, not your phones, not this firewall. A hacked one stays on its own.</p>' +
+            (some.length ? '<label class="uwf-f"><b>Which Wi-Fi</b><select class="form-control" data-f="from"><option value="">A new one</option>' + some.map(function (g, i) { return '<option value="' + (i + 1) + '">' + esc(g.ssid) + ' (' + esc(plural(g.n, 'device', 'devices')) + ')</option>'; }).join('') + '</select><small data-f="from-help"></small></label>' : '') +
+            '<div data-f="new"><label class="uwf-f"><b>Name</b><input type="text" class="form-control" data-f="ssid" autocomplete="off" spellcheck="false" value="' + esc(bytes(name) > 32 ? 'IoT' : name) + '"></label>' +
+            '<div class="uwf-f"><b><label for="uwf-key">Password</label></b><span class="uwf-key"><input type="text" id="uwf-key" class="form-control" data-f="key" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" value="' + esc(suggest()) + '">' +
+            '<button type="button" class="btn btn-default" data-f="suggest">Another</button></span><small>WPA2, which every smart device understands. On 2.4 and 5 GHz.</small></div></div>' + homeBox({ who: 'all', inet: true, macs: [] }) +
+            '<p class="usn-hint">Matter devices talk to your phone over IPv6, which this keeps out: leave those on your normal Wi-Fi.</p>' +
+            (left.length ? '<p class="uwf-warn">Not on ' + esc(list(left.map(function (a) { return a.name; }))) + ': update UniWRT there to 2.6 first.</p>' : '') + '<p class="uwf-warn">Saving restarts the Wi-Fi: devices drop off for a few seconds. Not during a match.</p><div class="usn-dialog-msg" data-f="msg" role="alert"></div>',
+            '<button type="button" class="btn btn-default" data-dismiss="modal">Cancel</button><button type="button" class="btn btn-primary" data-f="save">Create</button>');
+        function hint() {
+            var g = some[+el.val('from') - 1];
+            homeHint(el);
+            el.querySelector('[data-f="new"]').hidden = !!g;
+            el.querySelector('[data-f="save"]').textContent = g ? 'Turn it into one' : 'Create';
+            if (some.length) {
+                el.querySelector('[data-f="from-help"]').textContent = g ? 'It keeps its name and password, so nothing has to be connected again. A phone or computer on it is kept apart too: put those on another Wi-Fi.' : 'Or choose one your smart devices are on already.';
+            }
+        }
+        hint();
+        el.addEventListener('input', function () { el.say(''); hint(); });
+        el.addEventListener('change', hint);
+        el.addEventListener('click', function (e) {
+            var f = e.target.closest('[data-f]'), k = f && f.getAttribute('data-f');
+            if (k === 'suggest') {
+                el.querySelector('[data-f="key"]').value = suggest();
+            } else if (k === 'save') {
+                create(f);
+            }
+        });
+        function create(b) {
+            var g = some[+el.val('from') - 1], ssid = el.val('ssid'), key = el.val('key'), h = homeSaid(el), c = {}, bad = homeWrong(h);
+            if (!g && (!ssid || bytes(ssid) > 32)) {
+                return el.say(WHY.ssid);
+            }
+            if (!g && !goodKey(key)) {
+                return el.say(WHY.key);
+            }
+            if (!g && networks().some(function (x) { return x.ssid === ssid; })) {
+                return el.say('There is already a network with this name. Choose another.');
+            }
+            if (bad) {
+                return el.say(bad);
+            }
+            houses().forEach(function (a) {
+                var ops = g ? g.members.filter(function (m) { return m.ap === a.id; }).map(function (m) { return { op: 'net', id: m.id, home: true }; }) :
+                    S.cfg[a.id].radios.filter(function (r) { return r.band !== '6' && r.on; }).map(function (r) { return { op: 'add', home: true, radio: r.id, ssid: ssid, security: 'wpa2', key: key }; });
+                if (ops.length) {
+                    c[a.id] = { rev: S.cfg[a.id].rev, home: h, ops: ops };
+                }
+            });
+            if (!Object.keys(c).length) {
+                return el.say('No radio is switched on.');
+            }
+            b.disabled = true;
+            send(c, el.say, g ? null : function (all, ok) {
+                if (ok) {
+                    keyDialog(ssid, false, 'Connect your smart devices to it, one after the other.', Promise.resolve(key));
+                }
+            }).then(function (ok) {
+                b.disabled = false;
+                if (ok) {
+                    el.done();
+                }
+            });
+        }
+    }
+
     function longBox(chosen) {
         return '<div class="uwf-long" role="radiogroup" aria-label="How long">' + LONG.map(function (x) {
             return '<label><input type="radio" name="uwf-long" value="' + x[0] + '"' + (x[0] === chosen ? ' checked' : '') + '><span>' + esc(x[1]) + '</span></label>';
@@ -1211,8 +1337,8 @@
 
     function editNet(g) {
         var spots = [];
-        var guest = !!(g && g.guest);
-        (guest ? hosts() : managed()).forEach(function (a) {
+        var guest = !!(g && g.guest), home = !!(g && g.home), had = home && homeOf(g) || { who: 'all', inet: true, macs: [] };
+        (guest ? hosts() : home ? houses() : managed()).forEach(function (a) {
             S.cfg[a.id].radios.filter(function (r) { return !guest || r.band !== '6'; }).forEach(function (r) {
                 var m = g ? g.members.filter(function (x) { return x.ap === a.id && x.radio === r.id; })[0] : null;
                 if (!m && g && g.fixed) {
@@ -1239,10 +1365,11 @@
             '<fieldset class="uwf-f"><legend>Where</legend><div class="uwf-spots">' + spots.map(function (s, i) {
                 return '<label><input type="checkbox" data-spot="' + i + '"' + (s.on ? ' checked' : '') + '> ' + (many ? esc(s.name) + ' · ' : '') + esc(s.band) + ' GHz</label>';
             }).join('') + '</div>' + (spots.some(function (s) { return s.band === '6'; }) ? '<small>6 GHz always uses WPA3; only newer devices see it.</small>' : '') + '</fieldset>' +
-            whenBox(g) + (guest ? limitBox(rate) : '') +
+            whenBox(g) + (guest ? limitBox(rate) : '') + (home ? homeBox(had) : '') +
             '<details class="uwf-more"><summary>More</summary><label class="uwf-check"><input type="checkbox" data-f="hidden"' + (main && main.hidden ? ' checked' : '') + '><span>Hide the name<small>People then have to type it. It does not make the network safer.</small></span></label>' +
-            (guest ? '' : '<label class="uwf-check"><input type="checkbox" data-f="isolate"' + (main && main.isolate ? ' checked' : '') + '><span>Keep its devices apart<small>They reach the Internet but not each other over this Wi-Fi. Casting to a TV stops working.</small></span></label>') +
-            (guest ? '' : lans.length > 1 || main && lans.indexOf(main.lan) === -1 ? '<label class="uwf-f"><b>Network on the access point</b><select class="form-control" data-f="lan">' + (lans.indexOf(lan) === -1 ? [lan].concat(lans) : lans).map(function (n) {
+            (home ? '<label class="uwf-check"><input type="checkbox" data-f="ordinary"><span>Make it an ordinary Wi-Fi again<small>Its devices can then reach everything in your network. Name and password stay.</small></span></label>' : '') +
+            (guest || home ? '' : '<label class="uwf-check"><input type="checkbox" data-f="isolate"' + (main && main.isolate ? ' checked' : '') + '><span>Keep its devices apart<small>They reach the Internet but not each other over this Wi-Fi. Casting to a TV stops working.</small></span></label>') +
+            (guest || home ? '' : lans.length > 1 || main && lans.indexOf(main.lan) === -1 ? '<label class="uwf-f"><b>Network on the access point</b><select class="form-control" data-f="lan">' + (lans.indexOf(lan) === -1 ? [lan].concat(lans) : lans).map(function (n) {
                 return '<option' + (n === lan ? ' selected' : '') + '>' + esc(n) + '</option>';
             }).join('') + '</select></label>' : '') + '</details><p class="uwf-warn" data-f="warn"></p><div class="usn-dialog-msg" data-f="msg" role="alert"></div>';
         var el = dialog(g ? 'Edit ' + g.ssid : 'New Wi-Fi network', body, (g ? '<button type="button" class="btn btn-danger pull-left" data-f="del">Delete</button>' : '') +
@@ -1260,17 +1387,27 @@
                 el.querySelector('[data-f="key-box"]').hidden = !secured();
             }
             ['hours', 'until'].forEach(function (k) { el.querySelector('[data-f="when-' + k + '"]').hidden = el.val('when') !== k; });
+            if (home) {
+                homeHint(el);
+            }
             var renamed = g && el.val('ssid') !== g.ssid, rekeyed = g && secured() && el.val('key') && el.val('key') !== known;
             el.querySelector('[data-f="warn"]').textContent = renamed || rekeyed ? 'Every device has to be connected again with the new ' + (renamed && rekeyed ? 'name and password' : renamed ? 'name' : 'password') + (n ? ' (' + plural(n, 'device is', 'devices are') + ' on it now)' : '') + '.' :
                 g && !Object.keys(changes(el.val('key'))).length ? (whenOf(el, g) && radar && el.val('when') !== 'always' ? 'Its 5 GHz radio is on a radar channel: where this is the only network on it, it is silent for a minute each time it comes on.' : '') :
-                    'Saving restarts the Wi-Fi: devices drop off for a few seconds. Not during a match.';
+                    restarts() ? 'Saving restarts the Wi-Fi: devices drop off for a few seconds. Not during a match.' : '';
         }
         hint();
         el.addEventListener('input', function () { el.say(''); hint(); });
         el.addEventListener('change', hint);
 
+        /* who may use smart devices, or a limit, is changed without that */
+        function restarts() {
+            var c = changes(el.val('key'));
+            return Object.keys(c).some(function (id) { return c[id].ops.length; });
+        }
+
         function changes(key) {
-            var out = {}, ssid = el.val('ssid'), s = el.val('security'), want = { hidden: !!el.val('hidden'), isolate: guest || !!el.val('isolate') }, limit = guest ? +el.val('rate') : 0;
+            var out = {}, ssid = el.val('ssid'), s = el.val('security'), want = { hidden: !!el.val('hidden'), isolate: guest || !!el.val('isolate') }, limit = guest ? +el.val('rate') : 0, said = home ? homeSaid(el) : null, ordinary = !!el.val('ordinary');
+            var differs = home && !ordinary && JSON.stringify([said.inet, said.who, said.macs]) !== JSON.stringify([had.inet, had.who, had.macs.slice().sort()]);
             spots.forEach(function (p, i) {
                 var on = el.querySelector('[data-spot="' + i + '"]').checked, m = p.m, op = null;
                 var sec6 = p.band === '6' ? (s === 'open' || s === 'owe' ? 'owe' : 'wpa3') : s, needs = sec6 !== 'open' && sec6 !== 'owe';
@@ -1278,6 +1415,9 @@
                     op = { op: 'add', radio: p.radio, ssid: ssid, security: sec6, hidden: want.hidden, isolate: want.isolate, lan: el.val('lan') || lan };
                     if (guest) {
                         op = { op: 'add', guest: true, radio: p.radio, ssid: ssid, security: sec6, hidden: want.hidden };
+                    }
+                    if (home && !ordinary) {
+                        op = { op: 'add', home: true, radio: p.radio, ssid: ssid, security: sec6, hidden: want.hidden };
                     }
                     if (needs) {
                         op.key = key;
@@ -1290,7 +1430,10 @@
                     if (ssid !== m.ssid) {
                         op.ssid = ssid;
                     }
-                    (guest ? ['hidden'] : ['hidden', 'isolate']).forEach(function (k) {
+                    if (ordinary) {
+                        op.home = false;
+                    }
+                    (guest || home ? ['hidden'] : ['hidden', 'isolate']).forEach(function (k) {
                         if (want[k] !== m[k]) {
                             op[k] = want[k];
                         }
@@ -1315,6 +1458,9 @@
                 if (guest && (m || on) && limit !== rate || op && op.guest) {
                     (out[p.ap] = out[p.ap] || { rev: S.cfg[p.ap].rev, ops: [] }).rate = limit;
                 }
+                if (home && (m || on) && (differs || op && op.home)) {
+                    (out[p.ap] = out[p.ap] || { rev: S.cfg[p.ap].rev, ops: [] }).home = said;
+                }
             });
             return out;
         }
@@ -1332,6 +1478,9 @@
             }
             if (secured() && key && !goodKey(key) || secured() && !key && !(main && main.has_key)) {
                 return el.say(WHY.key);
+            }
+            if (home && !el.val('ordinary') && homeWrong(homeSaid(el))) {
+                return el.say(homeWrong(homeSaid(el)));
             }
             el.say('');
             b.disabled = true;
@@ -1617,6 +1766,8 @@
             editNet(null);
         } else if (what === 'guest') {
             newGuest();
+        } else if (what === 'home') {
+            newHome();
         } else if (what === 'note') {
             S.note = null;
             draw();

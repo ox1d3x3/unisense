@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Browser checks for Lobby: Wi-Fi, second part: the smart-home network. Same rig as wifi_interact.py
+(UniSense's real wifi.py against two fake access points).
+
+Usage: wifi_more.py --core /path/to/core      (after render.py for that core)
+"""
+import argparse
+import sys
+import time
+
+from playwright.sync_api import sync_playwright
+
+import wifirig
+from server import serve
+from wifi_interact import HERE, check, failures, until
+
+CARD = '.uwf-net:has(.uwf-net-name b:text-is("%s"))'
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--core', required=True)
+    ap.add_argument('--port', type=int, default=8772)
+    a = ap.parse_args()
+    out = HERE / 'shots'
+    out.mkdir(exist_ok=True)
+    httpd = serve(a.core, HERE / 'site/pages', a.port)
+    R = wifirig.start()
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        ctx = b.new_context(viewport={'width': 1440, 'height': 1000}, color_scheme='dark')
+        pg = ctx.new_page()
+        errs = []
+        pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
+        pg.on('pageerror', lambda e: errs.append('pageerror: %s' % e))
+        pg.goto(f'http://127.0.0.1:{a.port}/pages/wifi.html')
+        pg.wait_for_selector('[data-uwf="new"]', timeout=20000)
+        smart_home(pg, R, out)
+        check(not errs, 'no script errors', errs)
+        b.close()
+    httpd.shutdown()
+    print(f'\n{len(failures)} failure(s)')
+    sys.exit(1 if failures else 0)
+
+
+def sent(R):
+    return [c for c in R['calls'] if c[0] == 'apply'][-1][1]['aps']
+
+
+def done(pg, secs=60):
+    pg.wait_for_selector('.uwf-note', timeout=secs * 1000)
+    pg.wait_for_timeout(1200)
+    text = pg.inner_text('.uwf-note')
+    pg.click('[data-uwf="note"]')
+    return text
+
+
+def modal(pg, click):
+    pg.click(click)
+    pg.wait_for_selector('.uwf-modal [data-f="save"]')
+    pg.wait_for_timeout(450)
+
+
+def fresh(pg, *aps):
+    """what the access points are now, not a moment ago"""
+    for x in aps:
+        x.sessions.clear()
+    time.sleep(8.5)
+    pg.click('[data-uwf="refresh"]')
+
+
+def smart_home(pg, R, out):
+    print('smart-home Wi-Fi')
+    up, garage = R['a'], R['b']
+    phone, laptop = wifirig.WHO[1][0], wifirig.WHO[2][0]
+    modal(pg, '[data-uwf="home"]')
+    M = '.uwf-modal '
+    check(pg.input_value(M + '[data-f="ssid"]') == 'Home IoT' and len(pg.input_value('#uwf-key')) == 17 and pg.is_checked('input[name="uwf-mine"][value="all"]') and pg.is_checked(M + '[data-f="inet"]') and
+          not pg.is_visible(M + '[data-f="mine"]'), 'one tap: a name, a password, everyone at home, with Internet')
+    names = pg.locator(M + '[data-f="from"] option').all_inner_texts()
+    check(names[0] == 'A new one' and any(x.startswith('Smart Home (2 devices') for x in names) and not any('Guests' in x for x in names) or 'Guests' in ' '.join(names), 'or one that is there already', names)
+    pg.click('label:has(input[name="uwf-mine"][value="some"])')
+    pg.click(M + '[data-f="save"]')
+    check('at least one device' in pg.inner_text(M + '[data-f="msg"]'), 'only these, and none chosen: says so')
+    shown = pg.locator('.uwf-mine-list label:visible').all_inner_texts()
+    check(any('pixel-9' in x for x in shown) and any('mahabubs-macbook' in x for x in shown), 'the devices to choose from, by name', shown)
+    pg.fill(M + '[data-f="mine-find"]', 'pixel')
+    check(pg.locator('.uwf-mine-list label:visible').count() == 1, 'found by typing')
+    pg.click('.uwf-mine-list label:has([data-mine="%s"])' % phone)
+    pg.fill(M + '[data-f="mine-find"]', '')
+    pg.click('.uwf-mine-list label:has([data-mine="%s"])' % laptop)
+    pg.screenshot(path=str(out / 'wifi-home-new.png'))
+    key = pg.input_value('#uwf-key')
+    pg.click(M + '[data-f="save"]')
+    check(until(lambda: 'keep smart devices apart' in (pg.locator('.uwf-job').inner_text() if pg.locator('.uwf-job').count() else ''), 8), 'says what it waits for')
+    pg.wait_for_selector('.uwf-share svg', timeout=60000)
+    pg.wait_for_timeout(600)
+    h = {'inet': True, 'who': 'some', 'macs': sorted([phone, laptop])}
+    s = sent(R)
+    check(s[wifirig.UP] == {'rev': s[wifirig.UP]['rev'], 'home': h, 'ops': [{'op': 'add', 'home': True, 'radio': r, 'ssid': 'Home IoT', 'security': 'wpa2', 'key': key} for r in ('radio0', 'radio1')]} and len(s[wifirig.DOWN]['ops']) == 2,
+          'on 2.4 and 5 GHz of both access points, with the chosen devices', s)
+    check('one after the other' in pg.inner_text('.uwf-share'), 'then its password and QR code')
+    pg.click('.uwf-modal .modal-footer .btn-primary')
+    pg.wait_for_timeout(500)
+    done(pg)
+    C = CARD % 'Home IoT'
+    text = pg.inner_text(C)
+    check('smart home: only answers' in text and 'used by 2 devices' in text and pg.locator('[data-uwf="home"]').count() == 0, 'the card says so', text)
+    pg.screenshot(path=str(out / 'wifi-home-card.png'))
+    n = len([c for c in up.calls if c[0] == 'wifi_set'])
+    modal(pg, C + ' [data-uwf-edit]')
+    check(pg.locator(M + '[data-f="isolate"], ' + M + '[data-f="lan"]').count() == 0 and pg.is_checked('[data-mine="%s"]' % phone) and pg.is_checked('input[name="uwf-mine"][value="some"]'), 'Edit: who may use them, as it is')
+    pg.click('label:has(input[name="uwf-mine"][value="all"])')
+    pg.click(M + 'label:has([data-f="inet"])')
+    check('restarts' not in pg.inner_text(M + '[data-f="warn"]'), 'no word of a restart: there is none')
+    pg.click(M + '[data-f="save"]')
+    done(pg)
+    text = pg.inner_text(C)
+    check('everyone at home' in text and 'no Internet' in text and up.home['inet'] is False and garage.home['who'] == 'all' and len([c for c in up.calls if c[0] == 'wifi_set']) == n, 'changed, and the Wi-Fi went on', (text, up.home))
+    up.home['error'] = 'bypass'
+    for x in up.nets:
+        x['on'] = x['on'] and not x['home']
+    fresh(pg, up)
+    check(until(lambda: pg.locator('.utm-banner:has-text("is kept off")').count() == 1, 10) and 'past the rules' in pg.inner_text('.utm-banner:has-text("is kept off")'), 'rules that do not hold: it says so, and why')
+    up.home['error'] = ''
+    fresh(pg, up)
+    pg.wait_for_timeout(800)
+    modal(pg, C + ' [data-uwf-edit]')
+    pg.click(M + '[data-f="del"]')
+    pg.click(M + '[data-f="del"]')
+    done(pg)
+    check(until(lambda: up.home is None and garage.home is None and not [x for x in up.nets + garage.nets if x['home']], 10), 'deleted: its rules go too', (up.home, garage.home))
+
+    modal(pg, '[data-uwf="home"]')
+    pick = [o for o in pg.locator(M + '[data-f="from"] option').all() if o.inner_text().startswith('Smart Home')][0].get_attribute('value')
+    pg.select_option(M + '[data-f="from"]', pick)
+    check(not pg.is_visible(M + '[data-f="ssid"]') and 'keeps its name and password' in pg.inner_text(M) and pg.inner_text(M + '[data-f="save"]') == 'Turn it into one', 'one that is there: nothing to type')
+    pg.screenshot(path=str(out / 'wifi-home-turn.png'))
+    pg.click(M + '[data-f="save"]')
+    done(pg)
+    s, C = sent(R), CARD % 'Smart Home'
+    check(list(s) == [wifirig.UP] and s[wifirig.UP]['ops'] == [{'op': 'net', 'id': 'unisense1', 'home': True}] and 'smart home: only answers' in pg.inner_text(C), 'turned into a smart-home Wi-Fi, its devices stay on', s)
+    modal(pg, C + ' [data-uwf-edit]')
+    pg.click(M + 'summary')
+    pg.click(M + 'label:has([data-f="ordinary"])')
+    pg.click(M + '[data-f="save"]')
+    done(pg)
+    check('home' not in sent(R)[wifirig.UP] and sent(R)[wifirig.UP]['ops'] == [{'op': 'net', 'id': 'unisense1', 'home': False}] and until(lambda: up.home is None, 8) and 'only answers' not in pg.inner_text(C), 'and an ordinary one again', sent(R))
+    up.api, up.uniwrt, garage.api, garage.uniwrt = 4, '2.5.0', 4, '2.5.0'
+    fresh(pg, up, garage)
+    check(until(lambda: pg.locator('[data-uwf="home"]:disabled').count() == 1 and 'Update UniWRT to 2.6' in pg.inner_text('[data-uwf="home"]'), 12), 'an older UniWRT: says what to update')
+    up.api, up.uniwrt, garage.api, garage.uniwrt = 5, '2.6.0', 5, '2.6.0'
+    fresh(pg, up, garage)
+
+
+if __name__ == '__main__':
+    main()

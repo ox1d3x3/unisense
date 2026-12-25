@@ -24,18 +24,19 @@ def radio(id, band, channel='auto', width=None, power=None, on=True):
     return {'id': id, 'band': band, 'channel': str(channel), 'width': width or {'2.4': 'HE20', '5': 'HE80', '6': 'HE160'}[band], 'power': power, 'country': 'AU', 'on': on}
 
 
-def net(id, radio, ssid, security='mixed', key='correct horse 1', on=True, hidden=False, isolate=False, lan='lan', simple=True, guest=False):
-    return {'id': id, 'radio': radio, 'ssid': ssid, 'security': security, 'hidden': hidden, 'isolate': isolate, 'on': on, 'lan': 'usguest' if guest else lan, 'key': key, 'simple': simple, 'guest': guest}
+def net(id, radio, ssid, security='mixed', key='correct horse 1', on=True, hidden=False, isolate=False, lan='lan', simple=True, guest=False, home=False):
+    return {'id': id, 'radio': radio, 'ssid': ssid, 'security': security, 'hidden': hidden, 'isolate': isolate, 'on': on, 'lan': 'usguest' if guest else lan, 'key': key, 'simple': simple, 'guest': guest, 'home': home}
 
 
 class FakeAP:
-    def __init__(self, host, radios, nets, stations=(), mac='02:aa:00:00:00:01', manage=True, uniwrt='2.4.0', wired=None):
+    def __init__(self, host, radios, nets, stations=(), mac='02:aa:00:00:00:01', manage=True, uniwrt='2.6.0', wired=None):
         self.host, self.radios, self.nets, self.stations, self.mac = host, radios, nets, [list(s) for s in stations], mac
-        self.manage, self.uniwrt, self.wired, self.api = manage, uniwrt, wired, 4
+        self.manage, self.uniwrt, self.wired, self.api = manage, uniwrt, wired, 5
         self.lights, self.tools = True, []
         self.sockets = [['lan2', True, 1000], ['lan3', False, 0], ['lan4', True, 100], ['wan', True, 1000]]
         self.guest = None                       # its guest network: {dns, rate, at (when it stands), error}
         self.leases, self.gen, self.guest_takes = [], {}, 1.0
+        self.home = None                        # its smart-home rules: {inet, who, macs, error, at}
         self.key = secrets.token_hex(24)
         self.sessions, self.calls, self.bans, self.seen, self.scan = {}, [], [], [], []
         self.undo = self.undone = None          # (token, what it was)
@@ -111,7 +112,7 @@ class FakeAP:
             if r['band'] == '5' and 52 <= ch <= 144 and time.time() < self.off_until + self.cac:
                 continue
             for j, n in enumerate(x for x in self.nets if x['radio'] == r['id'] and x['on'] and r['on'] and ch not in self.broken):
-                out.append({'dev': 'phy%d-ap%d' % (i, j), 'ssid': n['ssid'], 'band': r['band'], 'channel': ch, 'busy': 40 + 30 * i, 'up': True, 'wait': 0, 'clients': 0, 'guest': n['guest']})
+                out.append({'dev': 'phy%d-ap%d' % (i, j), 'ssid': n['ssid'], 'band': r['band'], 'channel': ch, 'busy': 40 + 30 * i, 'up': True, 'wait': 0, 'clients': 0, 'guest': n['guest'], 'home': n['home']})
         return out
 
     def do_status(self, a):
@@ -125,7 +126,7 @@ class FakeAP:
                 sta.append([s[0], dev[0]['dev'], s[3], s[5] * 100, s[4] * 100,       # hostapd's own unit: 10 bit/s
                             int(time.time() * 1000) % 10 ** 9, 5, self.gen.get(s[0], 6)])
         return {'v': 1, 'api': self.api, 'manage': self.manage, 'uniwrt': self.uniwrt, 'host': self.host, 'model': 'AP 3000', 'os': 'OpenWrt 25.12.4', 'uptime': 93784, 'load': 0.2,
-                'memory': [512000000, 300000000], 'ap': True, 'mac': self.mac, 'macs': [self.mac], 'radios': air, 'stations': sta, 'wired': self.wired, 'names_sig': '', 'guest': self.guest_state(),
+                'memory': [512000000, 300000000], 'ap': True, 'mac': self.mac, 'macs': [self.mac], 'radios': air, 'stations': sta, 'wired': self.wired, 'names_sig': '', 'guest': self.guest_state(), 'home': self.home_state(),
                 **({'sys': {'cpu': 7, 'temp': 58, 'flash': [96000000, 61000000], 'ports': self.sockets, 'lights': self.lights}} if self.api > 3 else {})}
 
     def guest_state(self):
@@ -133,6 +134,23 @@ class FakeAP:
             return None
         error = self.guest['error'] or ('network' if time.time() < self.guest['at'] else '')
         return {'ok': not error, 'error': error, 'ip': '172.30.77.1', 'rate': self.guest['rate'], 'leases': self.leases}
+
+    def home_state(self):
+        if not self.home or self.api < 5:
+            return None
+        error = self.home['error'] or ('rules' if time.time() < self.home['at'] else '')
+        return {'ok': not error, 'error': error, 'inet': self.home['inet'], 'who': self.home['who'], 'macs': self.home['macs']}
+
+    def do_home(self, a):
+        if a.get('on'):
+            old = self.home or {}
+            self.home = {'inet': a.get('inet', old.get('inet', True)), 'who': a.get('who', old.get('who', 'all')), 'macs': a.get('macs', old.get('macs', [])),
+                         'at': old.get('at') or time.time() + 1, 'error': getattr(self, 'home_breaks', '')}
+        elif any(n['home'] for n in self.nets):
+            return {'v': 1, 'error': 'in-use'}
+        else:
+            self.home = None
+        return {'v': 1, 'ok': True}
 
     def do_guest(self, a):
         if a.get('on'):
@@ -153,7 +171,7 @@ class FakeAP:
     def do_wifi(self, a):
         self.timer()
         return {'v': 1, 'radios': copy.deepcopy(self.radios), 'nets': [dict({k: v for k, v in n.items() if k != 'key'}, has_key=bool(n['key'])) for n in self.nets], 'others': 0,
-                'lans': ['lan', 'guest'], 'features': {'sae': True, 'owe': True, 'guest': self.api > 2}, 'rev': self.rev(), 'pending': {'token': self.undo[0], 'left': 80} if self.undo else None, 'undone': self.undone}
+                'lans': ['lan', 'guest'], 'features': {'sae': True, 'owe': True, 'guest': self.api > 2, 'home': self.api > 4}, 'rev': self.rev(), 'pending': {'token': self.undo[0], 'left': 80} if self.undo else None, 'undone': self.undone}
 
     def timer(self):
         if self.undo and time.time() > self.undo[2]:
@@ -172,6 +190,11 @@ class FakeAP:
         for i, op in enumerate(a['ops']):
             if op.get('guest') and not (self.guest_state() or {}).get('ok'):
                 return {'v': 1, 'error': 'guest', 'at': i}
+            was = [n for n in nets if n['id'] == op.get('id')]
+            if (op.get('home') or op.get('on') is True and was and was[0]['home']) and not (self.home_state() or {}).get('ok'):
+                return {'v': 1, 'error': 'home', 'at': i}
+            if op.get('home') and was and was[0]['lan'] != 'lan':
+                return {'v': 1, 'error': 'home-lan', 'at': i}
             if op.get('key') is not None and not re.match(r'^[ -~]{8,63}$', op['key']):
                 return {'v': 1, 'error': 'key', 'at': i}
             if op['op'] == 'radio':

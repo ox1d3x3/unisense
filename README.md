@@ -339,10 +339,14 @@ The **overview** shows all of it at once: the networks with who is on them and w
 
 <p align="center"><img src="docs/screenshots/wifi-networks.png" alt="The Wi-Fi overview: networks, tips, the last 24 hours, devices, and the access point with its health and controls" width="100%"></p>
 
-- **Networks:** one card for each Wi-Fi name, however many access points and bands it is on. Change the name, password or security, switch it on and off, add one for your smart home, or **share** it with a QR code (made in your browser).
+- **Networks:** one card for each Wi-Fi name, however many access points and bands it is on. Change the name, password or security, switch it on and off, or **share** it with a QR code (made in your browser).
 - **Guest Wi-Fi in one tap:** visitors get the Internet and nothing else: not your devices, not the firewall, not each other. Choose how long (3 hours to a week, or until you switch it off) and, if you like, a speed limit for all guests together. Then a QR code to join.
 
 <p align="center"><img src="docs/screenshots/wifi-guest.png" alt="Making a guest Wi-Fi: name, password, how long and a speed limit" width="100%"></p>
+
+- **Smart-home Wi-Fi in one tap** (UniWRT 2.6): TVs, plugs, cameras and speakers on a Wi-Fi of their own. Your devices use them as before, but they can't open anything on your computers, phones or this firewall. Choose who may use them and whether they may use the Internet, or turn a Wi-Fi you already have into one.
+
+<p align="center"><img src="docs/screenshots/wifi-smart-home.png" alt="Making a smart-home Wi-Fi: name, password, who may use its devices, and Internet on or off" width="100%"></p>
 
 - **On and off times:** under *Edit*, choose days and hours for a network, or let it end after some hours. Good for a children's network at bedtime, or guests off at night.
 - **Health and controls of the access point** (UniWRT 2.4): processor, memory, storage, temperature and the speed of each network port. Restart only the Wi-Fi, make its lights blink to find it, switch the lights off for the night (OpenWrt 25.12), or read its log.
@@ -358,9 +362,11 @@ The **overview** shows all of it at once: the networks with who is on them and w
 
 **How the guest Wi-Fi keeps guests out.** The guest network lives inside the access point and has its own addresses and firewall rules, so you need no VLAN and nothing changes in OPNsense. The access point sends guests to the Internet only and refuses every private address. A guest Wi-Fi goes on the air only after the access point has shown that these rules are loaded; UniSense checks them again every minute. Some things to know: guests appear in OPNsense as the access point's own address, so they are listed on the Wi-Fi page and not one by one on the Network Map; they have IPv4 only; and pages at home, your printer included, are out of their reach.
 
+**How the smart-home Wi-Fi keeps its devices apart.** They stay in your home network, with addresses from this firewall, so Shield, profiles and the Network Map know each one. The access point filters what passes between them and everything else: they get an address, names and (if you allow it) the Internet, and at home they may only answer, for example a phone that casts to a TV. They can't pretend to be the firewall or another device. If those rules are not in place, the access point switches this Wi-Fi off, and the page says why. Some things to know: phones and computers on it would be kept apart too; IPv6 is kept out, so leave Matter devices on your normal Wi-Fi; and smart devices on different access points can't start a connection to each other.
+
 **Times** follow this firewall's clock. A network you switch by hand stays that way until its next switching time. The other networks stay on the air while one switches. Only on a radar channel, where the network is the only one on its radio, does it take about a minute to come on.
 
-**What it needs:** OpenWrt 23.05, 24.10 or 25.12 with UniWRT 2.3 (or the connect script), and HTTPS on the access point. With UniWRT 2.2 everything but the guest Wi-Fi works; health, ports, lights and log need 2.4. **Where things are kept:** the settings and Wi-Fi passwords stay on the access point; a password is read only when you press *Show* or *Share*, or use a network in a new place. The page has a privilege of its own, *Lobby: Wi-Fi*.
+**What it needs:** OpenWrt 23.05, 24.10 or 25.12 with UniWRT 2.3 (or the connect script), and HTTPS on the access point. With UniWRT 2.2 everything but the guest Wi-Fi works; health, ports, lights and log need 2.4, the smart-home Wi-Fi 2.6. **Where things are kept:** the settings and Wi-Fi passwords stay on the access point; a password is read only when you press *Show* or *Share*, or use a network in a new place. The page has a privilege of its own, *Lobby: Wi-Fi*.
 
 ## Traffic Map
 

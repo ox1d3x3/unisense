@@ -47,6 +47,7 @@ NAME = re.compile(r'^[A-Za-z0-9_]{1,64}$')
 READ_FOR = 20               # seconds for reading one access point's settings
 SCAN_FOR = 25
 GUEST_FOR = 25              # seconds for the guest network's rules and addresses to stand
+MAX_MINE = 64               # devices that may use the smart-home ones (what the access point takes)
 DNS_PORT = int(os.environ.get('UNISENSE_GUEST_DNS_PORT', '53'))
 SETTLE = 4                  # the access point restarts its Wi-Fi a second after its answer
 EVERY = 2
@@ -138,7 +139,7 @@ def radio(c, r):
 
 def network(n):
     return {'id': ap.text(n.get('id'), 64), 'radio': ap.text(n.get('radio'), 64), 'ssid': ap.text(n.get('ssid'), 32), 'security': ap.text(n.get('security'), 10),
-            'lan': ap.text(n.get('lan'), 64), **{k: n.get(k) is True for k in ('hidden', 'isolate', 'on', 'has_key', 'simple', 'guest')}}
+            'lan': ap.text(n.get('lan'), 64), **{k: n.get(k) is True for k in ('hidden', 'isolate', 'on', 'has_key', 'simple', 'guest', 'home')}}
 
 
 def rows(v):
@@ -153,7 +154,7 @@ def read_one(uuid):
         f = d.get('features') if isinstance(d.get('features'), dict) else {}
         return {'ok': True, 'rev': ap.text(d.get('rev')), 'radios': [radio(c, r) for r in rows(d.get('radios'))[:8]], 'nets': [network(n) for n in rows(d.get('nets'))[:64]],
                 'others': int(ap.num(d.get('others'))), 'lans': [ap.text(x) for x in d.get('lans') or [] if isinstance(x, str)][:32],
-                'sae': f.get('sae') is True, 'owe': f.get('owe') is True, 'guest': f.get('guest') is True, 'pending': int(ap.num(p.get('left'))) if p else None}
+                'sae': f.get('sae') is True, 'owe': f.get('owe') is True, 'guest': f.get('guest') is True, 'home': f.get('home') is True, 'pending': int(ap.num(p.get('left'))) if p else None}
     except IOError as e:
         return {'ok': False, 'error': str(e)}
     except Exception as e:                      # noqa: BLE001 an answer nobody thought of: this one's problem only
@@ -202,11 +203,19 @@ def take(path):
     if not isinstance(aps, dict) or not 1 <= len(aps) <= ap.MAX_APS:
         raise IOError('nothing to change')
     for uuid, x in aps.items():
-        if not ap.UUID.match(uuid) or not isinstance(x, dict) or not isinstance(x.get('rev'), str) or not isinstance(x.get('ops'), list) or not (x['ops'] or 'rate' in x):
+        if not ap.UUID.match(uuid) or not isinstance(x, dict) or not isinstance(x.get('rev'), str) or not isinstance(x.get('ops'), list) or not (x['ops'] or 'rate' in x or 'home' in x):
             raise IOError('nothing to change')
         if 'rate' in x and (isinstance(x['rate'], bool) or not isinstance(x['rate'], int) or not 0 <= x['rate'] <= 1000):
             raise IOError('nothing to change')
-    return {u: {k: x[k] for k in ('rev', 'ops', 'rate') if k in x} for u, x in aps.items()}
+        if 'home' in x and not good_home(x['home']):
+            raise IOError('nothing to change')
+    return {u: {k: x[k] for k in ('rev', 'ops', 'rate', 'home') if k in x} for u, x in aps.items()}
+
+
+def good_home(h):
+    """{inet, who, macs}: may smart devices use the Internet, and who may use them"""
+    return isinstance(h, dict) and set(h) == {'inet', 'who', 'macs'} and isinstance(h['inet'], bool) and h['who'] in ('all', 'some') and isinstance(h['macs'], list) and \
+        len(h['macs']) <= MAX_MINE and all(ap.device_mac(m) == m for m in h['macs'])
 
 
 def write_job(job):
@@ -256,7 +265,7 @@ def cmd_check():
             if not job_running(f):
                 job = tm.load_json(JOB_FILE, job)
                 if not job.get('done'):         # it was stopped halfway: the access point goes back by itself
-                    job.update(done=True, lost=True, aps={u: x if x.get('state') in ('kept', 'failed', 'undone') else {'state': 'failed' if x.get('state') in ('sending', 'guest') else 'undone', 'missing': []} for u, x in job['aps'].items()})
+                    job.update(done=True, lost=True, aps={u: x if x.get('state') in ('kept', 'failed', 'undone') else {'state': 'failed' if x.get('state') in ('sending', 'guest', 'home') else 'undone', 'missing': []} for u, x in job['aps'].items()})
     return {'ok': True, 'job': job}
 
 
@@ -361,8 +370,29 @@ def guest_ready(c, x, say):
     raise e
 
 
-def has_guests(d):
-    return any(n.get('guest') is True for n in rows(d.get('nets')))
+def home_ready(c, x, say):
+    """the rules that keep smart devices apart come first, too"""
+    say('home')
+    want = x.get('home') or {}
+    ask(c, 'home', dict(want, on=True))
+    h, good, end = {}, 0, time.monotonic() + GUEST_FOR
+    while time.monotonic() < end:
+        time.sleep(1)
+        try:
+            h = ap.about(ask(c, 'status')).get('home') or {}
+        except IOError:
+            continue
+        same = all(h.get(k) == (sorted(set(v)) if k == 'macs' else v) for k, v in want.items())
+        good = good + 1 if h.get('ok') and same else 0
+        if good >= 2:
+            return
+    e = IOError('home-' + (h.get('error') or 'rules'))
+    e.reason = str(e)
+    raise e
+
+
+def has_guests(d, kind='guest'):
+    return any(n.get(kind) is True for n in rows(d.get('nets')))
 
 
 def change(uuid, x, say):
@@ -379,26 +409,39 @@ def change(uuid, x, say):
             raise
         if not x['ops']:
             return say('kept')
+    homes = {n.get('id') for n in rows(before.get('nets')) if n.get('home') is True}
+    needs = any(o.get('home') is True or o.get('on') is True and o.get('id') in homes for o in x['ops'] if isinstance(o, dict))
+    if needs or 'home' in x:
+        try:
+            home_ready(c, x, say)
+        except IOError:
+            if not homes:
+                tidy_guests(c, kind='home')
+            raise
+        if not x['ops']:
+            return say('kept')
     done = False
     try:
         done = send(c, x, before, say)
     finally:
+        if needs or homes:
+            tidy_guests(c, 1 if done or homes else 4, 'home')
         # none left (deleted, or a new one did not come up): its network goes too
         if guests or has_guests(before):
             tidy_guests(c, 1 if done or has_guests(before) else 4)
 
 
-def tidy_guests(c, tries=1):
+def tidy_guests(c, tries=1, kind='guest'):
     try:
-        while has_guests(ask(c, 'wifi')):
+        while has_guests(ask(c, 'wifi'), kind):
             tries -= 1
             if tries < 1:
                 return
             time.sleep(EVERY)                   # an undo takes a moment
-        ask(c, 'guest', {'on': False})
+        ask(c, kind, {'on': False})
     except IOError as e:
         if getattr(e, 'reason', '') != 'in-use':
-            print('guest network: %s' % e, file=sys.stderr)
+            print('%s network: %s' % (kind, e), file=sys.stderr)
 
 
 def send(c, x, before, say):
@@ -418,13 +461,13 @@ def send(c, x, before, say):
     say('waiting')
     now = ask(c, 'wifi')
     want, missing, good = wanted(now), {}, 0
-    guests = any(n.get('guest') is True and n.get('on') is True for n in rows(now.get('nets')))
+    apart = [k for k in ('guest', 'home') if any(n.get(k) is True and n.get('on') is True for n in rows(now.get('nets')))]
     time.sleep(SETTLE)
     while time.monotonic() - start < limit:
         spent = time.monotonic() - start
         try:
             d = ask(c, 'status')
-            air, safe = on_air(d), not guests or bool((ap.about(d)['guest'] or {}).get('ok'))
+            air, safe = on_air(d), all((ap.about(d)[k] or {}).get('ok') for k in apart)
         except ap.Refused:
             raise
         except IOError:                         # reached over the Wi-Fi that restarts, or busy with it

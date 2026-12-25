@@ -199,6 +199,49 @@ for rate in (-1, 2000, True, '5', None):
 t('a limit has to be a sensible number', all(b.get('error') == 'nothing to change' for b in bad), bad)
 one.hook = None
 
+print('a smart-home network')
+order = []
+one.hook = lambda m, a: order.append((m, a.get('on') if m == 'home' else None)) if m in ('home', 'wifi_set', 'wifi_keep', 'wifi_undo') else None
+g = run('wifi.py', 'get')['aps'][uid(1)]
+t('the page learns that it is possible', g['home'] is True and not any(n['home'] for n in g['nets']), g)
+iot = lambda radio, **kw: dict({'op': 'add', 'radio': radio, 'ssid': 'IoT', 'security': 'wpa2', 'key': SECRET, 'home': True}, **kw)
+mine = {'inet': False, 'who': 'some', 'macs': [A]}
+x = apply({uid(1): {'rev': revs()[uid(1)], 'ops': [iot('radio0'), iot('radio1')], 'home': mine}})
+t('its rules first, then the Wi-Fi', x[uid(1)]['state'] == 'kept' and order == [('home', True), ('wifi_set', None), ('wifi_keep', None)] and [n['home'] for n in one.nets if n['ssid'] == 'IoT'] == [True, True], (x, order))
+fresh()
+s = [a for a in run('wifi.py', 'status')['aps'] if a['id'] == uid(1)][0]
+t('the page sees who may use them, and that the rules stand', s['home'] == dict(mine, ok=True, error='') and [r['home'] for r in s['radios'] if r['ssid'] == 'IoT'] == [True, True], s['home'])
+order.clear()
+x = apply({uid(1): {'rev': 'any', 'ops': [], 'home': {'inet': True, 'who': 'all', 'macs': []}}})
+t('changed without a Wi-Fi restart', x[uid(1)]['state'] == 'kept' and order == [('home', True)] and one.home['who'] == 'all' and one.home['inet'] is True, (x, order, one.home))
+bad = [apply({uid(1): {'rev': 'x', 'ops': [], 'home': h}}) for h in (None, {}, {'inet': 1, 'who': 'all', 'macs': []}, {'inet': True, 'who': 'x', 'macs': []}, {'inet': True, 'who': 'some', 'macs': ['ff:ff:ff:ff:ff:ff']},
+                                                                      {'inet': True, 'who': 'some', 'macs': ['$(id)']}, {'inet': True, 'who': 'some', 'macs': [A] * 65}, {'inet': True, 'who': 'all', 'macs': [], 'x': 1})]
+t('nonsense does not get there', all(b.get('error') == 'nothing to change' for b in bad), bad)
+one.home['error'] = 'rules'
+fresh()
+order.clear()
+run('accesspoints.py', 'tick')
+t('its rules are gone: asked for again within a minute, as they were', order[-1:] == [('home', True)] and one.home['error'] == '' and one.home['inet'] is True and any('smart-home Wi-Fi of an access point lost its rules' in e for e in SAID), (order, one.home))
+ids = [n['id'] for n in one.nets if n['ssid'] == 'IoT']
+x = apply({uid(1): {'rev': revs()[uid(1)], 'ops': [{'op': 'net', 'id': i, 'on': False} for i in ids]}})
+one.home_breaks = 'bypass'
+x = apply({uid(1): {'rev': revs()[uid(1)], 'ops': [{'op': 'net', 'id': i, 'on': True} for i in ids]}})
+t('switched on again: its rules are looked at first, and without them it stays off', x[uid(1)] == dict(x[uid(1)], state='failed', error='home-bypass') and not any(n['on'] for n in one.nets if n['ssid'] == 'IoT'), x)
+one.home_breaks = ''
+x = apply({uid(1): {'rev': revs()[uid(1)], 'ops': [{'op': 'net', 'id': i, 'on': True} for i in ids]}})
+t('with them it comes on', x[uid(1)]['state'] == 'kept', x)
+x = apply({uid(1): {'rev': revs()[uid(1)], 'ops': [{'op': 'net', 'id': i, 'home': False} for i in ids]}})
+t('an ordinary Wi-Fi again: the rules go', x[uid(1)]['state'] == 'kept' and one.home is None and not any(n['home'] for n in one.nets), (x, one.home))
+x = apply({uid(1): {'rev': revs()[uid(1)], 'ops': [{'op': 'net', 'id': i, 'home': True} for i in ids], 'home': mine}})
+t('and back, with its name and password', x[uid(1)]['state'] == 'kept' and all(n['home'] and n['key'] == SECRET for n in one.nets if n['id'] in ids), x)
+x = apply({uid(1): {'rev': revs()[uid(1)], 'ops': [{'op': 'del', 'id': i} for i in ids]}})
+t('deleted: its rules go too', x[uid(1)]['state'] == 'kept' and one.home is None, (x, one.home))
+one.home_breaks = 'rules'
+x = apply({uid(1): {'rev': revs()[uid(1)], 'ops': [iot('radio0')], 'home': mine}})
+t('its rules can\'t be loaded: no Wi-Fi goes on the air, and nothing stays', x[uid(1)]['error'] == 'home-rules' and one.home is None and not any(n['ssid'] == 'IoT' for n in one.nets), (x, one.home))
+one.home_breaks = ''
+one.hook = None
+
 print('hours, days and ends')
 at = lambda text: time.mktime(time.strptime(text, '%Y-%m-%d %H:%M'))
 e = {'ssid': 'x', 'days': '12345', 'on': '07:00', 'off': '21:00', 'until': 0}           # 2026-12-21 is a Monday

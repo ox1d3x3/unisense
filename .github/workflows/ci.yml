@@ -158,6 +158,9 @@ jobs:
       - name: Interaction checks, Wi-Fi page
         working-directory: tests/harness
         run: python wifi_interact.py --core "$RUNNER_TEMP/core"
+      - name: Interaction checks, smart home and care of access points
+        working-directory: tests/harness
+        run: python wifi_more.py --core "$RUNNER_TEMP/core"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

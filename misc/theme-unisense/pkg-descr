@@ -35,6 +35,14 @@ or email.
 Plugin Changelog
 ================
 
+1.49.0
+
+* Wi-Fi: a smart-home Wi-Fi in one tap (needs UniWRT 2.6). TVs, plugs and
+  cameras answer your devices, but can't open anything on your computers,
+  phones or this firewall. They stay in your home network: no VLAN. Choose who
+  may use them and whether they may use the Internet, or turn a Wi-Fi you
+  already have into one.
+
 1.48.1
 
 * Fixed: the block page did not start where the web GUI listens on chosen

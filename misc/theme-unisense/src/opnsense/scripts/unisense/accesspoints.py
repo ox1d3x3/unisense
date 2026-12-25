@@ -205,6 +205,13 @@ class AP:
                 self.call('guest', {'on': True})
             except IOError as e:
                 print('guest network: %s' % e, file=sys.stderr)
+        h = info['home']
+        if bans is not None and info['manage'] and h and not h['ok'] and any(r['home'] for r in info['radios']):
+            print('the smart-home Wi-Fi of an access point lost its %s: asked for them again' % h['error'], file=sys.stderr)
+            try:
+                self.call('home', {'on': True})
+            except IOError as e:
+                print('smart-home Wi-Fi: %s' % e, file=sys.stderr)
         if bans is not None and info['manage'] and (bans or k.get('bans')):
             try:
                 d = self.call('block', {'macs': bans, 'secs': BAN})
@@ -226,12 +233,12 @@ def about(d):
                            'channel': int(num(r.get('channel'), 0, 1000)), 'up': r.get('up') is not False,
                            # hostapd counts how busy the channel is from 0 to 255
                            'busy': None if r.get('busy') is None else round(num(r.get('busy'), 0, 255) / 2.55),
-                           'wait': int(num(r.get('wait'), 0, 3600)), 'clients': int(num(r.get('clients'), 0, 10000)), 'guest': r.get('guest') is True})
+                           'wait': int(num(r.get('wait'), 0, 3600)), 'clients': int(num(r.get('clients'), 0, 10000)), 'guest': r.get('guest') is True, 'home': r.get('home') is True})
     mem = d.get('memory') if isinstance(d.get('memory'), list) and len(d['memory']) == 2 else [0, 0]
     macs = [hostnames.clean_mac(m) for m in [d.get('mac')] + (d.get('macs') if isinstance(d.get('macs'), list) else [])]
     return {'host': text(d.get('host')), 'model': text(d.get('model')), 'os': text(d.get('os')), 'uniwrt': text(d.get('uniwrt'), 20),
             'uptime': int(num(d.get('uptime'))), 'load': round(num(d.get('load'), 0, 10000), 2), 'mem': [int(num(mem[0])), int(num(mem[1]))],
-            'manage': d.get('manage') is True, 'api': int(num(d.get('api'), 1, 99)), 'router': d.get('ap') is False, 'macs': list(dict.fromkeys(m for m in macs if m))[:65], 'radios': radios[:32], 'guest': guest(d), 'sys': machine(d)}
+            'manage': d.get('manage') is True, 'api': int(num(d.get('api'), 1, 99)), 'router': d.get('ap') is False, 'macs': list(dict.fromkeys(m for m in macs if m))[:65], 'radios': radios[:32], 'guest': guest(d), 'home': home(d), 'sys': machine(d)}
 
 
 def machine(d):
@@ -255,6 +262,15 @@ def guest(d):
         if isinstance(e, list) and len(e) == 3 and device_mac(e[0]) and len(leases) < 256:
             leases[device_mac(e[0])] = [text(e[2]).replace('<', '').replace('>', ''), text(e[1], 15)]
     return {'ok': g.get('ok') is True, 'error': text(g.get('error'), 20), 'rate': int(num(g.get('rate'), 0, 10000)), 'leases': leases}
+
+
+def home(d):
+    """its smart-home Wi-Fi, or None: are its rules in place, may its devices use the Internet, and who may use them"""
+    h = d.get('home')
+    if not isinstance(h, dict):
+        return None
+    macs = [device_mac(m) for m in (h.get('macs') if isinstance(h.get('macs'), list) else [])[:256]]
+    return {'ok': h.get('ok') is True, 'error': text(h.get('error'), 20), 'inet': h.get('inet') is True, 'who': 'some' if h.get('who') == 'some' else 'all', 'macs': sorted({m for m in macs if m})}
 
 
 def stations(d):
