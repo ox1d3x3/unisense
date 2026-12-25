@@ -35,6 +35,12 @@ or email.
 Plugin Changelog
 ================
 
+1.53.0
+
+* Wi-Fi: help devices find the nearest access point. One that asks gets a
+  list of the others with the same network; none is ever moved. Off until
+  you turn it on (UniWRT 2.9).
+
 1.52.0
 
 * Wi-Fi: the lights of an access point off at night, and a restart once a

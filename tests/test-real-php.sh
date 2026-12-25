@@ -1404,6 +1404,8 @@ $req('POST', ['ap' => $id, 'radio' => 'radio0']);
 $say('scan', $c->scanAction()['ok']);
 $req('POST', ['wifi_block' => '1', 'ev_wifi' => '0']);
 $say('options', $c->optionsAction());
+$req('POST', ['roam' => true]);
+$say('roam', [$c->optionsAction()['ok'], (string)(new \OPNsense\Unisense\AccessPoints())->roam, (string)(new \OPNsense\Unisense\AccessPoints())->wifi_block]);
 $m = new \OPNsense\Unisense\AccessPoints();
 $say('saved', [(string)$m->wifi_block, (string)$m->history, (string)(new \OPNsense\Unisense\Profiles())->ev_wifi, count(iterator_to_array($m->aps->ap->iterateItems()))]);
 $req('GET');
@@ -1471,6 +1473,7 @@ t "when a network is on: days and hours, or for some hours" 'wf "times-set [true
 t "…nonsense is explained" 'wf "times-bad [\"nothing to change\",\"A network name has 1 to 32 characters.\",\"Choose at least one day.\",\"Use a time like 07:00.\",\"Choose both times.\",\"Choose at least one day.\",\"nothing to change\"]"' show
 t "…they move with a network's name" 'wf "times-rename [true,3,true,true,[[\"G\u00e4ste & <Co>\",\"\",\"\",\"\",\"8h\"],[\"New\",\"12345\",\"07:00\",\"23:00\",0]]]"' show
 t "…and reach the page; the access points stay" 'grep -q "^times-page .*\[\"New\",\"07:00\"\]" "$S/wf.out" && wf "times-kept 1" && wf "times-clear []"' show
+t "roaming help is a switch of its own" 'wf "roam [true,\"1\",\"1\"]"' show
 t "lights at night and the weekly restart: saved, changed, refused, cleared" 'wf "care [{\"dark\":[\"22:00\",\"07:00\"],\"restart\":[7,\"05:00\"]},{\"dark\":null,\"restart\":[1,\"04:30\"]},[\"Choose both times.\",\"Choose two different times.\",\"Use a time like 07:00.\",\"Choose a day.\",\"unknown access point\"],[\"ok\",[]]]"' show
 t "…put through at once, except where the page does it itself" 'wf "times-tick [0,1]"' show
 t "small things on the access point: only the known ones" 'wf "tool [{\"ok\":true},10,true]"' show

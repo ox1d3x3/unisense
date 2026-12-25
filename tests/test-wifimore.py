@@ -535,6 +535,65 @@ x = apply({uid(1): {'rev': g['rev'], 'ops': [{'op': 'net', 'id': 'attic', 'secur
 n = [x for x in run('wifi.py', 'get')['aps'][uid(1)]['nets'] if x['id'] == 'attic'][0]
 t('changed', x[uid(1)]['state'] == 'kept' and n['security'] == 'mixed', (x, n))
 
+print('roaming help')
+import wifiroam as wr                                                    # noqa: E402
+
+
+def minute(on, ts):
+    fresh()
+    wr.tick(on, ap.run(minute=True), ts)
+    return wr.shown()
+
+
+asked = lambda x: [a['what'] for m, a in x.calls if m == 'roam']
+for x in (one, two):
+    x.api = 7
+    x.calls.clear()
+t('off: nobody is asked', minute(False, 1000) == {} and asked(one) == [] and not os.path.exists(wr.FILE))
+s = minute(True, 2000)
+names = {r['dev']: r['ssid'] for r in one.air()}
+home = sorted(d for d, n in names.items() if n == 'Home')
+owns = {d: m for x in (one, two) for d, m, *_ in [(x.host + r[0], r[1]) for r in x.do_roam({'what': 'own'})['own']]}
+t('both know each other, the other one first, then the own second band', [len(one.near[d]) for d in home] == [2, 2] and all(one.near[d][0][0] == owns['Garagephy0-ap0'] for d in home) and
+  one.near[home[0]][1][0] == owns['Upstairs' + home[1]] and [x[0] for x in two.near['phy0-ap0']] == sorted(owns['Upstairs' + d] for d in home), (one.near, two.near))
+t('never itself, and never another network', all(m != owns['Upstairs' + d] for d in one.near for m, _ in one.near[d]) and all(one.near[d] == [] for d, n in names.items() if n not in ('Home',) and n not in {r['ssid'] for r in two.air()}), one.near)
+t('the page learns what came of it', s == {uid(1): {'error': '', 'n': 1, 'trans': 1, 'nets': len(names)}, uid(2): {'error': '', 'n': 2, 'trans': 0, 'nets': 1}}, s)
+n = len(asked(one))
+minute(True, 2060)
+t('a minute later: not asked again', len(asked(one)) == n)
+minute(True, 2601)
+t('every ten minutes, because a restart of the Wi-Fi forgets it', len(asked(one)) == n + 2)
+two.radios[0]['channel'] = '1'
+minute(True, 2660)
+t('another channel: at once', len(asked(one)) == n + 4 and one.near[home[0]][0][1].endswith('01'), one.near[home[0]])
+two.api = 6
+s = minute(True, 2720)
+t('an older UniWRT: said, and not in the lists', s[uid(2)]['error'] == 'old' and [len(one.near[d]) for d in home] == [1, 1] and s[uid(1)]['n'] == 0, (s, one.near))
+two.api, two.steered = 7, True
+s = minute(True, 2780)
+t('usteer runs there: left to it', s[uid(2)]['error'] == 'steered', s)
+two.steered = False
+odd = wr.mine({'own': [['phy0-ap0', 'ff:ff:ff:ff:ff:ff', 'Home', 'f' * 26, True], ['../x', '02:aa:00:00:00:09', 'Home', '02aa00000009' + '0' * 14, True], ['phy0-ap0', '02:aa:00:00:00:09', 'Home', 'zz' * 13, True], 5, ['a'], ['phy0-ap0', '02:aa:00:00:00:09', '', '02' * 13, 1],
+                       ['phy1-ap0', '02:AA:00:00:00:09', 'Home', '02aa00000009' + '0' * 14, 1]]})
+t('odd answers of an access point go no further', odd == [['phy1-ap0', '02:aa:00:00:00:09', 'Home', '02aa00000009' + '0' * 14, False]] and wr.mine({}) == wr.mine({'own': 'x'}) == [], odd)
+two.hook = lambda m, a: {'v': 1, 'error': 'busy'} if m == 'roam' else None
+s = minute(True, 3500)
+t('one that does not answer: said', s[uid(2)]['error'] == 'it did not answer' and s[uid(1)]['error'] == '', s)
+two.hook, two.near = None, {}
+s = minute(True, 3560)
+t('one that did not answer gets it as soon as it does', s[uid(2)]['error'] == '' and two.near['phy0-ap0'], s)
+minute(False, 3620)
+t('switched off: the lists are emptied, once', one.near == {} and two.near == {} and asked(one)[-1] == 'off' and not os.path.exists(wr.FILE))
+n = len(asked(one))
+minute(False, 3680)
+t('…', len(asked(one)) == n)
+config(opts='<roam>1</roam>')
+fresh()
+run('accesspoints.py', 'tick')
+r = run('wifi.py', 'status')
+t('the every-minute job does it, and the page shows it', r['options']['roam'] is True and r['roam'][uid(1)]['n'] == 1, r.get('roam'))
+config()
+
 t('no crash on the way', not [x for x in SAID if 'Traceback' in x], [x for x in SAID if 'Traceback' in x][:1])
 t('no password in what the tools say', not [x for x in SAID if SECRET in x])
 print('%d passed, %d failed' % (PASS, FAIL))

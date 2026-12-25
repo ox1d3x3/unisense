@@ -22,7 +22,7 @@
     accesspoints.py leave <uuid>    take the names back before the access point is removed
     accesspoints.py tick            every minute (profiles.py starts it, only when there is an access
                                     point): history, alerts, which devices stay off the Wi-Fi, and
-                                    networks with times (wifitimes.py), lights and weekly restarts (wificare.py)
+                                    networks with times (wifitimes.py), lights and weekly restarts (wificare.py), roaming help (wifiroam.py)
 
     Blocked devices: a ban lasts five minutes on the access point and is renewed every minute. With
     the firewall off nobody stays locked out, and an access point that restarts gets them again.
@@ -497,7 +497,7 @@ def run(only=None, force=False, minute=False):
 # ---------------------------------------------------------------- every minute
 def options(root):
     node = root.find('OPNsense/unisense/accesspoints') if root is not None else None
-    return {'wifi_block': sh.text(node, 'wifi_block') == '1', 'history': sh.text(node, 'history', '1') != '0'}
+    return {'wifi_block': sh.text(node, 'wifi_block') == '1', 'history': sh.text(node, 'history', '1') != '0', 'roam': sh.text(node, 'roam') == '1'}
 
 
 def wanted_bans(root, ts=None):
@@ -583,6 +583,8 @@ def main(argv):
         wifitimes.tick(root, res)
         import wificare
         wificare.tick(root, res)
+        import wifiroam
+        wifiroam.tick(options(root)['roam'], res)
         return 0
     elif cmd in ('test', 'leave') and len(argv) == 2 and UUID.match(argv[1]):
         res = leave(argv[1]) if cmd == 'leave' else run(argv[1], True)

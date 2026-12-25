@@ -1,6 +1,6 @@
 <model>
     <mount>//OPNsense/unisense/accesspoints</mount>
-    <version>1.3.0</version>
+    <version>1.4.0</version>
     <description>UniSense: OpenWrt access points that tell who is connected to their Wi-Fi</description>
     <items>
         <!-- blocked and quarantined devices are also kept off the Wi-Fi (access points that may be managed) -->
@@ -13,6 +13,11 @@
             <Default>1</Default>
             <Required>Y</Required>
         </history>
+        <!-- access points tell a device that asks which others have the same network (scripts/unisense/wifiroam.py) -->
+        <roam type="BooleanField">
+            <Default>0</Default>
+            <Required>Y</Required>
+        </roam>
         <!-- networks that are on at set times, or until a moment (scripts/unisense/wifitimes.py) -->
         <times>
             <time type="ArrayField">

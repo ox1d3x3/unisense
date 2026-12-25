@@ -102,7 +102,7 @@ t('radar channels are marked', [c['n'] for c in r1['radios'][1]['channels'] if c
 t('a password only as "there is one"', r1['nets'][0]['has_key'] is True and 'correct horse' not in json.dumps(g))
 s = run('wifi.py', 'status')
 t('devices with their names, and the page\'s switches', s['labels'].get(A) == 'Laptop' and s['wifi'][A]['signal'] == -48 and
-  s['options'] == {'wifi_block': False, 'history': True, 'ev_wifi': True, 'channels': []}, s.get('options'))
+  s['options'] == {'wifi_block': False, 'history': True, 'roam': False, 'ev_wifi': True, 'channels': []}, s.get('options'))
 two.manage = False
 two.sessions.clear()
 

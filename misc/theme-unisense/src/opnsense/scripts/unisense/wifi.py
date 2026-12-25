@@ -176,13 +176,14 @@ def cmd_get():
 def cmd_status():
     import profiles
     import wificare
+    import wifiroam
     import wifitimes
     root = sh.config_root()
     res = ap.run()
     cfg = profiles.settings(root)
     opt = ap.options(root)
     res.update(names=ap.names_for(root)['names'] if res['aps'] else {}, labels=cfg['names'], blocked=cfg['blocked'] + [m for m in cfg['quarantine'] if m not in cfg['blocked']],
-               options={'wifi_block': opt['wifi_block'], 'history': opt['history'], 'ev_wifi': cfg['events']['wifi'], 'channels': sorted(profiles.channels(cfg))},
+               options={'wifi_block': opt['wifi_block'], 'history': opt['history'], 'roam': opt['roam'], 'ev_wifi': cfg['events']['wifi'], 'channels': sorted(profiles.channels(cfg))},
                bedtime=[p['name'] for p in cfg['profiles'] if p['wifi_off'] and p['bedtime']])
     for a in res['aps']:
         a['name'] = ap.shown_name(root, a, a)
@@ -190,6 +191,7 @@ def cmd_status():
             res['names'].setdefault(mac, who)
     res['times'] = wifitimes.shown(root)
     res['care'] = wificare.settings(root)
+    res['roam'] = wifiroam.shown() if opt['roam'] else {}
     return res
 
 

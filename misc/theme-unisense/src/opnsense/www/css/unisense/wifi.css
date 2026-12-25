@@ -340,3 +340,7 @@
 .uwf-limit { display: flex !important; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .uwf-limit > b { flex-basis: 100%; }
 .uwf-limit > span { flex: 1; }
+.uwf .uwf-roam { margin-top: 16px; }
+.uwf .uwf-roams { margin: 0; padding: 0 16px 12px 62px; list-style: none; }
+.uwf-roams li { display: flex; gap: 8px; padding: 6px 0; color: var(--usn-text-2); }
+.uwf-roams .is-ok { color: var(--usn-ok-text); }

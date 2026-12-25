@@ -597,6 +597,9 @@
         if (o.channels.length && !o.ev_wifi) {
             add('alert', '', 'fa-bell', 'Hear about it when an access point is gone', 'By ' + list(o.channels) + ', after three minutes without an answer.', btn('data-uwf-see="activity"', 'Alerts'));
         }
+        if (!o.roam && nets.some(function (g) { return !g.fixed && g.on && g.members.some(function (m) { return m.ap !== g.members[0].ap; }); })) {
+            add('roam', '', 'fa-person-walking', 'Your access points could help devices to move', 'Phones often stay with a far one for too long. A list of the others helps them to choose sooner.', btn('data-uwf-see="points"', 'Look'));
+        }
         if (S.st.blocked.length && !o.wifi_block && aps().some(function (a) { return a.manage; })) {
             add('block', '', 'fa-ban', 'Blocked devices can still join the Wi-Fi', plural(S.st.blocked.length, 'device has', 'devices have') + ' no Internet, but can still reach others at home.', btn('data-uwf-see="devices"', 'Devices'));
         }
@@ -1070,7 +1073,21 @@
     }
 
     function panePoints() {
-        return '<ul class="uwf-aps">' + aps().map(apCard).join('') + '</ul>';
+        return '<ul class="uwf-aps">' + aps().map(apCard).join('') + '</ul>' + (managed().length ? '<div class="utm-card uwf-roam">' + sw('roam', 'Help devices find the nearest access point',
+            'A phone that looks for a better signal asks, and gets a list of your access points with the same Wi-Fi' + (aps().length === 1 ? ': with one access point, that is its other band' : '') + '. It decides by itself: nothing is moved or disconnected.', S.st.options.roam) + roamText() + '</div>' : '');
+    }
+
+    /* what came of it, for each access point */
+    function roamText() {
+        var r = S.st.roam || {}, rows = aps().filter(function (a) { return r[a.id]; });
+        if (!S.st.options.roam) {
+            return '';
+        }
+        return rows.length ? '<ul class="uwf-roams">' + rows.map(function (a) {
+            var x = r[a.id], bad = { old: 'needs UniWRT 2.9: update it first', steered: 'has usteer or DAWN, which already does this' }[x.error] || (x.error ? why(x.error) : '');
+            return '<li><i class="fa fa-fw ' + (bad ? 'fa-circle-info' : 'fa-circle-check is-ok') + '"></i><span><b>' + esc(a.name) + '</b> ' + (bad ? esc(bad) : x.n ? 'knows ' + esc(plural(x.n, 'place', 'places')) + ' on other access points' + (x.trans ? ', and advises a device that asks (802.11v)' : '') :
+                x.nets > 1 ? 'tells devices about its other band' : 'has no other place to name yet') + '</span></li>';
+        }).join('') + '</ul>' : '<p class="usn-hint">It starts within a minute.</p>';
     }
 
     /* ------------------------------------------------------------- devices */
