@@ -365,6 +365,15 @@ def fill_tables(st, cfg, ts):
     fill_table(st, addresses(st, cfg['blocked']), BLOCK_TABLE, 'blocked_table', both_ways=True)
 
 
+def speed_limits(st):
+    """who is in the pipes of the speed limits (limits.py); its problems stay its own"""
+    try:
+        import limits
+        limits.tick(sh.config_root(), st)
+    except Exception as e:      # noqa: BLE001
+        log('speed limits: %s: %s' % (type(e).__name__, e))
+
+
 def scoped_allows(value):
     """{'dev:<mac>' or 'prof:<uuid>': [domains]} from Privacy's allows for one device or profile"""
     res = {}
@@ -689,6 +698,7 @@ def tick(cfg=None, ts=None):
         update_devices(st, seen, ts)
         new_macs = watch_new(st, cfg, seen, ts)
         fill_tables(st, cfg, ts)
+        speed_limits(st)
         strict = strict_profiles(st, cfg, ts) if cfg['strict_dns'] else {}
         # what Privacy reads for the profiles' policies: the blocked services in force now
         st['svc_active'] = {u: p['svc'] for u, p in strict.items()}

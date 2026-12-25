@@ -12,6 +12,7 @@ import time
 
 from playwright.sync_api import sync_playwright
 
+import server
 import wifirig
 from server import serve
 from wifi_interact import HERE, check, failures, until
@@ -23,6 +24,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--core', required=True)
     ap.add_argument('--port', type=int, default=8772)
+    ap.add_argument('--only', default='')
     a = ap.parse_args()
     out = HERE / 'shots'
     out.mkdir(exist_ok=True)
@@ -37,8 +39,10 @@ def main():
         pg.on('pageerror', lambda e: errs.append('pageerror: %s' % e))
         pg.goto(f'http://127.0.0.1:{a.port}/pages/wifi.html')
         pg.wait_for_selector('[data-uwf="new"]', timeout=20000)
-        care(pg, R, out)
-        smart_home(pg, R, out)
+        if a.only != 'limits':
+            care(pg, R, out)
+            smart_home(pg, R, out)
+        limits(pg, out)
         check(not errs, 'no script errors', errs)
         b.close()
     httpd.shutdown()
@@ -209,6 +213,67 @@ def smart_home(pg, R, out):
     check(until(lambda: pg.locator('[data-uwf="home"]:disabled').count() == 1 and 'Update UniWRT to 2.6' in pg.inner_text('[data-uwf="home"]'), 12), 'an older UniWRT: says what to update')
     up.api, up.uniwrt, garage.api, garage.uniwrt = 6, '2.7.0', 6, '2.7.0'
     fresh(pg, up, garage)
+
+
+def limits(pg, out):
+    print('speed limits')
+    L, D, M = server.LIMITS, '.usn-limits ', '.uwf-modal '
+    pg.click('[data-uwf-tab="devices"]')
+    mac = wifirig.WHO[0][0]
+    if pg.get_attribute('[data-uwf-dev="%s"]' % mac, 'aria-pressed') != 'true':
+        pg.click('[data-uwf-dev="%s"]' % mac)
+    pg.click('[data-uwf-limit="%s"]' % mac)
+    pg.wait_for_selector(D + '[data-l="save"]')
+    pg.wait_for_timeout(500)
+    text = pg.inner_text(D)
+    check('It counts for the Internet, not between devices at home' in text and 'Games and calls on this device' in text and 'ends open connections once' in text and pg.locator(D + 'input:visible').count() == 0, 'a device: what it does and does not do', text)
+    pg.click(D + '[data-l="save"]')
+    check('at least one' in pg.inner_text(D + '[data-l="msg"]') and not L['sent'], 'nothing chosen: nothing sent')
+    pg.select_option(D + '[data-l="down"]', '20')
+    pg.select_option(D + '[data-l="up"]', 'own')
+    pg.fill(D + '[data-l="up-own"]', '0')
+    pg.click(D + '[data-l="save"]')
+    check('1 to 4000' in pg.inner_text(D + '[data-l="msg"]') and not L['sent'], 'a number that can not be')
+    pg.fill(D + '[data-l="up-own"]', '3')
+    pg.screenshot(path=str(out / 'limit-device.png'))
+    L['say'] = 'pipes'
+    pg.click(D + '[data-l="save"]')
+    check(until(lambda: 'Nobody is cut off' in pg.inner_text(D + '[data-l="msg"]'), 8) and pg.is_enabled(D + '[data-l="save"]'), 'the shaper did not start: said, and can be tried again')
+    L['say'] = ''
+    pg.click(D + '[data-l="save"]')
+    pg.wait_for_selector('.usn-limits', state='detached')
+    check(L['rows'] == [{'kind': 'device', 'who': mac, 'down': 20, 'up': 3}] and until(lambda: '↓ 20 ↑ 3 Mbit/s' in pg.inner_text('#uwf'), 5), 'saved, and shown at the device', L)
+    pg.click('[data-uwf-tab="networks"]')
+    C = '.uwf-net:has(.uwf-ico .fa-wifi) >> nth=0'
+    modal(pg, C + ' >> [data-uwf-edit]')
+    name = pg.input_value(M + '[data-f="ssid"]')
+    pg.click(M + '[data-f="limit"]')
+    pg.wait_for_selector(D + '[data-l="save"]')
+    pg.wait_for_timeout(500)
+    check(name in pg.inner_text(D) and 'everybody on this Wi-Fi together' in pg.inner_text(D), 'a Wi-Fi network: for everybody on it together')
+    pg.select_option(D + '[data-l="down"]', '50')
+    pg.click(D + '[data-l="save"]')
+    pg.wait_for_selector('.usn-limits', state='detached')
+    check(L['rows'][-1] == {'kind': 'wifi', 'who': name, 'down': 50, 'up': 0} and until(lambda: 'limit ↓ 50 Mbit/s' in pg.inner_text(C), 5), 'its card says so', L)
+    pg.screenshot(path=str(out / 'limit-card.png'))
+    L['error'] = 'pipes'
+    pg.reload()
+    check(until(lambda: pg.locator('.uwf-chip.is-warn:has-text("limit not in force")').count() >= 1, 12), 'not in force: the page does not claim it')
+    L['error'] = ''
+    mac = 'a4:83:e7:11:22:33'                  # the map's test network has other devices
+    L['rows'].append({'kind': 'device', 'who': mac, 'down': 20, 'up': 3})
+    pg.goto(pg.url.split('/pages/')[0] + '/pages/networkmap.html#' + mac)
+    pg.wait_for_selector('.usn-panel [data-usn-tab="rules"]', timeout=20000)
+    pg.click('.usn-panel [data-usn-tab="rules"]')
+    check(until(lambda: '↓ 20 ↑ 3 Mbit/s' in pg.inner_text('.usn-panel'), 8), 'Network Map: the same limit at the device')
+    pg.click('[data-usn-act="limit"]')
+    pg.wait_for_selector(D + '[data-l="away"]')
+    pg.wait_for_timeout(500)
+    check(pg.input_value(D + '[data-l="up"]') == '3' and pg.input_value(D + '[data-l="down"]') == '20', 'as it is, own number too')
+    pg.screenshot(path=str(out / 'limit-map.png'))
+    pg.click(D + '[data-l="away"]')
+    pg.wait_for_selector('.usn-limits', state='detached')
+    check(not [x for x in L['rows'] if x['who'] == mac] and until(lambda: 'it may use all of your Internet' in pg.inner_text('.usn-panel'), 5), 'removed', L)
 
 
 if __name__ == '__main__':

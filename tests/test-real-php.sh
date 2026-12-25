@@ -1474,8 +1474,84 @@ r = E.parse(sys.argv[1]).getroot()
 who = [p.tag for p in r for x in p.iter(\"pattern\") if x.text.startswith((\"api/unisense/wifi\", \"ui/unisense/wifi\"))]
 sys.exit(sorted(set(who)) != [\"page-unisense-wifi\"])" misc/theme-unisense/src/opnsense/mvc/app/models/OPNsense/Unisense/ACL/ACL.xml'
 
+echo "speed limits (real models, core's own rule writer)"
+cat > "$S/lim.php" <<'PHP'
+<?php
+ini_set('display_errors', 'stderr');
+require_once('script/load_phalcon.php');
+$c = new \OPNsense\Unisense\Api\LimitsController();
+$say = function ($k, $v) { echo $k, ' ', json_encode($v), "\n"; };
+$set = function ($post, $method = 'POST') use ($c) {
+    $_SERVER['REQUEST_METHOD'] = $method;
+    $_POST = $post;
+    $c->request = new \OPNsense\Mvc\Request();
+    $c->response = new \OPNsense\Mvc\Response();
+    return $c->setAction();
+};
+$rows = function () {
+    return array_map(function ($r) { return [$r['slot'], $r['kind'], $r['who'], $r['down'], $r['up']]; }, array_values((new \OPNsense\Unisense\Limits())->rows()));
+};
+$pipes = function () {
+    $out = [];
+    foreach ((new \OPNsense\TrafficShaper\TrafficShaper())->pipes->pipe->iterateItems() as $p) {
+        $out[] = [(string)$p->number, (string)$p->bandwidth . (string)$p->bandwidthMetric, (string)$p->scheduler, (string)$p->description];
+    }
+    return $out;
+};
+$aliases = function () {
+    $out = [];
+    foreach ((new \OPNsense\Firewall\Alias())->aliases->alias->iterateItems() as $a) {
+        if (preg_match('/^unisense_(limit|local)/', (string)$a->name)) {
+            $out[(string)$a->name] = (string)$a->type;
+        }
+    }
+    ksort($out);
+    return $out;
+};
+$written = function () {
+    // what OPNsense does: load the plugin file, ask it for its rules, write them
+    require_once('/usr/local/opnsense/scripts/unisense/plugin.inc');
+    $fw = new \OPNsense\Firewall\Plugin();
+    unisense_firewall($fw);
+    return $fw->outputFilterRules();
+};
+$own = (new \OPNsense\TrafficShaper\TrafficShaper());        // a pipe of the person's own
+$node = $own->pipes->pipe->Add();
+$node->setNodes(['number' => '10000', 'bandwidth' => '50', 'bandwidthMetric' => 'Mbit', 'description' => 'my own']);
+$own->serializeToConfig(false, true);
+\OPNsense\Core\Config::getInstance()->save();
+$say('post-only', $set([], 'GET')['error']);
+$say('bad', array_map(function ($x) use ($set) { return $set($x)['error'] ?? 'no'; }, [['kind' => 'device', 'who' => 'x', 'down' => 5, 'up' => 5], ['kind' => 'device', 'who' => "aa:bb:cc:00:00:01\n", 'down' => 5, 'up' => 5],
+    ['kind' => 'device', 'who' => 'aa:bb:cc:00:00:01', 'down' => '5; id', 'up' => 5], ['kind' => 'device', 'who' => 'aa:bb:cc:00:00:01', 'down' => 5000, 'up' => 5], ['kind' => 'wifi', 'who' => str_repeat('x', 33), 'down' => 5, 'up' => 5], ['kind' => 'all', 'who' => 'x', 'down' => 5, 'up' => 5]]));
+$say('none-yet', [$rows(), $aliases(), $written()]);
+$say('set', [$set(['kind' => 'device', 'who' => 'AA:BB:CC:00:00:01', 'down' => 20, 'up' => 4, 'name' => "Sam's \"TV\" <b>"])['ok'] ?? null, $set(['kind' => 'wifi', 'who' => 'Gäste & Co', 'down' => 50, 'up' => 0])['ok'] ?? null]);
+$say('rows', $rows());
+$say('pipes', $pipes());
+$say('aliases', $aliases());
+echo $written();
+$say('change', [$set(['kind' => 'device', 'who' => 'aa:bb:cc:00:00:01', 'down' => 30, 'up' => 4])['ok'] ?? null, $rows()[0], $pipes()[1]]);
+$say('away', [$set(['kind' => 'device', 'who' => 'aa:bb:cc:00:00:01', 'down' => 0, 'up' => 0])['ok'] ?? null, $rows(), count($pipes()), $aliases()]);
+$say('slot', [$set(['kind' => 'device', 'who' => 'aa:bb:cc:00:00:07', 'down' => 9, 'up' => 9])['ok'] ?? null, $rows()[0][0]]);
+PHP
+out="$("$PHP" "$S/lim.php" 2>&1 || true)"
+lm() { printf '%s\n' "$out" | grep -qxF "$1"; }
+t "POST only, and nonsense is explained" 'lm "post-only \"POST required\"" && printf "%s" "$out" | grep "^bad " | grep -vq "\"no\""' show
+t "without a limit there is nothing: no alias, no rule" 'lm "none-yet [[],[],\"\"]"' show
+t "a device and a Wi-Fi network" 'lm "rows [[1,\"device\",\"aa:bb:cc:00:00:01\",20,4],[2,\"wifi\",\"G\u00e4ste & Co\",50,0]]"' show
+t "two pipes each, with a name in Firewall > Shaper; the person's own stays" 'lm "pipes [[\"10000\",\"50Mbit\",\"\",\"my own\"],[\"10001\",\"20Mbit\",\"fq_codel\",\"UniSense: Sams TV b (download)\"],[\"10002\",\"4Mbit\",\"fq_codel\",\"UniSense: Sams TV b (upload)\"],[\"10003\",\"50Mbit\",\"fq_codel\",\"UniSense: G\u00e4ste Co (download)\"],[\"10004\",\"4000Mbit\",\"fq_codel\",\"UniSense: G\u00e4ste Co (upload)\"]]"' show
+t "a table each, and one for home" 'lm "aliases {\"unisense_limit_1\":\"external\",\"unisense_limit_2\":\"external\",\"unisense_local\":\"network\"}"' show
+printf '%s\n' "$out" | sed -n '/^match .*speed limit 1$/s/label "[0-9a-f]*"/label "limit"/p' > "$S/match"
+t "OPNsense writes exactly the rules that were tried on a real FreeBSD" 'grep "^match " tests/freebsd/limits.conf | diff - "$S/match" && [ "$(printf "%s\n" "$out" | grep -c "^match .*speed limit 2$")" = 4 ]' show
+t "none of them is commented out" '! printf "%s" "$out" | grep -qE "^# *(match|debug)|^#debug"' show
+t "another speed: the same pipes" 'printf "%s\n" "$out" | grep -qF "[1,\"device\",\"aa:bb:cc:00:00:01\",30,4],[\"10001\",\"30Mbit\",\"fq_codel\",\"UniSense: Sams TV b (download)\"]"' show
+t "taken away: its pipes and table go, the others stay" 'printf "%s\n" "$out" | grep -qF "[[2,\"wifi\",\"G\u00e4ste & Co\",50,0]],3,{\"unisense_limit_2\":\"external\",\"unisense_local\":\"network\"}"' show
+t "its place is used again" 'printf "%s\n" "$out" | grep -q "^slot .*,1\]$"' show
+t "no PHP warnings" '! printf "%s" "$out" | grep -qiE "warning|notice|deprecated|fatal"' show
+mkdir -p "$S/plug" && cp misc/theme-unisense/src/opnsense/scripts/unisense/plugin.inc "$S/plug/unisense.inc"
+
 echo "uninstall (real php)"
-out="$(UNISENSE_PREFIX=/ UNISENSE_PHP="$PHP" sh install.sh --uninstall --yes 2>&1)" || true
+out="$(UNISENSE_PLUGIN="$S/plug/unisense.inc" UNISENSE_PREFIX=/ UNISENSE_PHP="$PHP" sh install.sh --uninstall --yes 2>&1)" || true
+t "speed limits removed: rules, tables and our pipes only" '[ ! -e "$S/plug/unisense.inc" ] && ! grep -q "<description>UniSense: .*load)</description>" /conf/config.xml && ! grep -q "unisense_l" /conf/config.xml && grep -q "<description>my own</description>" /conf/config.xml'
 t "uninstall finishes without warnings" '! printf "%s" "$out" | grep -q -E "^ ! |Fatal|Warning|Deprecated"' show
 t "theme switched back to opnsense" '[ "$(theme)" = opnsense ]'
 t "device labels kept in config" 'grep -q "Kitchen speaker" /conf/config.xml'

@@ -453,6 +453,9 @@ def demo_aps():
                            '8c:85:90:00:00:09': w('Home', '5', 36, -60, 800, 700, False)}
 
 
+LIMITS = {'rows': [], 'error': '', 'say': '', 'sent': []}            # speed limits (api/unisense/limits), for the page tests
+
+
 class Handler(SimpleHTTPRequestHandler):
     core_www = None
     pages = None
@@ -551,6 +554,18 @@ class Handler(SimpleHTTPRequestHandler):
 
     def api(self):
         path = urlparse(self.path).path
+        if path == '/api/unisense/limits/get':
+            return self._json({'ok': True, 'error': LIMITS['error'], 'limits': LIMITS['rows']})
+        if path == '/api/unisense/limits/set':
+            b = self.sh_body()
+            LIMITS['sent'].append(b)
+            if LIMITS['say']:
+                return self._json({'ok': False, 'error': LIMITS['say']})
+            LIMITS['rows'] = [x for x in LIMITS['rows'] if (x['kind'], x['who']) != (b['kind'], b['who'])]
+            if b['down'] or b['up']:
+                LIMITS['rows'].append({k: b[k] for k in ('kind', 'who', 'down', 'up')})
+            LIMITS['error'] = ''
+            return self._json({'ok': True, 'error': ''})
         if path.startswith('/api/unisense/wifi/'):
             return self.wifi_api(path[len('/api/unisense/wifi/'):])
         if path.startswith('/api/q_feeds/') or path.startswith('/api/crowdsec/'):

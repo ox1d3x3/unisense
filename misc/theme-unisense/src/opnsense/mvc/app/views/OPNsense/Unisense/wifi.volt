@@ -33,4 +33,5 @@
 
 <script src="{{ cache_safe('/ui/js/unisense/qr.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/accesspoints.js') }}"></script>
+<script src="{{ cache_safe('/ui/js/unisense/limits.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/wifi.js') }}"></script>

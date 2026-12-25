@@ -350,6 +350,7 @@ The **overview** shows all of it at once: the networks with who is on them and w
 
 - **On and off times:** under *Edit*, choose days and hours for a network, or let it end after some hours. Good for a children's network at bedtime, or guests off at night.
 - **Health and controls of the access point** (UniWRT 2.4): processor, memory, storage, temperature and the speed of each network port. Restart only the Wi-Fi, make its lights blink to find it, switch the lights off for the night (OpenWrt 25.12), or read its log.
+- **Speed limits:** for one device (also by cable, from the Network Map) or for everybody on a Wi-Fi together. They count for the Internet only, use OPNsense's own shaper, and nobody else notices them: devices without a limit don't go through it at all.
 - **Backup and updates** (UniWRT 2.7): download all settings of an access point as one file, see what is new, and install a new UniWRT with one press. New versions of OpenWrt are only announced, with how to install them on the access point's own page.
 - **Access points:** channel, width and power of each radio, how busy the channel was in the last 24 hours, and a search for the quietest channel. Radar channels are marked, because they can interrupt a match.
 - **Devices:** signal, link speed and access point of each device, and its last 24 hours as a graph. **Reconnect** or **block** it from there.

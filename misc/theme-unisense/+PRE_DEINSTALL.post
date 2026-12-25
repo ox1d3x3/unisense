@@ -14,6 +14,15 @@ if [ -x /usr/local/opnsense/scripts/unisense/setup_privacy.php ]; then
 	case "$out" in *vip*) configctl interface vip configure >/dev/null 2>&1 ;; esac
 fi
 configctl unisense blockpage stop >/dev/null 2>&1
+# speed limits: their rules, then their pipes
+if [ -x /usr/local/opnsense/scripts/unisense/setup_limits.php ]; then
+	if [ "$(/usr/local/opnsense/scripts/unisense/setup_limits.php remove 2>/dev/null)" = "changed" ]; then
+		configctl template reload OPNsense/Filter >/dev/null 2>&1
+		configctl filter reload >/dev/null 2>&1
+		configctl template reload OPNsense/Shaper >/dev/null 2>&1
+		configctl shaper reload >/dev/null 2>&1
+	fi
+fi
 # Shield: empty its tables, then take its rules and aliases out of the firewall
 configctl unisense shield clear >/dev/null 2>&1
 if [ -x /usr/local/opnsense/scripts/unisense/setup_shield.php ]; then

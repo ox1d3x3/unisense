@@ -6,6 +6,7 @@
             <pattern>api/unisense/networkmap/*</pattern>
             <pattern>api/unisense/accesspoints/*</pattern>
             <pattern>api/unisense/profiles/block*</pattern>
+            <pattern>api/unisense/limits/*</pattern>
             <pattern>api/unisense/internet/*</pattern>
         </patterns>
     </page-unisense-networkmap>
@@ -16,6 +17,7 @@
             <pattern>api/unisense/wifi/*</pattern>
             <pattern>api/unisense/accesspoints/*</pattern>
             <pattern>api/unisense/profiles/block*</pattern>
+            <pattern>api/unisense/limits/*</pattern>
             <pattern>api/unisense/networkmap/usage*</pattern>
             <pattern>api/unisense/networkmap/rates*</pattern>
         </patterns>

@@ -1,0 +1,30 @@
+name: On a real FreeBSD
+
+# pf, dummynet and sockstat as UniSense uses them. The rest of the tests run on Linux with OPNsense's own code.
+on:
+  push:
+    branches: [main, 'lab/**']
+    paths: ['tests/freebsd/**', '.github/workflows/freebsd.yml', 'misc/theme-unisense/src/etc/**', '**/Limits.*', '**/limits.py', '**/unisense/plugin.inc']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  limits:
+    name: Speed limits (FreeBSD ${{ matrix.release }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['14.3', '15.0']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: ${{ matrix.release }}
+          usesh: true
+          copyback: false
+          prepare: pkg install -y python3
+          run: sh tests/freebsd/limits.sh

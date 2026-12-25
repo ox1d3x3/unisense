@@ -1,0 +1,55 @@
+<model>
+    <mount>//OPNsense/unisense/limits</mount>
+    <version>1.0.0</version>
+    <description>UniSense: speed limits for devices and Wi-Fi networks</description>
+    <items>
+        <limits>
+            <limit type="ArrayField">
+                <!-- its place: the pf table unisense_limit_1 to _32 and the two pipes that go with it -->
+                <slot type="IntegerField">
+                    <Required>Y</Required>
+                    <MinimumValue>1</MinimumValue>
+                    <MaximumValue>32</MaximumValue>
+                    <Constraints>
+                        <check001>
+                            <type>UniqueConstraint</type>
+                            <ValidationMessage>Two limits have the same place.</ValidationMessage>
+                        </check001>
+                    </Constraints>
+                </slot>
+                <kind type="OptionField">
+                    <Required>Y</Required>
+                    <Default>device</Default>
+                    <OptionValues>
+                        <device>a device</device>
+                        <wifi>everybody on a Wi-Fi network, together</wifi>
+                    </OptionValues>
+                </kind>
+                <!-- a MAC address, or the name of a Wi-Fi network -->
+                <who type="TextField">
+                    <Required>Y</Required>
+                    <Mask>/^[^\x00-\x1f\x7f]{1,32}$/u</Mask>
+                    <ValidationMessage>Choose a device or a Wi-Fi network.</ValidationMessage>
+                </who>
+                <!-- Mbit/s; 0: no limit this way -->
+                <down type="IntegerField">
+                    <Required>Y</Required>
+                    <Default>0</Default>
+                    <MinimumValue>0</MinimumValue>
+                    <MaximumValue>4000</MaximumValue>
+                    <ValidationMessage>Use a number from 1 to 4000 Mbit/s, or no limit.</ValidationMessage>
+                </down>
+                <up type="IntegerField">
+                    <Required>Y</Required>
+                    <Default>0</Default>
+                    <MinimumValue>0</MinimumValue>
+                    <MaximumValue>4000</MaximumValue>
+                    <ValidationMessage>Use a number from 1 to 4000 Mbit/s, or no limit.</ValidationMessage>
+                </up>
+                <!-- the pipes in Firewall > Shaper that UniSense made for it -->
+                <pipe_down type="TextField"><Mask>/^([0-9a-f-]{36})?$/</Mask></pipe_down>
+                <pipe_up type="TextField"><Mask>/^([0-9a-f-]{36})?$/</Mask></pipe_up>
+            </limit>
+        </limits>
+    </items>
+</model>

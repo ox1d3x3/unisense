@@ -3818,7 +3818,14 @@
             html += '<button type="button" class="btn ' + (blocked ? 'btn-success' : 'btn-danger') + '" data-usn-act="block">' +
                 '<i class="fa fa-' + (blocked ? 'lock-open' : 'lock') + '"></i> ' + esc(blocked ? t('allowDevice', 'Allow device') : t('blockDevice', 'Block device')) + '</button>';
         }
-        html += '</section><section class="usn-p-card"><h4><i class="fa fa-user-group"></i> ' + esc(t('profiles', 'Profiles')) + '</h4>';
+        html += '</section>';
+        if (S.canBlock && window.UniSenseLimits && !(S.aps || []).some(function (a) { return normMac(a.mac) === mac; })) {
+            var lim = window.UniSenseLimits.of('device', mac);
+            html += '<section class="usn-p-card"><h4><i class="fa fa-gauge"></i> ' + esc(t('limit', 'Speed limit')) + '</h4><p>' +
+                esc(lim ? window.UniSenseLimits.text(lim) + (lim.off ? ' (' + t('limitOff', 'not in force') + ')' : '') : t('limitNone', 'None: it may use all of your Internet.')) + '</p>' +
+                '<button type="button" class="btn btn-default" data-usn-act="limit">' + esc(lim ? t('change', 'Change') : t('limitSet', 'Set a limit')) + '</button></section>';
+        }
+        html += '<section class="usn-p-card"><h4><i class="fa fa-user-group"></i> ' + esc(t('profiles', 'Profiles')) + '</h4>';
         if (S.rules === null) {
             html += '<p class="usn-hint"><i class="fa fa-spinner fa-pulse"></i></p>';
             loadRules();
@@ -4041,6 +4048,9 @@
                     openAps();
                 } else if (act === 'block') {
                     toggleBlock(S.selected);
+                } else if (act === 'limit') {
+                    var who = S.selected;
+                    window.UniSenseLimits.open('device', who, label(S.devices[who] || { mac: who }), function () { renderPanel(true); });
                 } else if (act === 'forget') {
                     S.forgetAsk = S.selected;
                     S.forgetMsg = '';
@@ -4333,6 +4343,9 @@
         renderShell();
         refresh(false);   /* starts live traffic once the interfaces are known */
         inetStart();
+        if (window.UniSenseLimits) {
+            window.UniSenseLimits.load().then(function () { if (S.selected) { renderPanel(true); } });
+        }
     }
 
     if (document.readyState === 'loading') {

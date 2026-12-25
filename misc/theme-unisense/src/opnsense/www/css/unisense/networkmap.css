@@ -1394,3 +1394,13 @@
 .usn-ap-done:not(:empty) { margin: 0 0 12px; }
 .usn-ap-card .usn-info { margin-bottom: 0 !important; }
 .usn-through-opt.is-auto { opacity: .75; cursor: default; }
+
+/* speed limit (limits.js), here and on the Wi-Fi page */
+.usn-limit-row { display: flex; flex-wrap: wrap; gap: 14px; margin: 14px 0; }
+.usn-limit { flex: 1 1 180px; margin: 0; font-weight: 400; }
+.usn-limit b { display: block; margin-bottom: 6px; color: var(--usn-heading); font-weight: 600; }
+.usn-limit .form-control { width: 100%; max-width: none; }
+.usn-limit input { margin-top: 8px; }
+.usn-limit input[hidden] { display: none; }
+.usn-limit-warn { color: var(--usn-warn-text); }
+.usn-limits .usn-dialog-msg { color: var(--usn-crit-text); }

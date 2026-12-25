@@ -336,3 +336,7 @@
   body.uwf-print .uwf-modal .modal-footer, body.uwf-print .uwf-modal .close { display: none !important; }
   body.uwf-print .uwf-modal { position: static; }
 }
+
+.uwf-limit { display: flex !important; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.uwf-limit > b { flex-basis: 100%; }
+.uwf-limit > span { flex: 1; }

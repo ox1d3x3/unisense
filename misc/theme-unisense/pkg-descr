@@ -35,6 +35,13 @@ or email.
 Plugin Changelog
 ================
 
+1.51.0
+
+* Speed limits for a device (Lobby: Wi-Fi, or Rules on the Network Map) or
+  for everybody on a Wi-Fi network together: download, upload or both. They
+  count for the Internet only and use OPNsense's own shaper. All other
+  devices go past them.
+
 1.50.0
 
 * Wi-Fi: download the settings of an access point as one file. It has the

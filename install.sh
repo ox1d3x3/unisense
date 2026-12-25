@@ -47,6 +47,7 @@ HEAL="${BASE}/scripts/unisense/heal.sh"
 SHIELD="${BASE}/scripts/unisense/shield.py"
 SETUPSHIELD="${BASE}/scripts/unisense/setup_shield.php"
 SETUPPRIVACY="${BASE}/scripts/unisense/setup_privacy.php"
+SETUPLIMITS="${BASE}/scripts/unisense/setup_limits.php"
 PRIVACY="${BASE}/scripts/unisense/privacy.py"
 DB_DIR="${PREFIX}/var/db/unisense"
 SYSHOOK_DIR="${PREFIX}/usr/local/etc/rc.syshook.d"
@@ -260,6 +261,20 @@ backend_off() {
 	# Shield: empty its tables, then take its rules and aliases out of the firewall
 	if [ -x "$CONFIGCTL" ] && [ -f "$SHIELD" ]; then
 		"$CONFIGCTL" unisense shield clear >/dev/null 2>&1 || true
+	fi
+	if [ -x "$PHP" ] && [ -f "$SETUPLIMITS" ]; then
+		if out="$("$PHP" "$SETUPLIMITS" remove 2>&1)"; then
+			if [ "$out" = "changed" ] && [ -x "$CONFIGCTL" ]; then
+				# the rules first: one without its pipe would stop a device
+				"$CONFIGCTL" template reload OPNsense/Filter >/dev/null 2>&1
+				"$CONFIGCTL" filter reload >/dev/null 2>&1
+				"$CONFIGCTL" template reload OPNsense/Shaper >/dev/null 2>&1
+				"$CONFIGCTL" shaper reload >/dev/null 2>&1
+				ok "speed limits removed from the firewall"
+			fi
+		else
+			warn "could not remove the speed limits; delete the \"UniSense\" pipes under Firewall > Shaper by hand"
+		fi
 	fi
 	if [ -x "$PHP" ] && [ -f "$SETUPSHIELD" ]; then
 		if out="$("$PHP" "$SETUPSHIELD" remove 2>&1)"; then

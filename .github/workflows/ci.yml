@@ -67,7 +67,7 @@ jobs:
         run: |
           py="${{ steps.py313.outputs.python-path }}"
           "$py" -m pip install --quiet --only-binary=:all: duckdb
-          for t in privacy profiles shield pihole technitium ext state devlog blockpage internet; do
+          for t in privacy profiles shield pihole technitium ext state devlog blockpage internet limits; do
             echo "== $t"
             "$py" "tests/test-$t.py"
           done
@@ -78,6 +78,8 @@ jobs:
         run: python3 tests/test-blockpage.py
       - name: Network Map ports (ifconfig, bridges, PPPoE)
         run: python3 tests/test-ports.py
+      - name: Speed limits (pf, dummynet and configd made up; the real ones run in freebsd.yml)
+        run: '"${{ steps.py311.outputs.python-path }}" tests/test-limits.py'
       - name: Access points (a stand-in for OpenWrt's JSON-RPC)
         run: python3 tests/test-accesspoints.py
       - name: Wi-Fi page backend (settings with confirm or undo, blocks, history, what must not leak)

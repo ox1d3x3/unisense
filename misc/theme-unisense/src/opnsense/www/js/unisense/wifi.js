@@ -13,7 +13,7 @@
 
     var root = document.getElementById('uwf');
     var U = window.UniSense || {};
-    var AP = window.UniSenseAps;
+    var AP = window.UniSenseAps, LIM = window.UniSenseLimits;
     if (!root || !AP) {
         return;
     }
@@ -506,13 +506,18 @@
         return !g.home ? '' : chip('smart home: only answers', 'is-ok') + (h ? chip(h.who === 'some' ? 'used by ' + (h.macs.length === 1 ? esc(nameOf(h.macs[0])) : esc(plural(h.macs.length, 'device', 'devices'))) : 'used by everyone at home') + (h.inet ? '' : chip('no Internet')) : '');
     }
 
+    function limitChip(kind, who) {
+        var x = LIM.of(kind, who);
+        return x ? chip('<i class="fa fa-gauge"></i> ' + (x.off ? 'limit not in force' : 'limit ' + esc(LIM.text(x))), x.off ? 'is-warn' : '') : '';
+    }
+
     function netCard(g, i) {
         var can = g.members.length > 0, m = g.main;
         var sec = m ? (SEC[m.security] ? SEC[m.security][0] : 'Set up on the access point') : '';
         return '<li class="utm-card uwf-net' + (g.on ? '' : ' is-off') + '"><div class="uwf-net-head"><span class="uwf-ico"><i class="fa ' + (g.guest ? 'fa-user-group' : g.home ? 'fa-plug' : 'fa-wifi') + '"></i></span><span class="uwf-net-name"><b>' + esc(g.ssid) + '</b><small>' +
             esc(places(g).join(', ')) + '</small></span>' +
             (can ? '<label class="ush-switch" title="' + (g.on ? 'On' : 'Off') + '"><input type="checkbox" data-uwf-net-on="' + i + '"' + (g.on ? ' checked' : '') + (S.job ? ' disabled' : '') + ' aria-label="' + esc(g.ssid) + ' on"><span></span></label>' : '') + '</div>' +
-            '<div class="uwf-chips">' + (g.guest ? chip('guests: Internet only', 'is-ok') : '') + homeChips(g) + timeChips(g) + g.bands.map(function (b) { return chip(b + ' GHz'); }).join('') + (sec ? chip('<i class="fa ' + (m.security === 'open' ? 'fa-lock-open' : 'fa-lock') + '"></i> ' + esc(sec), m.security === 'open' ? 'is-warn' : '') : '') +
+            '<div class="uwf-chips">' + (g.guest ? chip('guests: Internet only', 'is-ok') : '') + homeChips(g) + limitChip('wifi', g.ssid) + timeChips(g) + g.bands.map(function (b) { return chip(b + ' GHz'); }).join('') + (sec ? chip('<i class="fa ' + (m.security === 'open' ? 'fa-lock-open' : 'fa-lock') + '"></i> ' + esc(sec), m.security === 'open' ? 'is-warn' : '') : '') +
             (m && m.hidden ? chip('hidden') : '') + (m && m.isolate && !g.guest ? chip('devices kept apart') : '') + '</div>' + onNet(g) +
             '<div class="uwf-net-foot"><button type="button" class="btn btn-link btn-sm" data-uwf-net-devices="' + i + '">' + (g.n > WHO ? 'All ' : '') + esc(plural(g.n, 'device', 'devices')) + '</button><span></span>' +
             (can && !g.fixed && g.on ? '<button type="button" class="btn btn-default btn-sm" data-uwf-share="' + i + '"><i class="fa fa-qrcode"></i> Share</button>' : '') +
@@ -1092,9 +1097,10 @@
     function panel(mac) {
         var h = S.hist[mac], w = S.st.wifi[mac], blocked = S.st.blocked.indexOf(mac) !== -1;
         var a = aps().filter(function (x) { return x.id === w.ap; })[0];
-        return '<div class="uwf-panel">' + whyBox(mac) + (h ? h.ok ? chart(h) : '<p class="uwf-meta">' + esc(cap(h.error)) + '</p>' : '<div class="utm-loading"><i class="fa fa-spinner fa-pulse"></i></div>') +
+        return '<div class="uwf-panel">' + (LIM.of('device', mac) ? '<div class="uwf-chips">' + limitChip('device', mac) + '</div>' : '') + whyBox(mac) + (h ? h.ok ? chart(h) : '<p class="uwf-meta">' + esc(cap(h.error)) + '</p>' : '<div class="utm-loading"><i class="fa fa-spinner fa-pulse"></i></div>') +
             (h && h.ok && h.events.length ? '<ul class="uwf-log is-short">' + h.events.slice(0, 5).map(eventRow).join('') + '</ul>' : '') +
             '<div class="uwf-net-foot"><span class="uwf-msg" data-uwf-dev-msg></span>' + (S.why[mac] ? '' : '<button type="button" class="btn btn-default btn-sm" data-uwf-why="' + esc(mac) + '"><i class="fa fa-stethoscope"></i> Why is it slow?</button>') +
+            (w.guest ? '' : '<button type="button" class="btn btn-default btn-sm" data-uwf-limit="' + esc(mac) + '"><i class="fa fa-gauge"></i> Speed limit</button>') +
             (w.guest ? '' : '<a class="btn btn-default btn-sm" href="/ui/unisense/networkmap#' + esc(mac) + '">On the map</a>') +
             (a && a.manage ? '<button type="button" class="btn btn-default btn-sm" data-uwf-kick="' + esc(mac) + '"><i class="fa fa-rotate"></i> Reconnect</button>' : '') +
             (w.guest ? '' : '<button type="button" class="btn btn-' + (blocked ? 'default' : 'danger') + ' btn-sm" data-uwf-block="' + esc(mac) + '" data-on="' + (blocked ? 0 : 1) + '"><i class="fa ' + (blocked ? 'fa-check' : 'fa-ban') + '"></i> ' + (blocked ? 'Allow' : 'Block') + '</button>') + '</div></div>';
@@ -1561,7 +1567,7 @@
             '<fieldset class="uwf-f"><legend>Where</legend><div class="uwf-spots">' + spots.map(function (s, i) {
                 return '<label><input type="checkbox" data-spot="' + i + '"' + (s.on ? ' checked' : '') + '> ' + (many ? esc(s.name) + ' · ' : '') + esc(s.band) + ' GHz</label>';
             }).join('') + '</div>' + (spots.some(function (s) { return s.band === '6'; }) ? '<small>6 GHz always uses WPA3; only newer devices see it.</small>' : '') + '</fieldset>' +
-            whenBox(g) + (guest ? limitBox(rate) : '') + (home ? homeBox(had) : '') +
+            whenBox(g) + (g && !guest ? '<div class="uwf-f uwf-limit"><b>Speed limit</b><span>' + (LIM.of('wifi', g.ssid) ? esc(LIM.text(LIM.of('wifi', g.ssid))) + ' for everybody on it together' : 'None') + '</span><button type="button" class="btn btn-default btn-sm" data-f="limit">Change</button></div>' : '') + (guest ? limitBox(rate) : '') + (home ? homeBox(had) : '') +
             '<details class="uwf-more"><summary>More</summary><label class="uwf-check"><input type="checkbox" data-f="hidden"' + (main && main.hidden ? ' checked' : '') + '><span>Hide the name<small>People then have to type it. It does not make the network safer.</small></span></label>' +
             (home ? '<label class="uwf-check"><input type="checkbox" data-f="ordinary"><span>Make it an ordinary Wi-Fi again<small>Its devices can then reach everything in your network. Name and password stay.</small></span></label>' : '') +
             (guest || home ? '' : '<label class="uwf-check"><input type="checkbox" data-f="isolate"' + (main && main.isolate ? ' checked' : '') + '><span>Keep its devices apart<small>They reach the Internet but not each other over this Wi-Fi. Casting to a TV stops working.</small></span></label>') +
@@ -1705,7 +1711,13 @@
                         el.done();
                         return load();
                     }
-                    return send(c, el.say, moved || when && !g ? function (all, some) {
+                    return send(c, el.say, g && ssid !== g.ssid || when && !g ? function (all, some) {
+                        if (all && g) {
+                            limitMoves(ssid);
+                        }
+                        if (!moved && g) {
+                            return;
+                        }
                         if (moved && all) {
                             post('times', { ssid: g.ssid });
                         } else if (!some) {
@@ -1721,10 +1733,21 @@
             });
         }
 
+        /* its speed limit goes with the name */
+        function limitMoves(ssid) {
+            var x = g && ssid !== g.ssid && LIM.of('wifi', g.ssid);
+            if (x) {
+                (ssid ? LIM.set('wifi', ssid, x.down, x.up, ssid) : Promise.resolve()).then(function () { return LIM.set('wifi', g.ssid, 0, 0); }).then(draw);
+            }
+        }
+
         el.addEventListener('click', function (e) {
             var f = e.target.closest('[data-f]'), k = f && f.getAttribute('data-f');
             if (k === 'save') {
                 save();
+            } else if (k === 'limit') {
+                window.jQuery(el).one('hidden.bs.modal', function () { LIM.open('wifi', g.ssid, g.ssid, draw); });
+                el.done();
             } else if (k === 'suggest') {
                 el.querySelector('[data-f="key"]').value = suggest();
                 el.say('');
@@ -1748,11 +1771,14 @@
                 }
                 var c = {};
                 g.members.forEach(function (m) { (c[m.ap] = c[m.ap] || { rev: S.cfg[m.ap].rev, ops: [] }).ops.push({ op: 'del', id: m.id }); });
-                send(c, el.say, g.time ? function (ok) {
-                    if (ok) {
+                send(c, el.say, function (ok) {
+                    if (ok && g.time) {
                         post('times', { ssid: g.ssid });
                     }
-                } : null).then(function (ok) {
+                    if (ok) {
+                        limitMoves('');
+                    }
+                }).then(function (ok) {
                     if (ok) {
                         el.done();
                     }
@@ -2025,6 +2051,8 @@
             showDevice(v);
         } else if ((v = at('why'))) {
             ask(v);
+        } else if ((v = at('limit'))) {
+            LIM.open('device', v, nameOf(v), draw);
         } else if ((v = at('kick'))) {
             b.disabled = true;
             post('kick', { mac: v }).then(function (r) {
@@ -2144,6 +2172,7 @@
         return false;
     }
 
+    LIM.load().then(draw);
     measure();
     window.addEventListener('resize', function () {
         if (measure()) {
