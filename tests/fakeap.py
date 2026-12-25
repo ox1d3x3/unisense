@@ -33,6 +33,7 @@ class FakeAP:
         self.host, self.radios, self.nets, self.stations, self.mac = host, radios, nets, [list(s) for s in stations], mac
         self.manage, self.uniwrt, self.wired, self.api = manage, uniwrt, wired, 6
         self.lights, self.tools = True, []
+        self.care, self.uptime = {}, 93784       # what UniSense keeps for it: dark_from, dark_to, restart_day, restart_at
         self.sockets = [['lan2', True, 1000], ['lan3', False, 0], ['lan4', True, 100], ['wan', True, 1000]]
         self.guest = None                       # its guest network: {dns, rate, at (when it stands), error}
         self.leases, self.gen, self.guest_takes = [], {}, 1.0
@@ -82,7 +83,7 @@ class FakeAP:
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
     def xml(self, uuid, name=None):
-        return '<ap uuid="%s"><name>%s</name><url>%s</url><secret>%s</secret><fingerprint>%s</fingerprint></ap>' % (uuid, name or self.host, self.url, self.key, self.fp)
+        return '<ap uuid="%s"><name>%s</name><url>%s</url><secret>%s</secret><fingerprint>%s</fingerprint>%s</ap>' % (uuid, name or self.host, self.url, self.key, self.fp, ''.join('<%s>%s</%s>' % (k, v, k) for k, v in self.care.items()))
 
     # ------------------------------------------------------------ the bus
     def answer(self, q):
@@ -127,7 +128,7 @@ class FakeAP:
                 dev[0]['clients'] += 1
                 sta.append([s[0], dev[0]['dev'], s[3], s[5] * 100, s[4] * 100,       # hostapd's own unit: 10 bit/s
                             int(time.time() * 1000) % 10 ** 9, 5, self.gen.get(s[0], 6)])
-        return {'v': 1, 'api': self.api, 'manage': self.manage, 'uniwrt': self.uniwrt, 'host': self.host, 'model': 'AP 3000', 'os': 'OpenWrt 25.12.4', 'uptime': 93784, 'load': 0.2,
+        return {'v': 1, 'api': self.api, 'manage': self.manage, 'uniwrt': self.uniwrt, 'host': self.host, 'model': 'AP 3000', 'os': 'OpenWrt 25.12.4', 'uptime': self.uptime, 'load': 0.2,
                 'memory': [512000000, 300000000], 'ap': True, 'mac': self.mac, 'macs': [self.mac], 'radios': air, 'stations': sta, 'wired': self.wired, 'names_sig': '', 'guest': self.guest_state(), 'home': self.home_state(),
                 **({'sys': {'cpu': 7, 'temp': 58, 'flash': [96000000, 61000000], 'ports': self.sockets, 'lights': self.lights}} if self.api > 3 else {})}
 
@@ -212,6 +213,8 @@ class FakeAP:
                     nets.append(n)
                 else:
                     n = [x for x in nets if x['id'] == op['id']][0]
+                if 'security' in op and n.pop('old', None):
+                    n['simple'] = True
                 n.update({k: v for k, v in op.items() if k not in ('op', 'id')})
                 if n['guest']:
                     n['lan'], n['isolate'] = 'usguest', True

@@ -1,6 +1,6 @@
 <model>
     <mount>//OPNsense/unisense/accesspoints</mount>
-    <version>1.2.0</version>
+    <version>1.3.0</version>
     <description>UniSense: OpenWrt access points that tell who is connected to their Wi-Fi</description>
     <items>
         <!-- blocked and quarantined devices are also kept off the Wi-Fi (access points that may be managed) -->
@@ -77,6 +77,24 @@
                     <Mask>/^([0-9a-f]{64})?$/</Mask>
                     <ValidationMessage>The certificate in this code is damaged. Copy the whole code.</ValidationMessage>
                 </fingerprint>
+                <!-- its lights are off between these two; and one restart a week, 1 is Monday (scripts/unisense/wificare.py) -->
+                <dark_from type="TextField">
+                    <Mask>/^(([01][0-9]|2[0-3]):[0-5][0-9])?$/</Mask>
+                    <ValidationMessage>Use a time like 22:00.</ValidationMessage>
+                </dark_from>
+                <dark_to type="TextField">
+                    <Mask>/^(([01][0-9]|2[0-3]):[0-5][0-9])?$/</Mask>
+                    <ValidationMessage>Use a time like 07:00.</ValidationMessage>
+                </dark_to>
+                <restart_day type="IntegerField">
+                    <MinimumValue>1</MinimumValue>
+                    <MaximumValue>7</MaximumValue>
+                    <ValidationMessage>Choose a day.</ValidationMessage>
+                </restart_day>
+                <restart_at type="TextField">
+                    <Mask>/^(([01][0-9]|2[0-3]):[0-5][0-9])?$/</Mask>
+                    <ValidationMessage>Use a time like 05:00.</ValidationMessage>
+                </restart_at>
             </ap>
         </aps>
     </items>

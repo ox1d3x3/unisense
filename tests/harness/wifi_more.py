@@ -39,9 +39,11 @@ def main():
         pg.on('pageerror', lambda e: errs.append('pageerror: %s' % e))
         pg.goto(f'http://127.0.0.1:{a.port}/pages/wifi.html')
         pg.wait_for_selector('[data-uwf="new"]', timeout=20000)
-        if a.only != 'limits':
+        if not a.only:
             care(pg, R, out)
             smart_home(pg, R, out)
+        if a.only != 'limits':
+            night(pg, R, out)
         limits(pg, out)
         check(not errs, 'no script errors', errs)
         b.close()
@@ -213,6 +215,53 @@ def smart_home(pg, R, out):
     check(until(lambda: pg.locator('[data-uwf="home"]:disabled').count() == 1 and 'Update UniWRT to 2.6' in pg.inner_text('[data-uwf="home"]'), 12), 'an older UniWRT: says what to update')
     up.api, up.uniwrt, garage.api, garage.uniwrt = 6, '2.7.0', 6, '2.7.0'
     fresh(pg, up, garage)
+
+
+def night(pg, R, out):
+    print('lights, restart, and a network with WPA')
+    M, up, id_ = '.uwf-modal ', R['a'], wifirig.UP
+    pg.click('[data-uwf-tab="points"]')
+    B = '[data-uwf-care="%s"]' % id_
+    modal(pg, B)
+    check(not pg.is_checked(M + '[data-f="dark"]') and not pg.is_checked(M + '[data-f="restart"]') and not pg.is_visible(M + '[data-f="from"]') and not pg.is_visible(M + '[data-f="at"]'), 'both off until he wants them')
+    pg.click(M + 'label:has([data-f="dark"])')
+    pg.fill(M + '[data-f="to"]', '22:00')
+    pg.click(M + 'label:has([data-f="restart"])')
+    pg.select_option(M + '[data-f="day"]', '7')
+    pg.screenshot(path=str(out / 'wifi-night.png'))
+    pg.fill(M + '[data-f="from"]', '00:00')
+    pg.fill(M + '[data-f="to"]', '23:59')
+    pg.click(M + '[data-f="save"]')
+    pg.wait_for_selector('.uwf-modal', state='detached')
+    check(up.care == {'dark_from': '00:00', 'dark_to': '23:59', 'restart_day': '7', 'restart_at': '05:00'} and until(lambda: 'lights off 00:00 to 23:59' in pg.inner_text('#uwf') and 'restarts Sundays 05:00' in pg.inner_text('#uwf'), 8), 'saved, and shown at the access point', up.care)
+    check(until(lambda: up.lights is False, 8), 'it is that time now: they go off at once')
+    modal(pg, B)
+    check(pg.is_checked(M + '[data-f="dark"]') and pg.input_value(M + '[data-f="day"]') == '7', 'as it is')
+    pg.click(M + 'label:has([data-f="dark"])')
+    pg.click(M + 'label:has([data-f="restart"])')
+    pg.click(M + '[data-f="save"]')
+    pg.wait_for_selector('.uwf-modal', state='detached')
+    check(up.care == {} and until(lambda: up.lights is True, 12), 'taken away: the lights are back', (up.care, up.lights))
+
+    up.nets.append(dict(wifirig.net('attic', 'radio0', 'Attic', 'other'), simple=False, old=True))
+    fresh(pg, up)
+    pg.click('[data-uwf-tab="networks"]')
+    pg.reload()
+    C = CARD % 'Attic'
+    pg.wait_for_selector(C, timeout=20000)
+    check(until(lambda: pg.locator('.uwf-check-up li:has-text("Attic still allows WPA")').count() == 1, 10) and 'WPA and WPA2 (out of date)' in pg.inner_text(C), 'a tip, and its card says so', pg.inner_text(C))
+    modal(pg, C + ' [data-uwf-edit]')
+    check(pg.input_value(M + '[data-f="security"]') == 'old' and 'can be broken' in pg.inner_text(M + '[data-f="sec-help"]'), 'Edit: what it has now, and why to change it')
+    n = len([c for c in up.calls if c[0] == 'wifi_set'])
+    pg.select_option(M + '[data-f="security"]', 'mixed')
+    pg.click(M + '[data-f="save"]')
+    done(pg)
+    check(sent(R)[id_]['ops'] == [{'op': 'net', 'id': 'attic', 'security': 'mixed'}] and [x for x in up.nets if x['id'] == 'attic'][0]['security'] == 'mixed' and 'out of date' not in pg.inner_text(C), 'changed with one choice, same password', sent(R))
+    modal(pg, C + ' [data-uwf-edit]')
+    check('old' not in pg.eval_on_selector_all(M + '[data-f="security"] option', 'x => x.map(o => o.value)'), 'never offered')
+    pg.click(M + '[data-dismiss="modal"] >> nth=0')
+    pg.wait_for_selector('.uwf-modal', state='detached')
+    up.nets = [x for x in up.nets if x['id'] != 'attic']
 
 
 def limits(pg, out):

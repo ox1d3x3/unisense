@@ -35,6 +35,13 @@ or email.
 Plugin Changelog
 ================
 
+1.52.0
+
+* Wi-Fi: the lights of an access point off at night, and a restart once a
+  week, at times you choose. Both are off until you turn them on.
+* Wi-Fi: networks that still allow WPA are shown and can be changed to
+  WPA2 or WPA3 with the same password (UniWRT 2.8).
+
 1.51.0
 
 * Speed limits for a device (Lobby: Wi-Fi, or Rules on the Network Map) or

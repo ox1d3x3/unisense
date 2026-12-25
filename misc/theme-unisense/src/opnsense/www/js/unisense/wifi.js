@@ -21,7 +21,7 @@
     var POLL_MS = 30000, JOB_MS = 1500, SLOW_MS = 300000, WEAK = -75, WIDE = 1000, WHO = 6;
     var S = { st: null, cfg: null, tab: 'networks', log: null, load: null, open: '', cur: '', hist: {}, histAt: {}, asked: {}, wide: false, usage: null, rates: null, hide: hiddenTips(), job: null, jobAt: 0, after: null, why: {}, blink: {}, vers: {}, going: {}, q: '', failed: false, note: null };
     var BANDS = ['2.4', '5', '6'], RATE_MS = 5000, MAP = '/api/unisense/networkmap/';
-    var DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    var DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], LONG_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
     var LONG = [[3, '3 hours'], [8, '8 hours'], [24, '1 day'], [72, '3 days'], [168, '1 week'], [0, 'Until I switch it off']];
     var LIMITS = [0, 5, 10, 20, 50, 100];
     var SEC = {
@@ -29,7 +29,8 @@
         wpa2: ['WPA2', 'For old devices (some printers, cameras and smart plugs) that do not find a WPA2/WPA3 network.'],
         wpa3: ['WPA3 only', 'The strongest. Devices from before about 2020 may not connect.'],
         open: ['Open, no password', 'Anyone nearby can join, and can read what is not encrypted.'],
-        owe: ['Enhanced Open', 'No password, but encrypted. Only newer devices can join.']
+        owe: ['Enhanced Open', 'No password, but encrypted. Only newer devices can join.'],
+        old: ['WPA and WPA2 (out of date)', 'WPA is from 2003 and can be broken. Choose WPA2 and WPA3, or WPA2: the password stays the same.']        // shown where it is, never offered
     };
     var WHY = {
         ssid: 'The name must be 1 to 32 characters long (fewer with accents or emoji).', key: 'The password must have 8 to 63 letters, digits or simple symbols.',
@@ -517,7 +518,7 @@
         return '<li class="utm-card uwf-net' + (g.on ? '' : ' is-off') + '"><div class="uwf-net-head"><span class="uwf-ico"><i class="fa ' + (g.guest ? 'fa-user-group' : g.home ? 'fa-plug' : 'fa-wifi') + '"></i></span><span class="uwf-net-name"><b>' + esc(g.ssid) + '</b><small>' +
             esc(places(g).join(', ')) + '</small></span>' +
             (can ? '<label class="ush-switch" title="' + (g.on ? 'On' : 'Off') + '"><input type="checkbox" data-uwf-net-on="' + i + '"' + (g.on ? ' checked' : '') + (S.job ? ' disabled' : '') + ' aria-label="' + esc(g.ssid) + ' on"><span></span></label>' : '') + '</div>' +
-            '<div class="uwf-chips">' + (g.guest ? chip('guests: Internet only', 'is-ok') : '') + homeChips(g) + limitChip('wifi', g.ssid) + timeChips(g) + g.bands.map(function (b) { return chip(b + ' GHz'); }).join('') + (sec ? chip('<i class="fa ' + (m.security === 'open' ? 'fa-lock-open' : 'fa-lock') + '"></i> ' + esc(sec), m.security === 'open' ? 'is-warn' : '') : '') +
+            '<div class="uwf-chips">' + (g.guest ? chip('guests: Internet only', 'is-ok') : '') + homeChips(g) + limitChip('wifi', g.ssid) + timeChips(g) + g.bands.map(function (b) { return chip(b + ' GHz'); }).join('') + (sec ? chip('<i class="fa ' + (m.security === 'open' ? 'fa-lock-open' : 'fa-lock') + '"></i> ' + esc(sec), m.security === 'open' || m.security === 'old' ? 'is-warn' : '') : '') +
             (m && m.hidden ? chip('hidden') : '') + (m && m.isolate && !g.guest ? chip('devices kept apart') : '') + '</div>' + onNet(g) +
             '<div class="uwf-net-foot"><button type="button" class="btn btn-link btn-sm" data-uwf-net-devices="' + i + '">' + (g.n > WHO ? 'All ' : '') + esc(plural(g.n, 'device', 'devices')) + '</button><span></span>' +
             (can && !g.fixed && g.on ? '<button type="button" class="btn btn-default btn-sm" data-uwf-share="' + i + '"><i class="fa fa-qrcode"></i> Share</button>' : '') +
@@ -585,7 +586,9 @@
                 return;
             }
             var able = g.members.every(function (m) { return S.cfg[m.ap].sae; }), edit = btn('data-uwf-edit="' + i + '"' + (S.job ? ' disabled' : ''), 'Edit');
-            if (g.main.security === 'open') {
+            if (g.main.security === 'old') {
+                add('old:' + g.ssid, 'is-warn', 'fa-lock-open', g.ssid + ' still allows WPA', 'That is from 2003 and can be broken. Choose "WPA2 and WPA3" or WPA2; every device from the last 15 years knows them, and the password stays.', edit);
+            } else if (g.main.security === 'open') {
                 add('open:' + g.ssid, 'is-warn', 'fa-lock-open', g.ssid + ' has no password', 'Anyone nearby can join it' + (g.guest ? '.' : ' and reach your devices.'), edit);
             } else if (g.main.security === 'wpa2' && able && !g.home) {
                 add('wpa3:' + g.ssid, '', 'fa-lock', g.ssid + ' could also offer WPA3', 'With "WPA2 and WPA3", newer devices are better protected and older ones go on with WPA2. Leave it for cameras and plugs that are fussy.', edit);
@@ -735,6 +738,11 @@
     }
 
     /* how the access point itself is doing. Processor, storage and temperature need UniWRT 2.4 */
+    function careText(id) {
+        var c = S.st.care && S.st.care[id] || {};
+        return (c.dark ? ' · lights off ' + esc(c.dark[0]) + ' to ' + esc(c.dark[1]) : '') + (c.restart ? ' · restarts ' + LONG_DAYS[c.restart[0] - 1] + 's ' + esc(c.restart[1]) : '');
+    }
+
     function health(a) {
         var y = a.sys || {}, out = '';
         if (y.cpu !== null && y.cpu !== undefined) {
@@ -749,7 +757,7 @@
         if (y.temp) {
             out += meter('Temperature', y.temp, y.temp + ' °C');
         }
-        return '<div class="uwf-health">' + out + '</div><p class="uwf-meta">Up for ' + esc(dur(a.uptime)) + (y.cpu === null || y.cpu === undefined ? ' · load ' + esc(a.load) : '') + '</p>';
+        return '<div class="uwf-health">' + out + '</div><p class="uwf-meta">Up for ' + esc(dur(a.uptime)) + (y.cpu === null || y.cpu === undefined ? ' · load ' + esc(a.load) : '') + careText(a.id) + '</p>';
     }
 
     function ports(a) {
@@ -950,7 +958,7 @@
         }
         return '<div class="uwf-acts">' + (c ? act('data-uwf-radios="' + id + '"' + no, 'fa-sliders', 'Radios', 'Channel, width, power, country and a search for a quiet channel') : '') +
             (more ? act('data-uwf-ask="wifi:' + id + '"' + no, 'fa-wifi', 'Restart Wi-Fi', 'Only the Wi-Fi; cables stay connected') + (y.lights === null || y.lights === undefined ? '' : act('data-uwf-tool="find" data-ap="' + id + '"' + (S.blink[a.id] > Date.now() ? ' disabled' : ''), 'fa-location-crosshairs', S.blink[a.id] > Date.now() ? 'Blinking…' : 'Find it', 'Its lights blink for 20 seconds') + act('data-uwf-tool="' + (y.lights ? 'dark' : 'lights') + '" data-ap="' + id + '"', y.lights ? 'fa-moon' : 'fa-lightbulb', y.lights ? 'Lights off' : 'Lights on', y.lights ? 'For the bedroom: all its lights go off and stay off' : 'Its lights show again what it does')) +
-                act('data-uwf-log="' + id + '"', 'fa-file-lines', 'Log', 'What the access point itself wrote down last') + (a.api >= 6 ? act('data-uwf-backup="' + id + '"', 'fa-download', 'Backup', 'All its settings in one file') : '') : '') +
+                act('data-uwf-care="' + id + '"', 'fa-clock', 'Night and restart', 'Lights off at night, and a restart once a week') + act('data-uwf-log="' + id + '"', 'fa-file-lines', 'Log', 'What the access point itself wrote down last') + (a.api >= 6 ? act('data-uwf-backup="' + id + '"', 'fa-download', 'Backup', 'All its settings in one file') : '') : '') +
             (c ? act('data-uwf-ask="reboot:' + id + '"' + no, 'fa-power-off', 'Restart', 'The whole access point') : '') + page + '</div>';
     }
 
@@ -1176,7 +1184,8 @@
             moved: ['fa-person-walking', who + 'moved from <b>' + esc(apName(e[4])) + '</b> to ' + ap], band: ['fa-arrows-up-down', who + 'went from ' + esc(e[4]) + ' to ' + esc(e[5]) + ' GHz'],
             'ap-off': ['fa-triangle-exclamation is-crit', ap + ' stopped answering'], 'ap-on': ['fa-check is-ok', ap + ' is back'], changed: ['fa-pen', 'Wi-Fi settings changed on ' + ap],
             undone: ['fa-rotate-left is-crit', 'A change on ' + ap + ' did not work and was undone'], 'times-on': ['fa-clock is-ok', '<b>' + esc(e[4]) + '</b> switched on at ' + ap + ', as planned'],
-            'times-off': ['fa-clock', '<b>' + esc(e[4]) + '</b> switched off at ' + ap + ', as planned'], 'times-failed': ['fa-triangle-exclamation is-crit', '<b>' + esc(e[4]) + '</b> could not be switched as planned at ' + ap], backup: ['fa-download', 'A backup of ' + ap + ' was downloaded'], update: ['fa-circle-up', 'UniWRT ' + esc(e[4]) + ' was started on ' + ap], restart: ['fa-power-off', e[4] === 'wifi' ? 'The Wi-Fi of ' + ap + ' was restarted from here' : ap + ' was restarted from here']
+            'times-off': ['fa-clock', '<b>' + esc(e[4]) + '</b> switched off at ' + ap + ', as planned'], 'times-failed': ['fa-triangle-exclamation is-crit', '<b>' + esc(e[4]) + '</b> could not be switched as planned at ' + ap], backup: ['fa-download', 'A backup of ' + ap + ' was downloaded'], update: ['fa-circle-up', 'UniWRT ' + esc(e[4]) + ' was started on ' + ap], 'restart-plan': ['fa-power-off', ap + ' was restarted, as planned'], 'restart-late': ['fa-clock', 'The weekly restart of ' + ap + ' was left out: it was busy or away'],
+            restart: ['fa-power-off', e[4] === 'wifi' ? 'The Wi-Fi of ' + ap + ' was restarted from here' : ap + ' was restarted from here']
         }[kind];
         var t = new Date(e[0] * 1000), day = t.toDateString() === new Date().toDateString() ? '' : t.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + ' ';
         return text ? '<li><i class="fa fa-fw ' + text[0] + '"></i><span>' + text[1] + '</span><time>' + esc(day + t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) + '</time></li>' : '';
@@ -1537,6 +1546,46 @@
         return t ? {} : null;
     }
 
+    /* lights off at night, and a restart once a week */
+    function askCare(id) {
+        var a = aps().filter(function (x) { return x.id === id; })[0], c = S.st.care && S.st.care[id] || {}, d = c.dark, r = c.restart, can = a.sys && a.sys.lights !== null;
+        function row(k, on, title, text, inside) {
+            return '<div class="uwf-f"><label class="uwf-check"><input type="checkbox" data-f="' + k + '"' + (on ? ' checked' : '') + '><span>' + title + '<small>' + text + '</small></span></label><div class="uwf-when uwf-hours" data-f="' + k + '-box">' + inside + '</div></div>';
+        }
+        var el = dialog('Night and restart: ' + a.name, (can ? row('dark', d, 'Lights off at night', 'All lights of the access point. Its Wi-Fi goes on as before.', 'from <input type="time" class="form-control" data-f="from" aria-label="Off from" value="' + esc(d ? d[0] : '22:00') + '"> to <input type="time" class="form-control" data-f="to" aria-label="On again at" value="' + esc(d ? d[1] : '07:00') + '">') :
+            '<p class="usn-hint">' + esc(WHY['no-lights']) + '</p>') +
+            row('restart', r, 'Restart it once a week', 'Most never need it. It helps one that gets slower over the weeks. Its Wi-Fi is gone for a minute or two, so choose a time when nobody plays or streams.', '<select class="form-control" data-f="day" aria-label="Day">' + LONG_DAYS.map(function (n, i) {
+                return '<option value="' + (i + 1) + '"' + ((r ? r[0] : 1) === i + 1 ? ' selected' : '') + '>' + n + '</option>';
+            }).join('') + '</select> at <input type="time" class="form-control" data-f="at" aria-label="At" value="' + esc(r ? r[1] : '05:00') + '">') +
+            '<p class="usn-hint">By this firewall\'s clock. If the access point is busy or away then, it is left out until the next week.</p><div class="usn-dialog-msg" data-f="msg" role="alert"></div>',
+            '<button type="button" class="btn btn-default" data-dismiss="modal">Cancel</button><button type="button" class="btn btn-primary" data-f="save">Save</button>');
+        function hint() {
+            ['dark', 'restart'].forEach(function (k) {
+                var box = el.querySelector('[data-f="' + k + '-box"]');
+                if (box) {
+                    box.hidden = !el.val(k);
+                }
+            });
+        }
+        hint();
+        el.addEventListener('change', hint);
+        el.addEventListener('click', function (e) {
+            var b = e.target.closest('[data-f="save"]'), dark = can && el.val('dark'), again = el.val('restart');
+            if (!b) {
+                return;
+            }
+            b.disabled = true;
+            post('care', { ap: id, dark_from: dark ? el.val('from') : '', dark_to: dark ? el.val('to') : '', restart_day: again ? el.val('day') : '', restart_at: again ? el.val('at') : '' }).then(function (res) {
+                if (!res || !res.ok) {
+                    b.disabled = false;
+                    return el.say(why(res && res.error));
+                }
+                el.done();
+                load(true);
+            });
+        });
+    }
+
     function editNet(g) {
         var spots = [];
         var guest = !!(g && g.guest), home = !!(g && g.home), had = home && homeOf(g) || { who: 'all', inet: true, macs: [] };
@@ -1560,7 +1609,7 @@
         var body = '<label class="uwf-f"><b>Name</b><input type="text" class="form-control" data-f="ssid" autocomplete="off" spellcheck="false" value="' + esc(g ? g.ssid : '') + '" placeholder="Home"></label>' +
             (fixed ? '<p class="usn-hint">' + esc(WHY.special) + '</p>' :
                 '<label class="uwf-f"><b>Security</b><select class="form-control" data-f="security">' + Object.keys(SEC).filter(function (k) {
-                    return k === sec || k === 'wpa2' || k === 'open' || (k === 'owe' ? owe : sae);
+                    return k === sec || k !== 'old' && (k === 'wpa2' || k === 'open' || (k === 'owe' ? owe : sae));
                 }).map(function (k) { return '<option value="' + k + '"' + (k === sec ? ' selected' : '') + '>' + esc(SEC[k][0]) + '</option>'; }).join('') + '</select><small data-f="sec-help"></small></label>' +
                 '<div class="uwf-f" data-f="key-box"><b><label for="uwf-key">Password</label></b><span class="uwf-key"><input type="text" id="uwf-key" class="form-control" data-f="key" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="' + (main && main.has_key ? 'Unchanged' : 'At least 8 characters') + '">' +
                 (main && main.has_key ? '<button type="button" class="btn btn-default" data-f="show">Show</button>' : '') + '<button type="button" class="btn btn-default" data-f="suggest">Suggest</button></span></div>') +
@@ -1580,7 +1629,7 @@
 
         function secured() {
             var s = el.val('security');
-            return s === 'mixed' || s === 'wpa2' || s === 'wpa3';
+            return s === 'mixed' || s === 'wpa2' || s === 'wpa3' || s === 'old';
         }
         function hint() {
             var s = el.val('security'), n = g ? g.n : 0;
@@ -1614,7 +1663,7 @@
                 var on = el.querySelector('[data-spot="' + i + '"]').checked, m = p.m, op = null;
                 var sec6 = p.band === '6' ? (s === 'open' || s === 'owe' ? 'owe' : 'wpa3') : s, needs = sec6 !== 'open' && sec6 !== 'owe';
                 if (!m && on) {
-                    op = { op: 'add', radio: p.radio, ssid: ssid, security: sec6, hidden: want.hidden, isolate: want.isolate, lan: el.val('lan') || lan };
+                    op = { op: 'add', radio: p.radio, ssid: ssid, security: sec6 === 'old' ? 'wpa2' : sec6, hidden: want.hidden, isolate: want.isolate, lan: el.val('lan') || lan };
                     if (guest) {
                         op = { op: 'add', guest: true, radio: p.radio, ssid: ssid, security: sec6, hidden: want.hidden };
                     }
@@ -1643,7 +1692,7 @@
                     if (el.val('lan') && el.val('lan') !== m.lan) {
                         op.lan = el.val('lan');
                     }
-                    if (!fixed && sec6 !== m.security) {
+                    if (!fixed && sec6 !== m.security && sec6 !== 'old') {
                         op.security = sec6;
                     }
                     if (!fixed && needs && key && (key !== known || !m.has_key)) {
@@ -2007,6 +2056,8 @@
             tool(b.getAttribute('data-ap'), v, b);
         } else if ((v = at('log'))) {
             showLog(v);
+        } else if ((v = at('care'))) {
+            askCare(v);
         } else if ((v = at('backup'))) {
             askBackup(v);
         } else if ((v = at('update'))) {

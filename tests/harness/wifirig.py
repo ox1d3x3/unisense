@@ -133,6 +133,11 @@ def api(name, method, body, blocked):
         if body.get('wait') is not True:
             run('accesspoints.py', 'tick')
         return {'ok': True, 'until': t.get('until', 0)}
+    if p[0] == 'care':                                                   # what careAction() in the controller does
+        [x for u, _, x in r['aps'] if u == body['ap']][0].care = {k: body[k] for k in ('dark_from', 'dark_to', 'restart_day', 'restart_at') if body[k]}
+        config()
+        run('accesspoints.py', 'tick')
+        return {'ok': True}
     if p[0] == 'options':
         r['opts'].update({k: v for k, v in body.items() if k in r['opts']})
         config()

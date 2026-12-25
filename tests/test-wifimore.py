@@ -427,6 +427,114 @@ r = run('wifi.py', 'why', G)
 t('a guest: no ping, it is behind the access point', r.get('ok') and not os.path.exists(TMP + '/ping.args'), r)
 t('one that is not here', run('wifi.py', 'why', '02:00:00:00:00:77') == {'ok': False, 'error': 'gone'} and 'usage' in run('wifi.py', 'why', 'x; reboot').get('error', ''))
 
+print('lights at night, and the weekly restart')
+import wificare as wc                                                    # noqa: E402
+at = lambda x: time.mktime(time.strptime(x, '%Y-%m-%d %H:%M'))
+t('dark over midnight and by day', [wc.is_dark(['22:00', '07:00'], at('2026-12-21 ' + x)) for x in ('21:59', '22:00', '03:00', '06:59', '07:00')] == [False, True, True, True, False] and
+  [wc.is_dark(['09:00', '17:00'], at('2026-12-21 ' + x)) for x in ('08:59', '09:00', '17:00')] == [False, True, False])
+t('the last Monday at 5', [wc.last_time([1, '05:00'], at(x)) == at(y) for x, y in (('2026-12-21 05:00', '2026-12-21 05:00'), ('2026-12-21 04:59', '2026-12-14 05:00'), ('2026-12-27 23:00', '2026-12-21 05:00'))] == [True] * 3)
+for x in (one, two):
+    x.tools.clear()
+reboots = lambda x: len([c for c in x.calls if c[0] == 'reboot'])
+
+
+def care(when):
+    fresh()
+    res = ap.run(minute=True)
+    wc.tick(sh.config_root(), res, at(when))
+
+
+config()
+care('2026-12-20 22:30')
+t('nothing without a setting', not one.tools and not two.tools and not os.path.exists(wc.FILE))
+one.care = {'dark_from': '22:00', 'dark_to': '07:00', 'restart_day': '1', 'restart_at': '05:00'}
+config()
+care('2026-12-20 21:58')
+t('before its time: nothing', not one.tools, one.tools)
+care('2026-12-20 22:00')
+care('2026-12-20 22:01')
+care('2026-12-20 22:02')
+t('dark at 22:00, told once, and only this access point', one.tools == ['dark'] and one.lights is False and not two.tools, (one.tools, two.tools))
+one.lights = True
+care('2026-12-20 23:00')
+t('switched on by hand: stays on', one.tools == ['dark'])
+n = reboots(one)
+care('2026-12-21 04:59')
+t('not before its time', reboots(one) == n)
+with open(wifi.JOB_LOCK, 'w') as f:
+    import fcntl
+    fcntl.flock(f, fcntl.LOCK_EX)
+    care('2026-12-21 05:00')
+    t('not in the middle of a change', reboots(one) == n)
+one.update_now = one.do_update
+one.do_update = lambda a: {'v': 1, 'ok': True, 'state': {'run': {'state': 'running'}}}
+care('2026-12-21 05:01')
+t('not in the middle of an update', reboots(one) == n)
+one.do_update = one.update_now
+care('2026-12-21 05:02')
+care('2026-12-21 05:03')
+t('then once', reboots(one) == n + 1 and reboots(two) == 0 + reboots(two), reboots(one) - n)
+one.uptime = 60
+care('2026-12-21 05:05')
+one.uptime = 93784
+care('2026-12-21 07:00')
+t('light again at 7, if it is dark', one.lights is True and reboots(one) == n + 1)
+one.do_reboot_was, one.hook_was = one.do_reboot, one.hook
+one.do_reboot = lambda a: {'v': 1, 'error': 'busy'}
+care('2026-12-28 05:00')
+care('2026-12-28 05:29')
+one.do_reboot = one.do_reboot_was
+m = reboots(one)
+care('2026-12-28 05:31')
+care('2026-12-28 09:00')
+kinds = [e[1] for e in run('wifilog.py', 'log')['events']]
+t('it was busy for half an hour: left out until next week, and that is told', reboots(one) == m and kinds.count('restart-late') == 1 and kinds.count('restart-plan') == 1, (reboots(one) - m, kinds[:6]))
+one.uptime = 1200
+care('2027-01-04 05:00')
+one.uptime = 93784
+care('2027-01-04 05:10')
+t('it started by itself a moment ago: no need for another', reboots(one) == m)
+one.care = {'dark_from': '22:00', 'dark_to': '07:00', 'restart_day': '1', 'restart_at': '10:00'}
+config()
+care('2027-01-04 10:05')
+t('set five minutes after that time: not now, next week', reboots(one) == m)
+care('2027-01-11 10:00')
+t('…then', reboots(one) == m + 1)
+one.tools.clear()
+care('2027-01-11 22:00')
+t('dark', one.lights is False)
+one.care = {}
+config()
+care('2027-01-11 22:30')
+care('2027-01-11 22:31')
+t('taken away at night: the lights come back, and nothing is left', one.lights is True and one.tools == ['dark', 'lights'] and not os.path.exists(wc.FILE), one.tools)
+one.care = {'dark_from': '22:00', 'dark_to': '07:00'}
+config()
+one.lights = None
+care('2027-01-11 23:00')
+t('one that can not switch them (before OpenWrt 25.12): not asked again and again', one.tools == ['dark', 'lights'])
+one.lights, one.care = True, {'dark_from': '7', 'dark_to': '07:00', 'restart_day': '8', 'restart_at': '05:00'}
+config()
+t('damaged settings are none', wc.settings(sh.config_root()) == {})
+one.care = {'dark_from': '22:00', 'dark_to': '07:00', 'restart_day': '7', 'restart_at': '05:00'}
+config()
+t('the page gets them', run('wifi.py', 'status').get('care') == {uid(1): {'dark': ['22:00', '07:00'], 'restart': [7, '05:00']}})
+with open(wc.FILE, 'w') as f:
+    json.dump({uid(1): {'dark': 5, 'restart': 'x'}, 'y': []}, f)
+care('2027-01-12 12:00')
+t('a damaged state file does no harm', isinstance(json.load(open(wc.FILE)), dict))
+one.care = {}
+config()
+
+print('a network that still allows WPA (UniWRT 2.8 tells)')
+one.nets.append(dict(net('attic', 'radio0', 'Attic', 'other'), simple=False, old=True))
+g = run('wifi.py', 'get')['aps'][uid(1)]
+n = [x for x in g['nets'] if x['id'] == 'attic'][0]
+t('known as such, and may be changed', n['security'] == 'old' and n['simple'] is True, n)
+x = apply({uid(1): {'rev': g['rev'], 'ops': [{'op': 'net', 'id': 'attic', 'security': 'mixed'}]}})
+n = [x for x in run('wifi.py', 'get')['aps'][uid(1)]['nets'] if x['id'] == 'attic'][0]
+t('changed', x[uid(1)]['state'] == 'kept' and n['security'] == 'mixed', (x, n))
+
 t('no crash on the way', not [x for x in SAID if 'Traceback' in x], [x for x in SAID if 'Traceback' in x][:1])
 t('no password in what the tools say', not [x for x in SAID if SECRET in x])
 print('%d passed, %d failed' % (PASS, FAIL))

@@ -257,6 +257,58 @@ class WifiController extends ApiControllerBase
         return ['ok' => true, 'until' => $until];
     }
 
+    /**
+     * POST {ap, dark_from, dark_to, restart_day, restart_at}: its lights off between two times ("22:00", "07:00"), and
+     * a restart once a week (day 1 is Monday). Empty ones: not any more
+     */
+    public function careAction()
+    {
+        if (!$this->request->isPost()) {
+            return self::POST_REQUIRED;
+        }
+        $in = [];
+        foreach (['dark_from', 'dark_to', 'restart_day', 'restart_at'] as $k) {
+            $in[$k] = $this->word($k);
+        }
+        if (($in['dark_from'] === '') !== ($in['dark_to'] === '') || ($in['restart_day'] === '') !== ($in['restart_at'] === '')) {
+            return ['ok' => false, 'error' => 'Choose both times.'];
+        }
+        if ($in['dark_from'] !== '' && $in['dark_from'] === $in['dark_to']) {
+            return ['ok' => false, 'error' => 'Choose two different times.'];
+        }
+        $uuid = $this->word('ap');
+        $cnf = Config::getInstance();
+        $cnf->lock();
+        try {
+            $aps = new AccessPoints();
+            $row = null;
+            foreach ($aps->aps->ap->iterateItems() as $id => $node) {
+                $row = $id === $uuid ? $node : $row;
+            }
+            if ($row === null) {
+                $cnf->unlock();
+                return ['ok' => false, 'error' => 'unknown access point'];
+            }
+            foreach ($in as $k => $v) {
+                $row->$k = $v;
+            }
+            foreach ($aps->performValidation() as $msg) {
+                if (preg_match('/\\.(dark_from|dark_to|restart_day|restart_at)$/', $msg->getField())) {
+                    $cnf->unlock();
+                    return ['ok' => false, 'error' => $msg->getMessage()];
+                }
+            }
+            $aps->serializeToConfig(false, true);
+            $cnf->save(['description' => 'UniSense: lights and restart of an access point']);
+            $cnf->unlock();
+        } catch (\Throwable $e) {
+            $cnf->unlock();
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+        (new Backend())->configdRun('unisense profiles tick', true);
+        return ['ok' => true];
+    }
+
     /** POST {ap, radio}: other networks nearby (the radio leaves its channel for a moment) */
     public function scanAction()
     {

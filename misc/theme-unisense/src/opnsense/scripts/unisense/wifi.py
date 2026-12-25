@@ -141,8 +141,9 @@ def radio(c, r):
 
 
 def network(n):
-    return {'id': ap.text(n.get('id'), 64), 'radio': ap.text(n.get('radio'), 64), 'ssid': ap.text(n.get('ssid'), 32), 'security': ap.text(n.get('security'), 10),
-            'lan': ap.text(n.get('lan'), 64), **{k: n.get(k) is True for k in ('hidden', 'isolate', 'on', 'has_key', 'simple', 'guest', 'home')}}
+    old = n.get('old') is True                  # WPA, alone or with WPA2 (UniWRT 2.8 tells): may be changed, is never offered
+    return {'id': ap.text(n.get('id'), 64), 'radio': ap.text(n.get('radio'), 64), 'ssid': ap.text(n.get('ssid'), 32), 'security': 'old' if old else ap.text(n.get('security'), 10),
+            'lan': ap.text(n.get('lan'), 64), **{k: n.get(k) is True for k in ('hidden', 'isolate', 'on', 'has_key', 'guest', 'home')}, 'simple': n.get('simple') is True or old}
 
 
 def rows(v):
@@ -174,6 +175,7 @@ def cmd_get():
 
 def cmd_status():
     import profiles
+    import wificare
     import wifitimes
     root = sh.config_root()
     res = ap.run()
@@ -187,6 +189,7 @@ def cmd_status():
         for mac, who in ((a.get('guest') or {}).pop('leases', None) or {}).items():      # only the access point knows its guests
             res['names'].setdefault(mac, who)
     res['times'] = wifitimes.shown(root)
+    res['care'] = wificare.settings(root)
     return res
 
 

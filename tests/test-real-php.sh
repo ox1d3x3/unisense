@@ -1372,7 +1372,7 @@ foreach (iterator_to_array((new \OPNsense\Unisense\AccessPoints())->aps->ap->ite
 $req('POST', ['code' => file_get_contents($argv[1] . '.code')]);
 $id = $ap->addAction()['uuid'];
 $req('GET');
-$say('post-only', array_map(function ($a) use ($c) { return $c->$a()['error'] ?? 'no'; }, ['applyAction', 'keyAction', 'kickAction', 'scanAction', 'rebootAction', 'optionsAction', 'timesAction', 'whyAction', 'toolAction']));
+$say('post-only', array_map(function ($a) use ($c) { return $c->$a()['error'] ?? 'no'; }, ['applyAction', 'keyAction', 'kickAction', 'scanAction', 'rebootAction', 'optionsAction', 'timesAction', 'whyAction', 'toolAction', 'careAction']));
 $s = $c->statusAction();
 $say('status', [$s['ok'], $s['aps'][0]['name'], $s['aps'][0]['manage'], array_keys($s['wifi']), $s['options']['wifi_block']]);
 $g = $c->settingsAction();
@@ -1436,6 +1436,14 @@ $times(['ssid' => 'Soon', 'hours' => 1, 'wait' => true]);
 $waited = $ticks() - $n;
 $times(['ssid' => 'Soon']);
 $say('times-tick', [$waited, $ticks() - $n]);
+$care = function ($post) use ($req, $c, $id) {
+    $req('POST', $post + ['ap' => $id]);
+    $r = $c->careAction();
+    $req('GET');
+    return [$r['ok'] ? 'ok' : $r['error'], $c->statusAction()['care'] ?? null];
+};
+$say('care', [$care(['dark_from' => '22:00', 'dark_to' => '07:00', 'restart_day' => '7', 'restart_at' => '05:00'])[1][$id] ?? null, $care(['restart_day' => '1', 'restart_at' => '04:30'])[1][$id] ?? null,
+    array_map(function ($x) use ($care) { return $care($x)[0]; }, [['dark_from' => '22:00'], ['dark_from' => '22:00', 'dark_to' => '22:00'], ['dark_from' => '22:00', 'dark_to' => '25:00'], ['restart_day' => '8', 'restart_at' => '05:00'], ['ap' => 'x']]), $care([])]);
 $req('POST', ['mac' => 'aa:bb:cc:00:00:77']);
 $say('why', $c->whyAction());
 $apid = array_key_first(iterator_to_array((new \OPNsense\Unisense\AccessPoints())->aps->ap->iterateItems()));
@@ -1451,7 +1459,7 @@ PHP
 (cd /usr/local/opnsense/mvc && "$PHP" "$S/wf.php" "$S/wf") > "$S/wf.out" 2>&1 || true
 out="$(cat "$S/wf.out")"
 wf() { grep -qxF "$1" "$S/wf.out"; }
-t "changes and passwords: POST only" 'wf "post-only [\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\"]"' show
+t "changes and passwords: POST only" 'wf "post-only [\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\",\"POST required\"]"' show
 t "the page's data" 'wf "status [true,\"Loft\",true,[\"aa:bb:cc:00:00:01\"],false]" && wf "settings [true,\"Home\",true]"' show
 t "a change goes through the controller to the access point, and is confirmed" 'wf "apply true" && wf "job \"kept\"" && grep -q "Loft .*2" "$S/wf.json" && grep -q "only-in-the-file-77" "$S/wf.json"' show
 t "its password is not on configd's command line, and the file is gone" '! grep -q "only-in-the-file" "$S/configd.log" && grep -qE "^unisense wifi apply ./tmp/unisense-wifi-" "$S/configd.log" && wf "left 0"' show
@@ -1463,6 +1471,7 @@ t "when a network is on: days and hours, or for some hours" 'wf "times-set [true
 t "…nonsense is explained" 'wf "times-bad [\"nothing to change\",\"A network name has 1 to 32 characters.\",\"Choose at least one day.\",\"Use a time like 07:00.\",\"Choose both times.\",\"Choose at least one day.\",\"nothing to change\"]"' show
 t "…they move with a network's name" 'wf "times-rename [true,3,true,true,[[\"G\u00e4ste & <Co>\",\"\",\"\",\"\",\"8h\"],[\"New\",\"12345\",\"07:00\",\"23:00\",0]]]"' show
 t "…and reach the page; the access points stay" 'grep -q "^times-page .*\[\"New\",\"07:00\"\]" "$S/wf.out" && wf "times-kept 1" && wf "times-clear []"' show
+t "lights at night and the weekly restart: saved, changed, refused, cleared" 'wf "care [{\"dark\":[\"22:00\",\"07:00\"],\"restart\":[7,\"05:00\"]},{\"dark\":null,\"restart\":[1,\"04:30\"]},[\"Choose both times.\",\"Choose two different times.\",\"Use a time like 07:00.\",\"Choose a day.\",\"unknown access point\"],[\"ok\",[]]]"' show
 t "…put through at once, except where the page does it itself" 'wf "times-tick [0,1]"' show
 t "small things on the access point: only the known ones" 'wf "tool [{\"ok\":true},10,true]"' show
 t "why is it slow: for a device that is not here" 'wf "why {\"ok\":false,\"error\":\"gone\"}"' show

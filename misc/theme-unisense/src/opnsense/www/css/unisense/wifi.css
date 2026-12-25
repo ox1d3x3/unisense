@@ -222,7 +222,7 @@
 .uwf-when { display: grid; gap: 10px; margin-top: 10px; }
 .uwf-when[hidden] { display: none; }
 .uwf-hours { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--usn-text-2); }
-.uwf-hours .form-control { width: 120px; }
+.uwf-hours .form-control { width: 134px; }
 .uwf-more-nets .is-guest .fa { color: var(--utm-accent); }
 
 /* what could be better */

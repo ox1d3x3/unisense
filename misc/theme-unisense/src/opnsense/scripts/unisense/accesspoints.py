@@ -22,7 +22,7 @@
     accesspoints.py leave <uuid>    take the names back before the access point is removed
     accesspoints.py tick            every minute (profiles.py starts it, only when there is an access
                                     point): history, alerts, which devices stay off the Wi-Fi, and
-                                    networks with times (wifitimes.py)
+                                    networks with times (wifitimes.py), lights and weekly restarts (wificare.py)
 
     Blocked devices: a ban lasts five minutes on the access point and is renewed every minute. With
     the firewall off nobody stays locked out, and an access point that restarts gets them again.
@@ -579,7 +579,10 @@ def main(argv):
     elif cmd == 'tick':
         res = run(minute=True)
         import wifitimes
-        wifitimes.tick(sh.config_root(), res)
+        root = sh.config_root()
+        wifitimes.tick(root, res)
+        import wificare
+        wificare.tick(root, res)
         return 0
     elif cmd in ('test', 'leave') and len(argv) == 2 and UUID.match(argv[1]):
         res = leave(argv[1]) if cmd == 'leave' else run(argv[1], True)
