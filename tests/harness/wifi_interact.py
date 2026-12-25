@@ -306,7 +306,7 @@ def main():
         pg.click('[data-uwf-tab="points"]')
         pg.wait_for_selector('.uwf-spark svg')
         t = pg.inner_text('[data-uwf-ap="%s"]' % wifirig.UP)
-        check('Channel 6 · 20 MHz · 16% busy' in t and 'Plugged into it' in t and '02:cc:00:00:00:01' in t and 'pixel-9' in t and 'UniWRT 2.6.0' in t, 'an access point: channels, how busy, cabled devices', t)
+        check('Channel 6 · 20 MHz · 16% busy' in t and 'Plugged into it' in t and '02:cc:00:00:00:01' in t and 'pixel-9' in t and 'UniWRT 2.7.0' in t, 'an access point: channels, how busy, cabled devices', t)
         pg.screenshot(path=str(out / 'wifi-points.png'))
         pg.click('[data-uwf-radios="%s"]' % wifirig.UP)
         pg.wait_for_selector('[data-radio="0"]')
@@ -560,7 +560,7 @@ def main():
         check(edge('.uwf-ap') == [0, 0] and box_of(pg.locator('.uwf-ap .uwf-spark').first)['width'] > 300, 'one access point takes the whole width')
         pg.screenshot(path=str(out / 'wifi-wide-points.png'))
         R['aps'] = keep
-        up.manage, up.api, up.uniwrt = True, 5, '2.6.0'
+        up.manage, up.api, up.uniwrt = True, 6, '2.7.0'
         up.sessions.clear()
         ctx.close()
 

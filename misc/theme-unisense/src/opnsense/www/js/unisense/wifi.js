@@ -19,7 +19,7 @@
     }
     var API = '/api/unisense/wifi/';
     var POLL_MS = 30000, JOB_MS = 1500, SLOW_MS = 300000, WEAK = -75, WIDE = 1000, WHO = 6;
-    var S = { st: null, cfg: null, tab: 'networks', log: null, load: null, open: '', cur: '', hist: {}, histAt: {}, asked: {}, wide: false, usage: null, rates: null, hide: hiddenTips(), job: null, jobAt: 0, after: null, why: {}, blink: {}, q: '', failed: false, note: null };
+    var S = { st: null, cfg: null, tab: 'networks', log: null, load: null, open: '', cur: '', hist: {}, histAt: {}, asked: {}, wide: false, usage: null, rates: null, hide: hiddenTips(), job: null, jobAt: 0, after: null, why: {}, blink: {}, vers: {}, going: {}, q: '', failed: false, note: null };
     var BANDS = ['2.4', '5', '6'], RATE_MS = 5000, MAP = '/api/unisense/networkmap/';
     var DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     var LONG = [[3, '3 hours'], [8, '8 hours'], [24, '1 day'], [72, '3 days'], [168, '1 week'], [0, 'Until I switch it off']];
@@ -46,9 +46,23 @@
         'home-bypass': 'Something on this access point takes packets past the rules that keep smart devices apart, so its smart-home Wi-Fi stays off.',
         'home-router': 'This only works on an access point that is part of your home network, not on one that is a router itself.',
         'home-lan': 'This Wi-Fi is on a network of its own on the access point already, so it stays as it is.',
+        'no-backup': 'The access point could not make the file.', 'too-big': 'The settings of this access point are too big for this. Make the backup on its own page.', 'no-uniwrt': 'Only UniWRT can be updated from here.',
         'no-lights': 'OpenWrt can switch the lights only from 25.12 on.',
         'not-allowed': 'The access point no longer allows managing.', 'no-space': 'The access point has no room to save it.', 'no-save': 'The access point could not save it.'
     };
+
+    /* why an update has to wait, in the updater's own reasons: [reason, a, b] */
+    var WAIT = {
+        hold: function (b) { return 'Its author has stopped this update for now: ' + b[1]; }, mixed: 'UniWRT is installed twice there, as a package and by itself.', unknown: 'It is not clear how UniWRT was installed there.',
+        'too-old': function (b) { return 'UniWRT ' + b[1] + ' is too old to update itself. Install ' + b[2] + ' or newer by hand.'; }, openwrt: function (b) { return 'It is not made for OpenWrt ' + b[1] + '.'; },
+        flash: 'There is not enough storage left.', ram: 'There is not enough memory free right now.', manifest: 'What is known about the new version is incomplete. Look again later.', volatile: 'The access point is still starting.',
+        readonly: 'Its storage can not be written to.', busy: 'Something is being installed there already.', 'fw-device': function (b) { return 'There is no OpenWrt ' + b[2] + ' for this model yet.'; },
+        'fw-package': 'UniWRT is installed as a package there, which the build server does not know. Its own page explains what to do.', 'fw-theme': function (b) { return 'Wait: UniWRT is not made for OpenWrt ' + b[1] + ' yet.'; }
+    };
+
+    function waits(block) {
+        return block.map(function (b) { var w = WAIT[b[0]]; return typeof w === 'function' ? w(b) : w || 'It has to wait (' + b[0] + ').'; }).join(' ');
+    }
 
     function esc(v) {
         return String(v === undefined || v === null ? '' : v)
@@ -249,6 +263,10 @@
                 });
             }
         }).then(function () {
+            if (S.st && (all || Date.now() - (S.versAt || 0) > 1800000) && S.st.aps.some(function (a) { return a.ok && a.manage && a.api >= 6 && !S.going[a.id]; })) {
+                S.versAt = Date.now();
+                readVersions();
+            }
             return extra(all);
         });
     }
@@ -543,6 +561,13 @@
                     add('country:' + a.id + r.id, '', 'fa-flag', 'No country set for ' + r.band + ' GHz' + at, 'It decides which channels and how much power are allowed. Without it a radio often sends weaker than it may.', go);
                 }
             });
+            var v = S.vers[a.id];
+            if (v && v.update && !v.block.length && !S.going[a.id]) {
+                add('uniwrt:' + a.id + v.latest, '', 'fa-circle-up', 'UniWRT ' + v.latest + ' is out' + at, v.notes[0] || 'It takes a minute or two, and the Wi-Fi stays on.', btn('data-uwf-update="' + esc(a.id) + '"' + (S.job ? ' disabled' : ''), 'Update'));
+            }
+            if (v && v.fw.latest && !v.fw.block.length) {
+                add('openwrt:' + a.id + v.fw.latest, '', 'fa-circle-up', 'OpenWrt ' + v.fw.latest + ' is out' + at, v.fw.kind === 'service' ? 'With fixes for problems and security.' : 'A new series. Not urgent, and worth a quiet moment.', btn('data-uwf-firmware="' + esc(a.id) + '"', 'How'));
+            }
             if (a.mem && a.mem[0] && 1 - a.mem[1] / a.mem[0] > 0.9) {
                 add('memory:' + a.id, 'is-warn', 'fa-memory', 'Almost out of memory' + at, 'Only ' + bytesText(a.mem[1]) + ' is free. A restart helps for now; fewer packages help for longer.', a.manage ? btn('data-uwf-ask="reboot:' + esc(a.id) + '"', 'Restart') : '');
             }
@@ -682,7 +707,7 @@
         var some = aps().slice(0, 3), ev = S.log ? S.log.events.slice(0, some.length > 1 ? 7 : 9) : [];
         return some.map(function (a) {
             return '<div class="utm-card uwf-mini"><div class="uwf-net-head"><span class="uwf-ico"><i class="fa fa-tower-broadcast"></i></span><span class="uwf-net-name"><b>' + esc(a.name) + '</b><small>' + about(a) + '</small></span>' + (a.ok ? chip('Online', 'is-ok') : chip('Not answering', 'is-crit')) + '</div>' +
-                (a.ok ? health(a) + '<ul class="uwf-radios">' + radioRows(a) + '</ul>' + ports(a) : '<p class="uwf-err">' + esc(cap(a.error || 'it has not answered yet')) + '</p>') + controls(a) + '</div>';
+                (a.ok ? health(a) + '<ul class="uwf-radios">' + radioRows(a) + '</ul>' + ports(a) + software(a) : '<p class="uwf-err">' + esc(cap(a.error || 'it has not answered yet')) + '</p>') + controls(a) + '</div>';
         }).join('') + (aps().length > 3 ? '<button type="button" class="btn btn-default" data-uwf-see="points">All ' + aps().length + ' access points</button>' : '') +
             settings() + (ev.length ? '<div class="utm-card"><div class="utm-card-head"><b>Lately</b><button type="button" class="btn btn-link btn-sm" data-uwf-see="activity">All</button></div><ul class="uwf-log is-side">' + ev.map(eventRow).join('') + '</ul></div>' : '');
     }
@@ -731,6 +756,177 @@
         }).join('') + '</ul></div>' : '';
     }
 
+    /* its software: what it runs, and what is new. UniWRT updates itself from here; OpenWrt is only told */
+    function software(a) {
+        var v = S.vers[a.id], go = S.going[a.id], fw, id = esc(a.id);
+        if (!v || !a.ok) {
+            return '';
+        }
+        fw = v.fw;
+        function row(name, now, next, act) {
+            return '<li' + (next ? ' class="is-new"' : '') + '><b>' + name + '</b><span>' + esc(now) + (next ? ' <i class="fa fa-arrow-right"></i> ' + esc(next) : '') + '</span>' + act + '</li>';
+        }
+        return '<div class="uwf-soft"><h4>Software</h4><ul>' +
+            row('UniWRT', v.version, go || v.update ? v.latest : '', go ? '<small role="status"><i class="fa fa-spinner fa-pulse"></i> ' + esc({ check: 'Checking', download: 'Downloading', install: 'Installing', verify: 'Almost done' }[go.step] || 'Starting') + '</small>' :
+                v.update ? v.block.length ? '<small>can\'t yet</small>' : '<button type="button" class="btn btn-primary btn-xs" data-uwf-update="' + id + '"' + (S.job ? ' disabled' : '') + '>Update</button>' : '<small>' + (v.latest ? 'up to date' : '') + '</small>') +
+            row('OpenWrt', fw.version, fw.latest, fw.latest ? '<button type="button" class="btn btn-default btn-xs" data-uwf-firmware="' + id + '">How</button>' : '<small>' + (v.checked ? 'up to date' : '') + '</small>') + '</ul>' +
+            (v.update && v.block.length ? '<p class="uwf-meta">' + esc(waits(v.block)) + '</p>' : '') +
+            '<p class="uwf-meta">' + (v.checking ? 'Looking for updates…' : (v.error ? 'It could not look for updates: ' + esc(v.error) : v.checked ? 'Looked ' + esc(ago(v.checked)) : 'Not looked for updates yet') +
+                '. <button type="button" class="btn btn-link btn-sm" data-uwf-look="' + id + '">Look again</button>') + '</p></div>';
+    }
+
+    function ago(t) {
+        var s = Math.max(0, Date.now() / 1000 - t);
+        return s < 120 ? 'just now' : dur(s).replace(/ \d+ (h|min)$/, '') + ' ago';
+    }
+
+    function readVersions() {
+        return get('updates').then(function (d) {
+            if (d && d.ok) {
+                S.vers = d.aps;
+                S.versAt = Date.now();
+                Object.keys(d.aps).forEach(function (id) {
+                    if (d.aps[id].run && d.aps[id].run.state === 'running' && !S.going[id]) {
+                        updating(id, d.aps[id].run);
+                    }
+                });
+                draw();
+            }
+        });
+    }
+
+    /* looks again; the access point does that by itself, a few seconds long */
+    function lookAgain(id) {
+        var end = Date.now() + 60000;
+        function step(what) {
+            post('update', { ap: id, 'do': what }).then(function (r) {
+                if (r && r.ok) {
+                    S.vers[id] = r;
+                    draw();
+                }
+                if (r && r.ok && r.checking && Date.now() < end) {
+                    setTimeout(function () { step('status'); }, 2500);
+                } else if (!r || !r.ok) {
+                    S.note = { bad: true, html: esc(why(r && r.error)) };
+                    draw();
+                }
+            });
+        }
+        step('check');
+    }
+
+    /* an update that runs. In the middle of it the helper is replaced: no answer for a moment is no failure */
+    function updating(id, run) {
+        var end = Date.now() + 360000;
+        S.going[id] = run || {};
+        draw();
+        function over(note) {
+            delete S.going[id];
+            S.note = note;
+            load(true);
+            readVersions();
+        }
+        (function step() {
+            setTimeout(function () {
+                post('update', { ap: id, 'do': 'status' }).then(function (r) {
+                    var go = r && r.ok && r.run;
+                    if (go && go.state === 'done') {
+                        return over({ html: '<b>' + esc(apName(id)) + '</b> has UniWRT ' + esc(go.to) + ' now.' });
+                    }
+                    if (go && (go.state === 'failed' || go.state === 'interrupted')) {
+                        return over({ bad: true, html: 'The update of <b>' + esc(apName(id)) + '</b> did not work: ' + esc(cap(go.line || 'it was interrupted')) });
+                    }
+                    if (Date.now() > end) {
+                        return over({ bad: true, html: '<b>' + esc(apName(id)) + '</b> has not said how its update went. Look at its own page.' });
+                    }
+                    S.going[id] = go || S.going[id];
+                    draw();
+                    step();
+                });
+            }, 3000);
+        })();
+    }
+
+    function askUpdate(id) {
+        var v = S.vers[id];
+        var el = dialog('Update UniWRT on ' + apName(id), '<p>UniWRT ' + esc(v.version) + ' becomes <b>' + esc(v.latest) + '</b>. It takes a minute or two. Wi-Fi and settings stay as they are.</p>' +
+            (v.notes.length ? '<ul class="uwf-new">' + v.notes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul>' : '') + '<div class="usn-dialog-msg" data-f="msg" role="alert"></div>',
+            '<button type="button" class="btn btn-default" data-dismiss="modal">Cancel</button><button type="button" class="btn btn-primary" data-f="save">Update</button>');
+        el.querySelector('[data-f="save"]').addEventListener('click', function (e) {
+            e.target.disabled = true;
+            post('update', { ap: id, 'do': 'start' }).then(function (r) {
+                if (!r || !r.ok || !r.run || r.run.state !== 'running' && r.run.state !== 'done') {
+                    e.target.disabled = false;
+                    return el.say(r && r.ok ? r.block.length ? waits(r.block) : 'It did not start. Look again for updates first.' : why(r && r.error));
+                }
+                el.done();
+                updating(id, r.run);
+            });
+        });
+    }
+
+    /* OpenWrt itself: a failed one can not be undone from here, so it is done on the access point's own page */
+    function tellFirmware(id) {
+        var v = S.vers[id].fw, a = aps().filter(function (x) { return x.id === id; })[0], can = !v.block.length;
+        var el = dialog('OpenWrt ' + v.latest + ' for ' + a.name, '<p>' + (v.kind === 'service' ? 'An update of the version it runs now (' + esc(v.version) + '), with fixes for problems and security.' : 'A new series of OpenWrt; it runs ' + esc(v.version) + ' now. Not urgent, and worth a quiet moment.') + '</p>' +
+            (can ? '<ol class="uwf-new"><li><b>Make a backup</b> here first.</li><li>Open the access point\'s own page and go to ' + (v.page ? '<b>System → Attended Sysupgrade</b>. It builds an image with your packages and keeps the settings.' : '<b>System → Backup / Flash Firmware</b>, with the image for your model from openwrt.org. Keep the settings.') +
+                '</li><li>Its Wi-Fi is gone for about five minutes. Don\'t switch it off meanwhile.</li></ol><p class="usn-hint">UniSense does not install this itself: if something goes wrong, you want to be near the access point.</p>' :
+                '<p class="uwf-warn">' + esc(waits(v.block)) + '</p>'),
+            '<button type="button" class="btn btn-default" data-dismiss="modal">Close</button>' + (can ? '<button type="button" class="btn btn-default" data-f="backup">Backup</button>' : '') +
+            (/^https?:\/\//.test(a.page) ? '<a class="btn btn-primary" href="' + esc(a.page) + '" target="_blank" rel="noopener noreferrer">Open its page</a>' : ''));
+        if (can) {
+            el.querySelector('[data-f="backup"]').addEventListener('click', function () {
+                window.jQuery(el).on('hidden.bs.modal', function () { askBackup(id); });
+                el.done();
+            });
+        }
+    }
+
+    /* the settings in a file, made by the access point and handed to this browser */
+    function lastBackup(id, now) {
+        var all = {};
+        try {
+            all = JSON.parse(localStorage.getItem('unisense-wifi-backup')) || {};
+            if (now) {
+                all[id] = now;
+                localStorage.setItem('unisense-wifi-backup', JSON.stringify(all));
+            }
+        } catch (e) { /* then it is not remembered */ }
+        return all[id];
+    }
+
+    function askBackup(id) {
+        var last = lastBackup(id);
+        var el = dialog('Backup of ' + apName(id), '<p>All settings of this access point in one file: networks, radios, addresses, and what else you changed.</p><p class="uwf-warn">It has your Wi-Fi passwords in it. Keep it where only you can get at it.</p>' +
+            '<p class="usn-hint">The access point\'s own password and private keys are not in it. UniSense keeps no copy. To put it back, on the same model: its own page, System → Backup / Flash Firmware → Restore backup.</p>' +
+            (last ? '<p class="usn-hint">The last one from this browser: ' + esc(new Date(last).toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })) + '.</p>' : '') + '<div class="usn-dialog-msg" data-f="msg" role="alert"></div>',
+            '<button type="button" class="btn btn-default" data-dismiss="modal">Cancel</button><button type="button" class="btn btn-primary" data-f="save"><i class="fa fa-download"></i> Download</button>');
+        el.querySelector('[data-f="save"]').addEventListener('click', function (e) {
+            var b = e.currentTarget;
+            b.disabled = true;
+            post('backup', { ap: id }).then(function (r) {
+                var raw, a, url;
+                b.disabled = false;
+                if (!r || !r.ok) {
+                    return el.say(why(r && r.error));
+                }
+                raw = atob(r.data);
+                url = URL.createObjectURL(new Blob([Uint8Array.from(raw, function (c) { return c.charCodeAt(0); })], { type: 'application/gzip' }));
+                a = document.createElement('a');
+                a.href = url;
+                a.download = 'backup-' + (apName(id).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'access-point') + '-' + new Date().toLocaleDateString('sv') + '.tar.gz';
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+                lastBackup(id, Date.now());
+                el.done();
+                S.note = { html: 'The backup of <b>' + esc(apName(id)) + '</b> is with your downloads.' };
+                draw();
+            });
+        });
+    }
+
     /* what can be done with an access point from here */
     function controls(a) {
         var c = S.cfg && S.cfg[a.id] && S.cfg[a.id].ok, id = esc(a.id), no = S.job ? ' disabled' : '', y = a.sys || {}, more = a.api >= 4 && a.ok && a.manage;
@@ -749,7 +945,7 @@
         }
         return '<div class="uwf-acts">' + (c ? act('data-uwf-radios="' + id + '"' + no, 'fa-sliders', 'Radios', 'Channel, width, power, country and a search for a quiet channel') : '') +
             (more ? act('data-uwf-ask="wifi:' + id + '"' + no, 'fa-wifi', 'Restart Wi-Fi', 'Only the Wi-Fi; cables stay connected') + (y.lights === null || y.lights === undefined ? '' : act('data-uwf-tool="find" data-ap="' + id + '"' + (S.blink[a.id] > Date.now() ? ' disabled' : ''), 'fa-location-crosshairs', S.blink[a.id] > Date.now() ? 'Blinking…' : 'Find it', 'Its lights blink for 20 seconds') + act('data-uwf-tool="' + (y.lights ? 'dark' : 'lights') + '" data-ap="' + id + '"', y.lights ? 'fa-moon' : 'fa-lightbulb', y.lights ? 'Lights off' : 'Lights on', y.lights ? 'For the bedroom: all its lights go off and stay off' : 'Its lights show again what it does')) +
-                act('data-uwf-log="' + id + '"', 'fa-file-lines', 'Log', 'What the access point itself wrote down last') : '') +
+                act('data-uwf-log="' + id + '"', 'fa-file-lines', 'Log', 'What the access point itself wrote down last') + (a.api >= 6 ? act('data-uwf-backup="' + id + '"', 'fa-download', 'Backup', 'All its settings in one file') : '') : '') +
             (c ? act('data-uwf-ask="reboot:' + id + '"' + no, 'fa-power-off', 'Restart', 'The whole access point') : '') + page + '</div>';
     }
 
@@ -852,7 +1048,7 @@
         var cable = Object.keys(S.st.cable || {}).filter(function (m) { return S.st.cable[m].ap === a.id; });
         var here = devices().filter(function (m) { return S.st.wifi[m].ap === a.id; }), most = aps().length === 1 ? 24 : 8;
         return '<li class="utm-card uwf-ap" data-uwf-ap="' + esc(a.id) + '"><div class="uwf-ap-in"><div class="uwf-ap-about"><div class="uwf-net-head"><span class="uwf-ico"><i class="fa fa-tower-broadcast"></i></span><span class="uwf-net-name"><b>' + esc(a.name) + '</b><small>' + about(a) + '</small></span>' +
-            (a.ok ? chip('Online', 'is-ok') : chip('Not answering', 'is-crit')) + '</div>' + (a.ok ? health(a) + ports(a) : '<p class="uwf-err">' + esc(cap(a.error || 'it has not answered yet')) + '</p>') + controls(a) + '</div>' +
+            (a.ok ? chip('Online', 'is-ok') : chip('Not answering', 'is-crit')) + '</div>' + (a.ok ? health(a) + ports(a) + software(a) : '<p class="uwf-err">' + esc(cap(a.error || 'it has not answered yet')) + '</p>') + controls(a) + '</div>' +
             (a.ok ? '<ul class="uwf-radios">' + radioRows(a) + '</ul>' : '') + '</div>' +
             (a.ok && here.length ? '<div class="uwf-on"><h4>On its Wi-Fi</h4>' + people(here, most) + (here.length > most ? '<button type="button" class="btn btn-link btn-sm" data-uwf-ap-devices="' + esc(a.id) + '">All ' + esc(here.length) + ' devices</button>' : '') + '</div>' : '') +
             (a.ok && cable.length ? '<div class="uwf-on"><h4>Plugged into it</h4><ul class="uwf-who">' + cable.slice(0, most).map(function (m) {
@@ -974,7 +1170,7 @@
             moved: ['fa-person-walking', who + 'moved from <b>' + esc(apName(e[4])) + '</b> to ' + ap], band: ['fa-arrows-up-down', who + 'went from ' + esc(e[4]) + ' to ' + esc(e[5]) + ' GHz'],
             'ap-off': ['fa-triangle-exclamation is-crit', ap + ' stopped answering'], 'ap-on': ['fa-check is-ok', ap + ' is back'], changed: ['fa-pen', 'Wi-Fi settings changed on ' + ap],
             undone: ['fa-rotate-left is-crit', 'A change on ' + ap + ' did not work and was undone'], 'times-on': ['fa-clock is-ok', '<b>' + esc(e[4]) + '</b> switched on at ' + ap + ', as planned'],
-            'times-off': ['fa-clock', '<b>' + esc(e[4]) + '</b> switched off at ' + ap + ', as planned'], 'times-failed': ['fa-triangle-exclamation is-crit', '<b>' + esc(e[4]) + '</b> could not be switched as planned at ' + ap], restart: ['fa-power-off', e[4] === 'wifi' ? 'The Wi-Fi of ' + ap + ' was restarted from here' : ap + ' was restarted from here']
+            'times-off': ['fa-clock', '<b>' + esc(e[4]) + '</b> switched off at ' + ap + ', as planned'], 'times-failed': ['fa-triangle-exclamation is-crit', '<b>' + esc(e[4]) + '</b> could not be switched as planned at ' + ap], backup: ['fa-download', 'A backup of ' + ap + ' was downloaded'], update: ['fa-circle-up', 'UniWRT ' + esc(e[4]) + ' was started on ' + ap], restart: ['fa-power-off', e[4] === 'wifi' ? 'The Wi-Fi of ' + ap + ' was restarted from here' : ap + ' was restarted from here']
         }[kind];
         var t = new Date(e[0] * 1000), day = t.toDateString() === new Date().toDateString() ? '' : t.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + ' ';
         return text ? '<li><i class="fa fa-fw ' + text[0] + '"></i><span>' + text[1] + '</span><time>' + esc(day + t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) + '</time></li>' : '';
@@ -1785,6 +1981,14 @@
             tool(b.getAttribute('data-ap'), v, b);
         } else if ((v = at('log'))) {
             showLog(v);
+        } else if ((v = at('backup'))) {
+            askBackup(v);
+        } else if ((v = at('update'))) {
+            askUpdate(v);
+        } else if ((v = at('firmware'))) {
+            tellFirmware(v);
+        } else if ((v = at('look'))) {
+            lookAgain(v);
         } else if ((v = at('rewifi'))) {
             S.ask = '';
             tool(v, 'wifi', b);

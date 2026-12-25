@@ -286,6 +286,19 @@
 .uwf-ports li b { color: var(--utm-text-2); }
 .uwf-ports li.is-up .fa { color: var(--utm-ok); }
 .uwf-ports li.is-slow .fa { color: var(--utm-warn-text); }
+.uwf-soft h4 { margin: 0 0 4px; color: var(--utm-text-3); font-size: 12px; font-weight: 600; }
+.uwf-soft ul { margin: 0; padding: 0; list-style: none; }
+.uwf-soft li { display: flex; align-items: center; gap: 10px; min-height: 34px; border-top: 1px solid var(--utm-line-2); font-size: 13px; }
+.uwf-soft li:first-child { border-top: 0; }
+.uwf-soft li b { flex: 0 0 76px; color: var(--utm-heading); }
+.uwf-soft li span { flex: 1 1 auto; min-width: 0; color: var(--utm-text-2); overflow-wrap: anywhere; }
+.uwf-soft li span .fa { margin: 0 4px; color: var(--utm-text-3); font-size: 11px; }
+.uwf-soft li small { color: var(--utm-text-3); }
+.uwf-soft li.is-new span { color: var(--utm-heading); font-weight: 600; }
+.uwf-soft .uwf-meta { margin: 2px 0 0; }
+.uwf-soft .uwf-meta .btn-link { padding: 0; font-size: inherit; vertical-align: baseline; }
+.uwf-new { margin: 0 0 12px; padding-left: 20px; }
+.uwf-new li { margin-bottom: 6px; }
 .uwf-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
 .uwf-acts .btn { flex: 0 1 auto; }
 .uwf-acts .fa { margin-right: 3px; color: var(--utm-text-3); }

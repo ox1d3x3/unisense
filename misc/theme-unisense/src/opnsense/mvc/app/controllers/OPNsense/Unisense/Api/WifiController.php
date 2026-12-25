@@ -143,6 +143,24 @@ class WifiController extends ApiControllerBase
         return $this->request->isPost() ? $this->runJson('unisense wifi tool', [$this->word('ap'), $this->word('do')]) : self::POST_REQUIRED;
     }
 
+    /** GET: new versions of UniWRT and OpenWrt, as far as the access points know */
+    public function updatesAction()
+    {
+        return $this->runJson('unisense wifi updates');
+    }
+
+    /** POST {ap, do}: status, check (look again), start (install the new UniWRT) */
+    public function updateAction()
+    {
+        return $this->request->isPost() ? $this->runJson('unisense wifi update', [$this->word('ap'), $this->word('do')]) : self::POST_REQUIRED;
+    }
+
+    /** POST {ap}: its settings in one file (with Wi-Fi passwords), handed on and not kept here */
+    public function backupAction()
+    {
+        return $this->request->isPost() ? $this->runJson('unisense wifi backup', [$this->word('ap')], 90) : self::POST_REQUIRED;
+    }
+
     /** POST {mac}: disconnects a device once */
     public function kickAction()
     {

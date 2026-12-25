@@ -35,6 +35,14 @@ or email.
 Plugin Changelog
 ================
 
+1.50.0
+
+* Wi-Fi: download the settings of an access point as one file. It has the
+  Wi-Fi passwords, but not the access point's own password and keys.
+* Wi-Fi: see what software each access point runs and what is new. UniWRT
+  updates with one press; for OpenWrt itself you are told, and how. Both need
+  UniWRT 2.7.
+
 1.49.0
 
 * Wi-Fi: a smart-home Wi-Fi in one tap (needs UniWRT 2.6). TVs, plugs and

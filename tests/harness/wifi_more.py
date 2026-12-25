@@ -5,7 +5,9 @@
 Usage: wifi_more.py --core /path/to/core      (after render.py for that core)
 """
 import argparse
+import re
 import sys
+import tarfile
 import time
 
 from playwright.sync_api import sync_playwright
@@ -35,6 +37,7 @@ def main():
         pg.on('pageerror', lambda e: errs.append('pageerror: %s' % e))
         pg.goto(f'http://127.0.0.1:{a.port}/pages/wifi.html')
         pg.wait_for_selector('[data-uwf="new"]', timeout=20000)
+        care(pg, R, out)
         smart_home(pg, R, out)
         check(not errs, 'no script errors', errs)
         b.close()
@@ -67,6 +70,61 @@ def fresh(pg, *aps):
         x.sessions.clear()
     time.sleep(8.5)
     pg.click('[data-uwf="refresh"]')
+
+
+def care(pg, R, out):
+    print('backup and updates')
+    up, garage = R['a'], R['b']
+    U = '.uwf-mini:has-text("Upstairs AP") '
+    check(until(lambda: pg.locator(U + '.uwf-soft').count() == 1, 15) and 'up to date' in pg.inner_text(U + '.uwf-soft') and 'Looked 2 h' in pg.inner_text(U + '.uwf-soft'), 'the software of an access point, and when it last looked', pg.inner_text(U))
+    pg.click(U + '[data-uwf-backup]')
+    pg.wait_for_selector('.uwf-modal [data-f="save"]')
+    pg.wait_for_timeout(450)
+    check('Wi-Fi passwords in it' in pg.inner_text('.uwf-modal') and 'keeps no copy' in pg.inner_text('.uwf-modal'), 'a backup: says what is in it')
+    pg.screenshot(path=str(out / 'wifi-backup.png'))
+    with pg.expect_download() as got:
+        pg.click('.uwf-modal [data-f="save"]')
+    f = got.value
+    names = tarfile.open(f.path()).getnames()
+    check(re.match(r'^backup-Upstairs-AP-\d{4}-\d\d-\d\d\.tar\.gz$', f.suggested_filename) and 'etc/config/wireless' in names, 'one file, with its name and the day', (f.suggested_filename, names))
+    pg.wait_for_timeout(700)
+    done(pg)
+    up.news.update(latest='2.8.0', fw='25.12.8')
+    pg.click(U + '[data-uwf-look]')
+    check(until(lambda: 'Looking' in pg.inner_text(U + '.uwf-soft'), 5) and until(lambda: '2.8.0' in pg.inner_text(U + '.uwf-soft') and 'just now' in pg.inner_text(U + '.uwf-soft'), 12), 'Look again finds a new one', pg.inner_text(U + '.uwf-soft'))
+    check('UniWRT 2.8.0 is out' in pg.inner_text('.uwf-check-up') and 'OpenWrt 25.12.8 is out' in pg.inner_text('.uwf-check-up'), 'and it is among the tips', pg.inner_text('.uwf-check-up'))
+    pg.screenshot(path=str(out / 'wifi-updates.png'))
+    pg.click(U + '[data-uwf-update]')
+    pg.wait_for_selector('.uwf-modal [data-f="save"]')
+    pg.wait_for_timeout(450)
+    check('Something <b>good</b>' in pg.inner_text('.uwf-modal'), 'what is new, as plain text')
+    pg.click('.uwf-modal [data-f="save"]')
+    check(until(lambda: 'Installing' in pg.inner_text(U + '.uwf-soft'), 8), 'it says what it does')
+    check('has UniWRT 2.8.0 now' in done(pg) and until(lambda: 'up to date' in pg.inner_text(U + '.uwf-soft li:first-child'), 10), 'then the new version')
+    pg.click(U + '[data-uwf-firmware]')
+    pg.wait_for_selector('.uwf-modal .uwf-new')
+    pg.wait_for_timeout(450)
+    text = pg.inner_text('.uwf-modal')
+    check('Make a backup' in text and 'Attended Sysupgrade' in text and 'does not install this itself' in text and pg.locator('.uwf-modal a[href^="https://127.0.0.1"]').count() == 1, 'OpenWrt: how, on its own page', text)
+    pg.click('.uwf-modal [data-f="backup"]')
+    check(until(lambda: 'Backup of Upstairs AP' in ' '.join(pg.locator('.uwf-modal h4').all_inner_texts()), 5), 'with a backup first')
+    pg.wait_for_timeout(500)
+    pg.click('.uwf-modal .modal-footer [data-dismiss="modal"]')
+    pg.wait_for_timeout(600)
+    garage.news.update(latest='2.8.0', block=[{'id': 'flash', 'a': '900', 'b': '20'}])
+    pg.click('[data-uwf="refresh"]')
+    G = '.uwf-mini:has-text("Garage") '
+    check(until(lambda: 'not enough storage' in pg.inner_text(G + '.uwf-soft'), 12) and pg.locator(G + '[data-uwf-update]').count() == 0, 'one that has to wait: why, and no button', pg.inner_text(G + '.uwf-soft'))
+    garage.news.update(block=[], ends='failed', line='Download failed: no answer. Nothing was changed.', takes=1)
+    pg.click('[data-uwf="refresh"]')
+    pg.wait_for_selector(G + '[data-uwf-update]')
+    pg.click(G + '[data-uwf-update]')
+    pg.wait_for_selector('.uwf-modal [data-f="save"]')
+    pg.wait_for_timeout(450)
+    pg.click('.uwf-modal [data-f="save"]')
+    check('Nothing was changed' in done(pg), 'one that did not work: says so, in its own words')
+    garage.news.update(latest='', going=0)
+    garage.going = 0
 
 
 def smart_home(pg, R, out):
@@ -149,7 +207,7 @@ def smart_home(pg, R, out):
     up.api, up.uniwrt, garage.api, garage.uniwrt = 4, '2.5.0', 4, '2.5.0'
     fresh(pg, up, garage)
     check(until(lambda: pg.locator('[data-uwf="home"]:disabled').count() == 1 and 'Update UniWRT to 2.6' in pg.inner_text('[data-uwf="home"]'), 12), 'an older UniWRT: says what to update')
-    up.api, up.uniwrt, garage.api, garage.uniwrt = 5, '2.6.0', 5, '2.6.0'
+    up.api, up.uniwrt, garage.api, garage.uniwrt = 6, '2.7.0', 6, '2.7.0'
     fresh(pg, up, garage)
 
 

@@ -29,14 +29,16 @@ def net(id, radio, ssid, security='mixed', key='correct horse 1', on=True, hidde
 
 
 class FakeAP:
-    def __init__(self, host, radios, nets, stations=(), mac='02:aa:00:00:00:01', manage=True, uniwrt='2.6.0', wired=None):
+    def __init__(self, host, radios, nets, stations=(), mac='02:aa:00:00:00:01', manage=True, uniwrt='2.7.0', wired=None):
         self.host, self.radios, self.nets, self.stations, self.mac = host, radios, nets, [list(s) for s in stations], mac
-        self.manage, self.uniwrt, self.wired, self.api = manage, uniwrt, wired, 5
+        self.manage, self.uniwrt, self.wired, self.api = manage, uniwrt, wired, 6
         self.lights, self.tools = True, []
         self.sockets = [['lan2', True, 1000], ['lan3', False, 0], ['lan4', True, 100], ['wan', True, 1000]]
         self.guest = None                       # its guest network: {dns, rate, at (when it stands), error}
         self.leases, self.gen, self.guest_takes = [], {}, 1.0
         self.home = None                        # its smart-home rules: {inet, who, macs, error, at}
+        self.news = {'latest': '', 'block': [], 'fw': '', 'kind': 'service', 'fwblock': [], 'line': '', 'ends': 'done', 'takes': 4}      # what its updater knows
+        self.going, self.looked, self.looks = 0, int(time.time()) - 7200, 0
         self.key = secrets.token_hex(24)
         self.sessions, self.calls, self.bans, self.seen, self.scan = {}, [], [], [], []
         self.undo = self.undone = None          # (token, what it was)
@@ -249,6 +251,35 @@ class FakeAP:
 
     def do_reboot(self, a):
         return {'v': 1, 'ok': True}
+
+    def do_backup(self, a):
+        import base64
+        import io
+        import tarfile
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode='w:gz') as t:
+            for name, text in (('etc/config/wireless', json.dumps(self.nets)), ('etc/config/network', secrets.token_hex(400))):
+                f = tarfile.TarInfo(name)
+                f.size = len(text.encode())
+                t.addfile(f, io.BytesIO(text.encode()))
+        return {'v': 1, 'ok': True, 'files': 2, 'data': base64.b64encode(out.getvalue()).decode()}
+
+    def do_update(self, a):
+        n, now = self.news, time.time()
+        if a['what'] == 'check':
+            self.looked, self.looks = int(now), now + 2
+        if a['what'] == 'start' and n['latest'] and not n['block']:
+            self.going, self.was = now, self.uniwrt
+        run = None
+        if self.going:
+            done = now - self.going > n['takes']
+            if done and n['ends'] == 'done':
+                self.uniwrt = n['latest']
+            run = {'state': n['ends'] if done else 'running', 'step': 'install', 'from': self.was, 'to': n['latest'], 'line': n['line']}
+        newer = bool(n['latest']) and n['latest'] != self.uniwrt
+        return {'v': 1, 'ok': True, 'state': {'version': self.uniwrt, 'latest': n['latest'] or self.uniwrt, 'update': newer, 'type': 'standalone', 'edition': 'standard', 'pm': 'apk', 'release': '25.12.7', 'checked': self.looked,
+                'checking': now < self.looks, 'error': '', 'block': n['block'] if newer else [], 'notes': ['Something <b>good</b>'] if newer else [], 'cron': True,
+                'fw': {'version': '25.12.7', 'latest': n['fw'], 'kind': n['kind'] if n['fw'] else '', 'asu': True, 'error': '', 'block': n['fwblock']}, **({'run': run} if run else {})}}
 
     def do_tool(self, a):
         self.tools.append(a['what'])

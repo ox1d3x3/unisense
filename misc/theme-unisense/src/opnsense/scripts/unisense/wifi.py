@@ -15,6 +15,9 @@
     wifi.py kick <mac>              disconnects a device once, so that it connects again
     wifi.py scan <uuid> <radio>     other networks nearby, and the channels with the least of them
     wifi.py reboot <uuid>
+    wifi.py updates                 what the access points know about new versions of UniWRT and OpenWrt
+    wifi.py update <uuid> <what>    check: look again; start: let UniWRT's own updater install the new UniWRT
+    wifi.py backup <uuid>           its settings in one file, straight to the page: nothing of it is kept here
 
     A change is sent to each access point in one piece. The access point undoes it by itself after 90
     seconds (longer where 5 GHz has to listen for radar first), unless this job has seen every
@@ -572,6 +575,49 @@ def cmd_tool(uuid, what):
     return {'ok': True}
 
 
+def versions(d):
+    """what UniWRT's updater said, as the page needs it. fw: OpenWrt itself, which is only told, never installed from here"""
+    s = d.get('state') if isinstance(d.get('state'), dict) else {}
+    fw, go = (s.get(k) if isinstance(s.get(k), dict) else {} for k in ('fw', 'run'))
+
+    def why(v):
+        return [[ap.text(b.get('id'), 20), ap.text(b.get('a'), 80), ap.text(b.get('b'), 80)] for b in rows(v)[:8]]
+    return {'version': ap.text(s.get('version'), 20), 'latest': ap.text(s.get('latest'), 20), 'update': s.get('update') is True, 'block': why(s.get('block')),
+            'notes': [ap.text(n, 200) for n in (s.get('notes') if isinstance(s.get('notes'), list) else [])[:8] if isinstance(n, str)],
+            'checked': int(ap.num(s.get('checked'))), 'checking': s.get('checking') is True, 'error': ap.text(s.get('error'), 200),
+            'fw': {'version': ap.text(fw.get('version'), 30), 'latest': ap.text(fw.get('latest'), 30), 'kind': ap.text(fw.get('kind'), 10), 'page': fw.get('asu') is True, 'block': why(fw.get('block'))},
+            'run': {k: ap.text(go.get(k), 300) for k in ('state', 'step', 'from', 'to', 'line')} if go else None}
+
+
+def cmd_updates():
+    ids = [a['id'] for a in ap.run()['aps'] if a['ok'] and a['manage'] and a['api'] >= 6]
+
+    def one(uuid):
+        try:
+            return versions(ask(client(uuid), 'update', {'what': 'status'}, timeout=10))
+        except IOError:
+            return None                         # without UniWRT there is no updater
+    return {'ok': True, 'aps': {i: v for i, v in side_by_side(one, ids, READ_FOR).items() if v}}
+
+
+def cmd_update(uuid, what):
+    d = versions(ask(client(uuid), 'update', {'what': what}, timeout=15))
+    if what == 'start' and d['run'] and d['run']['state'] == 'running':
+        import wifilog
+        wifilog.event('update', ap=uuid, a=d['run']['to'])
+    return dict(d, ok=True)
+
+
+def cmd_backup(uuid):
+    d = ask(client(uuid), 'backup', timeout=30)
+    data = d.get('data')
+    if not isinstance(data, str) or not re.match(r'^[A-Za-z0-9+/]{100,1000000}={0,2}$', data):
+        raise IOError(ap.ODD)
+    import wifilog
+    wifilog.event('backup', ap=uuid)
+    return {'ok': True, 'files': int(ap.num(d.get('files'))), 'data': data}
+
+
 def signed(v):
     v = int(ap.num(v, -200))                    # sent as an unsigned number
     return v - (1 << 32) if v > 1 << 31 else v
@@ -634,14 +680,15 @@ def cmd_scan(uuid, name):
 
 COMMANDS = {'status': (cmd_status, ()), 'get': (cmd_get, ()), 'apply': (cmd_apply, (FROM_PAGE,)), 'check': (cmd_check, ()), 'job': (cmd_job, ()),
             'key': (cmd_key, (ap.UUID, NAME)), 'kick': (cmd_kick, (re.compile(r'^[0-9a-fA-F:]{17}$'),)), 'why': (cmd_why, (re.compile(r'^[0-9a-fA-F:]{17}$'),)), 'scan': (cmd_scan, (ap.UUID, NAME)), 'reboot': (cmd_reboot, (ap.UUID,)),
-            'tool': (cmd_tool, (ap.UUID, re.compile(r'^(find|dark|lights|wifi|log)$')))}
+            'tool': (cmd_tool, (ap.UUID, re.compile(r'^(find|dark|lights|wifi|log)$'))), 'updates': (cmd_updates, ()), 'update': (cmd_update, (ap.UUID, re.compile(r'^(status|check|start)$'))),
+            'backup': (cmd_backup, (ap.UUID,))}
 
 
 def main(argv):
     fn, want = COMMANDS.get(argv[0] if argv else '', (None, ()))
     args = argv[1:]
     if fn is None or len(args) != len(want) or not all(w.match(a) for w, a in zip(want, args)):
-        res = {'ok': False, 'error': 'usage: wifi.py status | get | apply <file> | check | key <uuid> <network> | why <mac> | kick <mac> | scan <uuid> <radio> | reboot <uuid> | tool <uuid> <what>'}
+        res = {'ok': False, 'error': 'usage: wifi.py status | get | apply <file> | check | key <uuid> <network> | why <mac> | kick <mac> | scan <uuid> <radio> | reboot <uuid> | tool <uuid> <what> | updates | update <uuid> <what> | backup <uuid>'}
     else:
         try:
             res = fn(*args)

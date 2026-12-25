@@ -199,6 +199,34 @@ for rate in (-1, 2000, True, '5', None):
 t('a limit has to be a sensible number', all(b.get('error') == 'nothing to change' for b in bad), bad)
 one.hook = None
 
+print('backup and updates')
+d = run('wifi.py', 'backup', uid(1))
+import base64                                                            # noqa: E402
+import io                                                                # noqa: E402
+import tarfile                                                           # noqa: E402
+tar = tarfile.open(fileobj=io.BytesIO(base64.b64decode(d.get('data', '')))) if d.get('ok') else None
+t('the settings in one file', d.get('ok') and tar and 'etc/config/wireless' in tar.getnames() and SECRET in tar.extractfile('etc/config/wireless').read().decode(), d if not d.get('ok') else '')
+t('nothing of it stays on this firewall, nor in what is said', not [p for p, _, fs in os.walk(TMP) for f in fs if f != 'config.xml' and d['data'][200:260].encode() in open(os.path.join(p, f), 'rb').read()] and not any(d['data'][200:260] in e for e in SAID))
+one.hook = lambda m, a: {'v': 1, 'ok': True, 'data': '<script>'} if m == 'backup' else None
+t('something else than a file is refused', run('wifi.py', 'backup', uid(1)).get('ok') is False)
+one.hook = lambda m, a: {'v': 1, 'error': 'too-big'} if m == 'backup' else None
+t('the access point says why not', run('wifi.py', 'backup', uid(1)).get('error') == 'too-big')
+one.hook = None
+one.news.update(latest='2.8.0', fw='25.12.8', takes=1.5)
+two.api = 5
+fresh()
+d = run('wifi.py', 'updates')['aps']
+t('new versions, only from those that can tell', list(d) == [uid(1)] and d[uid(1)]['update'] is True and d[uid(1)]['latest'] == '2.8.0' and d[uid(1)]['fw'] == {'version': '25.12.7', 'latest': '25.12.8', 'kind': 'service', 'page': True, 'block': []}, d)
+two.api = 6
+t('looks again', run('wifi.py', 'update', uid(1), 'check')['checking'] is True)
+d = run('wifi.py', 'update', uid(1), 'start')
+time.sleep(2)
+e = run('wifi.py', 'update', uid(1), 'status')
+t('an update is started and followed', d['run']['state'] == 'running' and e['run']['state'] == 'done' and e['version'] == '2.8.0' and e['update'] is False, (d, e))
+t('fixed words only', [run('wifi.py', 'update', uid(1), w).get('ok') for w in ('start;x', '', 'remove')] == [False] * 3)
+t('odd answers do no harm', wifi.versions({'state': {'block': 5, 'notes': {}, 'fw': [], 'run': 'x', 'version': ['a'], 'checked': 'soon'}})['version'] == '' and wifi.versions({})['run'] is None)
+t('the history has them', {e[1] for e in run('wifilog.py', 'log')['events']} >= {'backup', 'update'})
+
 print('a smart-home network')
 order = []
 one.hook = lambda m, a: order.append((m, a.get('on') if m == 'home' else None)) if m in ('home', 'wifi_set', 'wifi_keep', 'wifi_undo') else None
