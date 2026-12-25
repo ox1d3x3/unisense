@@ -83,7 +83,7 @@
                     clearTimeout(timer);
                 }
                 return v;
-            });
+            }).then(window.UniSenseSettled);
     }
 
     /* POST through jQuery so OPNsense's CSRF header is added */
@@ -963,7 +963,7 @@
                 '<div class="ush-row"><button type="submit" class="btn btn-default btn-sm">Save address</button>' +
                 '<a class="btn btn-default btn-sm" href="http://' + esc(host) + '/" target="_blank" rel="noopener"><i class="fa fa-arrow-up-right-from-square"></i> ' + esc(host) + '</a>' +
                 '<span class="utm-muted upv-bp-status">' + (st.running ? '<i class="fa fa-circle is-ok"></i> running' + (st.https ? ', HTTP and HTTPS' : ', HTTP only') :
-                    (st.ok ? '<i class="fa fa-circle is-off"></i> not running' : '')) + '</span></div></form>' : '') +
+                    (st.ok ? '<i class="fa fa-circle is-off"></i> not running' + (st.taken_by ? ': ' + (st.taken_by === 'lighttpd' ? 'the web GUI of OPNsense' : esc(st.taken_by)) + ' uses this address' : '') : '')) + '</span></div></form>' : '') +
             '<div class="ush-msg" data-upv="bp-msg"></div></div>';
     }
 

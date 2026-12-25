@@ -74,7 +74,7 @@
     function fetchJson(url) {
         return fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } }).then(function (r) {
             return r.ok ? r.json().then(plain).catch(function () { return null; }) : null;
-        }).catch(function () { return null; });
+        }).catch(function () { return null; }).then(window.UniSenseSettled);
     }
 
     function post(url, body) {

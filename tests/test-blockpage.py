@@ -17,6 +17,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 from pathlib import Path
@@ -320,6 +321,48 @@ def run(work):
         d = ctl('restart')
         t('restart when the old one hangs: it is ended', d['running'] and d['pid'] != c['pid'] and answers(), (c, d))
         t('stop: gone, the port is free', ctl('stop')['running'] is False and not answers())
+
+        # as on a real firewall: OPNsense's web GUI (lighttpd) listens on the block page's own address
+        def holder():
+            s = socket.create_server(('127.0.0.1', hp4))
+            (work / 'held').write_text('root lighttpd 4242 7 tcp4 127.0.0.1:%d *:*\nroot sshd 1 3 tcp4 *:22 *:*\n' % hp4)
+            return s
+        (work / 'sockstat').write_text('#!/bin/sh\n[ "$*" = "-4 -l -q -P tcp -p %d,%d" ] || exit 1\ncat %s/held 2>/dev/null; exit 0\n' % (hp4, sp4, work))
+        (work / 'configctl').write_text('#!/bin/sh\necho "$*" >> %s/asked\ntouch %s/let-go\nsleep 1.5\n' % (work, work))
+        for f in ('sockstat', 'configctl'):
+            (work / f).chmod(0o755)
+        vip = '<opnsense><virtualip><vip><interface>lo0</interface><subnet>127.0.0.1</subnet><nobind>%s</nobind></vip></virtualip></opnsense>'
+        env.update(UNISENSE_SOCKSTAT=str(work / 'sockstat'), UNISENSE_CONFIGCTL=str(work / 'configctl'), UNISENSE_CONFIG_XML=str(work / 'vip.xml'))
+        asked = lambda: (work / 'asked').read_text().splitlines() if (work / 'asked').exists() else []
+        (work / 'vip.xml').write_text(vip % '0')
+        s = holder()
+        e = ctl('restart')
+        t('another program on its address: not "running", and it says which', e['running'] is False and e['taken_by'] == 'lighttpd' and e['took'] < 6, e)
+        t('the web GUI is not touched while the address is not reserved (it would take it again)', asked() == [], asked())
+        (work / 'vip.xml').write_text(vip % '1')
+        e = [ctl('restart'), ctl('restart'), ctl('start')]
+        t('reserved, but it never lets go: asked once, not at every start', [x['running'] for x in e] == [False] * 3 and asked() == ['webgui restart 1'], (e, asked()))
+        (bp_dir / 'webgui-asked').unlink()
+        (work / 'asked').unlink()
+        (work / 'let-go').unlink()
+
+        def lets_go():
+            while not (work / 'let-go').exists():
+                time.sleep(0.05)
+            s.close()
+            (work / 'held').unlink()
+        threading.Thread(target=lets_go, daemon=True).start()
+        e = ctl('restart')
+        t('reserved: the web GUI starts again once and lets go, then the block page runs', e['running'] and e['taken_by'] == '' and asked() == ['webgui restart 1'] and answers(), (e, asked()))
+        e = ctl('restart')
+        t('after that it is left alone', e['running'] and asked() == ['webgui restart 1'], (e, asked()))
+        t('and nothing is remembered of it', not (bp_dir / 'webgui-asked').exists())
+        ctl('stop')
+        s = holder()
+        (work / 'held').write_text((work / 'held').read_text().replace('lighttpd', 'nginx'))
+        e = ctl('start')
+        t('any other program is only named', e['running'] is False and e['taken_by'] == 'nginx' and asked() == ['webgui restart 1'], (e, asked()))
+        s.close()
     finally:
         subprocess.run(['pkill', '-9', '-f', 'blockpage.py serve$'], check=False)
 

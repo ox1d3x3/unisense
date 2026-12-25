@@ -484,6 +484,7 @@ def main():
         up.tools.clear()
         m.locator('[data-uwf-tool="find"]').click()
         check(until(lambda: up.tools == ['find'] and 'blink for 20 seconds' in wide.inner_text('.uwf-note')), 'Find it', up.tools)
+        check(m.locator('[data-uwf-tool="find"]').is_disabled() and 'Blinking' in m.locator('[data-uwf-tool="find"]').inner_text(), 'once at a time: the button waits until the lights are done')
         m.locator('[data-uwf-tool="dark"]').click()
         check(until(lambda: up.tools == ['find', 'dark'] and wide.locator('.uwf-mini >> nth=0').locator('[data-uwf-tool="lights"]').count() == 1), 'Lights off, then the button switches them on', up.tools)
         m.locator('[data-uwf-ask^="wifi:"]').click()

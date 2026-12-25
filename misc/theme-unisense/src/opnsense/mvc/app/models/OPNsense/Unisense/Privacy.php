@@ -272,8 +272,12 @@ class Privacy extends BaseModel
             unset($ids['bp-vip']);
             $res['vip'] = true;
         } elseif ($on) {
+            /*
+             * nobind: nothing else may listen on it. A web GUI with chosen "Listen Interfaces" adds
+             * lo0 by itself, took this address too and kept the block page from starting
+             */
             $want = ['mode' => 'ipalias', 'interface' => 'lo0', 'subnet' => $addr, 'subnet_bits' => '32',
-                'descr' => 'UniSense block page'];
+                'nobind' => '1', 'descr' => 'UniSense block page'];
             if ($node === null) {
                 $node = $vip->vip->Add();
                 $ids['bp-vip'] = $node->getAttribute('uuid');

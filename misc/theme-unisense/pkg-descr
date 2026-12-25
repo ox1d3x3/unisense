@@ -35,6 +35,15 @@ or email.
 Plugin Changelog
 ================
 
+1.48.1
+
+* Fixed: the block page did not start where the web GUI listens on chosen
+  interfaces: OPNsense's web GUI had taken its address. The address is reserved
+  now, and the page names any other program that uses it.
+* Shield: a click is not lost any more when new data arrives.
+* Wi-Fi: "Find it" waits until the lights are done before it blinks again.
+* Dev logs: how each Wi-Fi change ended.
+
 1.48.0
 
 * Lobby: Wi-Fi opens with an overview: networks with their devices and speed,

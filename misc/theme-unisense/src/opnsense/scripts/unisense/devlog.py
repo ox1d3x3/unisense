@@ -1098,9 +1098,17 @@ def snapshot():
         if node is not None:
             snap['settings'] = scrub(_xml_dict(node))
         snap['theme'] = (root.findtext('theme') or '').strip()
+        snap['webgui'] = {k: (root.findtext('system/webgui/' + k) or '').strip() for k in ('protocol', 'port', 'interfaces', 'disablehttpredirect')}
         snap['hostname'] = (root.findtext('system/hostname') or '').strip()
     except Exception:  # noqa: BLE001
         pass
+    # who listens on the ports of the web GUI and the block page, and how the block page is
+    snap['listeners'] = [' '.join([f[1], f[5]]) for f in (x.split() for x in _run(
+        [os.environ.get('UNISENSE_SOCKSTAT', '/usr/bin/sockstat'), '-4', '-6', '-l', '-q', '-P', 'tcp', '-p', '80,443']).splitlines()) if len(f) >= 6][:40]
+    try:
+        snap['block_page'] = json.loads(_run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blockpage.py'), 'status'], 15))
+    except ValueError:
+        snap['block_page'] = None
     # the cron model's jobs (UniSense's are there) go to the "nobody" tab; the legacy ones to "root"
     tabs = os.environ.get('UNISENSE_CRON_TABS', '/var/cron/tabs')
     snap['cron'] = []
@@ -1254,6 +1262,8 @@ class Summary:
         self.ex = {}
         self.net = {}
         self.api = {}
+        self.asleep = 0
+        self.wifi = []
         self.fx = {}
 
     def _span(self, t):
@@ -1348,6 +1358,10 @@ class Summary:
             n['max'] = max(n['max'], ms)
             if k == 'net-error':
                 n['bad'] += 1
+        elif k == 'note' and r.get('src') == 'wifi':
+            self.wifi = (self.wifi + [(t, str(r.get('msg') or '')[:200])])[-40:]
+        elif k == 'client' and r.get('type') == 'api' and (r.get('ms') or 0) > 600000:
+            self.asleep += 1                            # no call takes ten minutes: the computer slept while it waited
         elif k == 'client' and r.get('type') == 'api':
             a = self.api.setdefault(str(r.get('url'))[:80], {'n': 0, 'bad': 0, 'none': 0, 'sum': 0.0, 'max': 0.0})
             ms = r.get('ms') or 0
@@ -1392,6 +1406,11 @@ class Summary:
                 for tl in g['trace'].strip().splitlines()[-6:]:
                     w('       | ' + tl)
         w('')
+        if self.wifi:
+            w('== Wi-Fi changes on the access points, and how they ended')
+            for t, said in self.wifi:
+                w('  %s  %s' % (_when(t), said))
+            w('')
         w('== Tool runs (count, average, 95th percentile, slowest, peak memory)')
         for (src, cmd), p in sorted(self.per.items(), key=lambda kv: -max(kv[1]['ms'])):
             ms = p['ms']
@@ -1418,6 +1437,8 @@ class Summary:
             for url, a in sorted(self.api.items(), key=lambda kv: (-kv[1]['bad'], -kv[1]['max']))[:25]:
                 w('  %-60s %5d  %3d failed  %3d no answer  avg %6.0f ms  max %6.0f ms' % (
                     url, a['n'], a['bad'], a.get('none', 0), a['sum'] / a['n'], a['max']))
+        if self.asleep:
+            w('  (%d more were open while the computer slept: not counted)' % self.asleep)
         if self.fx:
             w('')
             w('== Where the time goes (functions, sampled, summed over runs: in the function itself, with what it called)')

@@ -1620,6 +1620,17 @@ def main():
               pg.locator('[data-ush-preset]').count() == 4, 'status card: state, today, four presets')
         check(pg.is_hidden('[data-ush="lists-card"]') and pg.is_visible('[data-ush="alerts-card"]'), 'Overview shows activity, not settings')
         check(pg.locator('.ush-stat').count() == 4, 'four counters')
+        # a refresh must not replace a button while it is pressed: the click would be lost
+        pg.evaluate('''() => {
+            document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, buttons: 1 }));
+            window.__held = [];
+            fetch('/api/unisense/shield/status').then(r => r.json()).then(window.UniSenseSettled).then(() => window.__held.push(1));
+        }''')
+        pg.wait_for_timeout(1500)
+        held = pg.evaluate('window.__held.length')
+        pg.evaluate("document.body.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))")
+        pg.wait_for_timeout(300)
+        check(held == 0 and pg.evaluate('window.__held.length') == 1, 'new data waits while a button is pressed, and comes right after')
         check(pg.is_visible('[data-ush="alerts-card"]') and pg.locator('[data-ush="alerts"] tbody tr').count() == 2, 'device alerts listed')
         # Phase 4: the protection score and the 24-hour timeline
         ring = pg.locator('#ush-top .ush-ring')

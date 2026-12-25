@@ -616,9 +616,28 @@ said = json.dumps(records()[n:], ensure_ascii=False)
 t('(the change went through while recording, and the runs are in the log)', key == {'ok': True, 'key': NEW} and bad['ok'] is False and '"wifi"' in said and 'apply' in said, (key, said[-300:]))
 t('no Wi-Fi password, network name or key in the dev logs', not [x for x in (PSK, NEW, SSID, box.key) if x in said], [x for x in (PSK, NEW, SSID, box.key) if x in said])
 t('(a guest network was made, and its time ended, while recording)', made == [True] and ended == [False], (made, ended))
+t('how each Wi-Fi change ended is there, from the page and by its times', '"msg": "from the page: kept"' in said and '"msg": "by its times: kept"' in said, [x for x in said.splitlines() if '"note"' in x][:4])
+text = dl.summarize([{'t': 1000, 'src': 'wifi', 'cmd': 'job', 'kind': 'note', 'msg': 'from the page: undone (gone)'},
+                     {'t': 1001, 'src': 'browser', 'kind': 'client', 'type': 'api', 'url': '/api/x', 'status': 200, 'ms': 7767382},
+                     {'t': 1002, 'src': 'browser', 'kind': 'client', 'type': 'api', 'url': '/api/y', 'status': 200, 'ms': 2100}])
+t('the summary lists them; hours of a sleeping computer are not a slow call', 'from the page: undone (gone)' in text and '/api/x' not in text and '/api/y' in text and '1 more were open while the computer slept' in text, text)
 t('nor a line of the access point\'s own log', len(got.get('lines') or []) == 10 and 'authenticated' not in said and '"tool"' in said, (got, said[-200:]))
 t('nothing of the guest network or its password either', not [x for x in (GUEST, GKEY) if x in said], [x for x in (GUEST, GKEY) if x in said])
-snap = json.dumps(dl.snapshot(), ensure_ascii=False)
+stat = os.path.join(os.path.dirname(os.environ['UNISENSE_CONFIG_XML']), 'sockstat')
+with open(stat, 'w') as f:
+    f.write('#!/bin/sh\necho "root lighttpd 71 6 tcp4 127.0.0.1:443 *:*"\necho "www python3.13 72 3 tcp4 198.18.0.80:80 *:*"\n')
+os.chmod(stat, 0o755)
+os.environ['UNISENSE_SOCKSTAT'] = stat
+dl.CONFIG, was = os.path.join(os.path.dirname(stat), 'webgui.xml'), dl.CONFIG
+with open(was) as f:
+    text = f.read()
+with open(dl.CONFIG, 'w') as f:
+    f.write(text.replace('</opnsense>', '<system><webgui><protocol>https</protocol><interfaces>lan</interfaces></webgui></system></opnsense>'))
+snap = dl.snapshot()
+dl.CONFIG = was
+t('the snapshot says who listens where, how the web GUI is set, and how the block page is', snap['listeners'] == ['lighttpd 127.0.0.1:443', 'python3.13 198.18.0.80:80'] and
+  snap['webgui'] == {'protocol': 'https', 'port': '', 'interfaces': 'lan', 'disablehttpredirect': ''} and snap['block_page'] and snap['block_page']['ok'] is True, (snap['listeners'], snap.get('webgui'), snap['block_page']))
+snap = json.dumps(snap, ensure_ascii=False)
 t('nor in the snapshot, guests included', not [x for x in (GUEST, GKEY) if x in snap] and not [x for x in (PSK, NEW, SSID, box.key) if x in snap])
 ctl('stop')
 

@@ -133,6 +133,7 @@
 </div>
 </section>
 
+<script src="{{ cache_safe('/ui/js/unisense/press.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/shield.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/privacy.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/profiles.js') }}"></script>

@@ -19,7 +19,7 @@
     }
     var API = '/api/unisense/wifi/';
     var POLL_MS = 30000, JOB_MS = 1500, SLOW_MS = 300000, WEAK = -75, WIDE = 1000, WHO = 6;
-    var S = { st: null, cfg: null, tab: 'networks', log: null, load: null, open: '', cur: '', hist: {}, histAt: {}, asked: {}, wide: false, usage: null, rates: null, hide: hiddenTips(), job: null, jobAt: 0, after: null, why: {}, q: '', failed: false, note: null };
+    var S = { st: null, cfg: null, tab: 'networks', log: null, load: null, open: '', cur: '', hist: {}, histAt: {}, asked: {}, wide: false, usage: null, rates: null, hide: hiddenTips(), job: null, jobAt: 0, after: null, why: {}, blink: {}, q: '', failed: false, note: null };
     var BANDS = ['2.4', '5', '6'], RATE_MS = 5000, MAP = '/api/unisense/networkmap/';
     var DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     var LONG = [[3, '3 hours'], [8, '8 hours'], [24, '1 day'], [72, '3 days'], [168, '1 week'], [0, 'Until I switch it off']];
@@ -727,7 +727,7 @@
             return sure('rewifi', 'Restart its Wi-Fi? Every device drops off for a few seconds' + (c && S.cfg[a.id].radios.some(function (r) { return r.radar && r.on; }) ? ', and 5 GHz stays silent for a minute or more: it is on a radar channel' : '') + '.', 'Restart Wi-Fi');
         }
         return '<div class="uwf-acts">' + (c ? act('data-uwf-radios="' + id + '"' + no, 'fa-sliders', 'Radios', 'Channel, width, power, country and a search for a quiet channel') : '') +
-            (more ? act('data-uwf-ask="wifi:' + id + '"' + no, 'fa-wifi', 'Restart Wi-Fi', 'Only the Wi-Fi; cables stay connected') + (y.lights === null || y.lights === undefined ? '' : act('data-uwf-tool="find" data-ap="' + id + '"', 'fa-location-crosshairs', 'Find it', 'Its lights blink for 20 seconds') + act('data-uwf-tool="' + (y.lights ? 'dark' : 'lights') + '" data-ap="' + id + '"', y.lights ? 'fa-moon' : 'fa-lightbulb', y.lights ? 'Lights off' : 'Lights on', y.lights ? 'For the bedroom: all its lights go off and stay off' : 'Its lights show again what it does')) +
+            (more ? act('data-uwf-ask="wifi:' + id + '"' + no, 'fa-wifi', 'Restart Wi-Fi', 'Only the Wi-Fi; cables stay connected') + (y.lights === null || y.lights === undefined ? '' : act('data-uwf-tool="find" data-ap="' + id + '"' + (S.blink[a.id] > Date.now() ? ' disabled' : ''), 'fa-location-crosshairs', S.blink[a.id] > Date.now() ? 'Blinking…' : 'Find it', 'Its lights blink for 20 seconds') + act('data-uwf-tool="' + (y.lights ? 'dark' : 'lights') + '" data-ap="' + id + '"', y.lights ? 'fa-moon' : 'fa-lightbulb', y.lights ? 'Lights off' : 'Lights on', y.lights ? 'For the bedroom: all its lights go off and stay off' : 'Its lights show again what it does')) +
                 act('data-uwf-log="' + id + '"', 'fa-file-lines', 'Log', 'What the access point itself wrote down last') : '') +
             (c ? act('data-uwf-ask="reboot:' + id + '"' + no, 'fa-power-off', 'Restart', 'The whole access point') : '') + page + '</div>';
     }
@@ -738,6 +738,14 @@
             b.disabled = false;
             S.note = r && r.ok ? { html: { find: 'The lights of <b>' + esc(apName(id)) + '</b> blink for 20 seconds.', dark: 'The lights of <b>' + esc(apName(id)) + '</b> are off now.', lights: 'The lights of <b>' + esc(apName(id)) + '</b> are on again.',
                 wifi: '<b>' + esc(apName(id)) + '</b> restarts its Wi-Fi. Devices come back by themselves.' }[what] } : { bad: true, html: esc(why(r && r.error)) };
+            if (r && r.ok && what === 'find') {         // once at a time: the end of one would cut the next one short
+                var said = S.note;
+                S.blink[id] = Date.now() + 21000;
+                setTimeout(function () {
+                    S.note = S.note === said ? null : S.note;
+                    draw();
+                }, 21100);
+            }
             if (r && r.ok && (what === 'dark' || what === 'lights')) {
                 aps().filter(function (a) { return a.id === id; }).forEach(function (a) { a.sys.lights = what === 'lights'; });
             }
@@ -965,6 +973,7 @@
 
     /* a button that is replaced while it is pressed loses its click: new data waits until the finger is up */
     function release() {
+        clearTimeout(S.pressed);
         if (S.down) {
             S.down = false;
             if (S.late) {
@@ -973,7 +982,11 @@
         }
     }
 
-    root.addEventListener('pointerdown', function () { S.down = true; });
+    root.addEventListener('pointerdown', function () {
+        S.down = true;
+        clearTimeout(S.pressed);
+        S.pressed = setTimeout(release, 5000);  // some lists and menus of the system swallow the release
+    });
     ['pointerup', 'pointercancel', 'blur'].forEach(function (k) { window.addEventListener(k, release); });
     window.addEventListener('pointermove', function (e) {
         if (S.down && !e.buttons) {             // let go outside the window

@@ -58,7 +58,7 @@
             }).catch(function () { return null; }).then(function (d) {
                 clearTimeout(timer);
                 return d;
-            });
+            }).then(window.UniSenseSettled);
     }
 
     function post(url, body) {

@@ -479,6 +479,10 @@ def cmd_job():
     side_by_side(one, list(d['changes']), 960)
     job['done'] = True
     write_job(job)
+    # for the dev logs: how it ended, and nothing of what it was about
+    import devlog
+    devlog.event('note', msg='%s: %s' % ('by its times' if job.get('by') == 'times' else 'from the page', ', '.join(
+        '%s%s' % (x['state'], ' (%s)' % (x['error'] if re.match(r'^[a-z-]{1,24}$', str(x['error'])) else 'in words') if x['state'] != 'kept' and x.get('error') else '') for x in job['aps'].values())))
     import wifilog
     for uuid, x in job['aps'].items():
         if x['state'] != 'kept' or job.get('by') != 'times':          # that writes its own line when it is done

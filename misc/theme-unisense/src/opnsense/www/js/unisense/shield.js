@@ -130,7 +130,7 @@
                 clearTimeout(timer);
             }
             return v;
-        });
+        }).then(window.UniSenseSettled);
     }
 
     /* POST through jQuery so OPNsense's CSRF header is added */

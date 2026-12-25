@@ -42,11 +42,13 @@ server answers there on ports 80 and 443. It binds as root, then runs as www.
 Settings: /var/db/unisense/blockpage/conf.json, written by the Shield settings.
 """
 import collections
+import errno
 import html
 import json
 import os
 import re
 import secrets
+import select
 import signal
 import socket
 import socketserver
@@ -66,6 +68,9 @@ DIR = os.environ.get('UNISENSE_BLOCKPAGE_DIR', '/var/db/unisense/blockpage')
 CONF = os.path.join(DIR, 'conf.json')
 PIDFILE = os.environ.get('UNISENSE_BLOCKPAGE_PID', '/var/run/unisense-blockpage.pid')
 PGREP = '/bin/pgrep' if os.path.exists('/bin/pgrep') else 'pgrep'
+SOCKSTAT = os.environ.get('UNISENSE_SOCKSTAT', '/usr/bin/sockstat')
+CONFIGCTL = os.environ.get('UNISENSE_CONFIGCTL', '/usr/local/sbin/configctl')
+CONFIG_XML = os.environ.get('UNISENSE_CONFIG_XML', '/conf/config.xml')
 PORTS = tuple(int(x) for x in os.environ.get('UNISENSE_BLOCKPAGE_PORTS', '80,443').split(','))
 OPENSSL = os.environ.get('UNISENSE_OPENSSL', '/usr/bin/openssl')
 PRIVACY_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'privacy.py')
@@ -589,7 +594,17 @@ def serve():
     if not conf.get('enabled') or not conf.get('address'):
         print('the block page is off')
         return 1
-    servers = start_servers(conf, *PORTS, before_serving=drop_privileges)
+    try:
+        servers = start_servers(conf, *PORTS, before_serving=drop_privileges)
+    except OSError as e:
+        if e.errno not in (errno.EADDRINUSE, errno.EADDRNOTAVAIL):
+            raise
+        sys.stderr.write('block page: %s:%s: %s\n' % (conf['address'], '/'.join(map(str, PORTS)), e.strerror))
+        return 1
+    told = os.environ.pop('UNISENSE_READY_FD', '')
+    if told.isdigit():                  # start() waits for this: the addresses are ours
+        os.write(int(told), b'1')
+        os.close(int(told))
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *a: stop.set())
     signal.signal(signal.SIGINT, lambda *a: stop.set())
@@ -634,21 +649,86 @@ def stop():
         pass
 
 
+def taken_by(address):
+    """the program that listens on the block page's own address, if it is another one: its name, or ''"""
+    try:
+        r = subprocess.run([SOCKSTAT, '-4', '-l', '-q', '-P', 'tcp', '-p', ','.join(map(str, PORTS))], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    ours = [str(p) for p in servers_up()]
+    for line in r.stdout.splitlines():
+        f = line.split()                # user, command, pid, fd, protocol, local address, foreign address
+        if len(f) >= 6 and f[2] not in ours and f[5] in ['%s:%d' % (address, p) for p in PORTS]:
+            return re.sub(r'[^A-Za-z0-9._-]', '', f[1])[:32]
+    return ''
+
+
+def reserved(address):
+    """is the address marked in OPNsense as one that no other service may listen on? (Privacy.php does that)"""
+    try:
+        import xml.etree.ElementTree as ET
+        return any((v.findtext('subnet') or '').strip() == address and (v.findtext('nobind') or '').strip() == '1'
+                   for v in ET.parse(CONFIG_XML).getroot().iterfind('virtualip/vip'))
+    except (OSError, ET.ParseError):
+        return False
+
+
+def asked_before(path, address):
+    try:
+        with open(path) as f:
+            return f.read().strip() == address
+    except OSError:
+        return False
+
+
+def launch():
+    """start a server and wait until it holds its addresses. True when it does"""
+    r, w = os.pipe()
+    try:
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), 'serve'], cwd='/', start_new_session=True, pass_fds=[w],
+                         env=dict(os.environ, UNISENSE_READY_FD=str(w)), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.close(w)
+        w = None
+        # its answer, or the end of the pipe when it gave up
+        return bool(select.select([r], [], [], 10)[0]) and os.read(r, 1) == b'1'
+    finally:
+        os.close(r)
+        if w is not None:
+            os.close(w)
+
+
 def start():
     """start it, and wait until it answers (or gave up)"""
     conf = load_conf()
-    if not conf.get('enabled') or not conf.get('address') or running():
+    address = conf.get('address')
+    if not conf.get('enabled') or not address or running():
         return
-    subprocess.Popen([sys.executable, os.path.abspath(__file__), 'serve'], cwd='/', start_new_session=True,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for i in range(40):
-        time.sleep(0.1)
+    asked = os.path.join(DIR, 'webgui-asked')          # the address the web GUI was asked to leave, until the page has run
+    if launch():
         try:
-            socket.create_connection((conf['address'], PORTS[0]), timeout=0.5).close()
-            break
+            os.unlink(asked)
         except OSError:
-            if i > 9 and not running():
+            pass
+        return
+    who = taken_by(address)
+    if who == 'lighttpd' and reserved(address) and not asked_before(asked, address):
+        # OPNsense's web GUI took the address before it was reserved. It lets go of it when it starts again,
+        # which takes it a second or two: what OPNsense itself does after a change of its settings. Once: where
+        # that does not help, it would only interrupt the web GUI again at every start
+        try:
+            with open(asked, 'w') as f:
+                f.write(address)
+        except OSError:
+            return
+        subprocess.run([CONFIGCTL, 'webgui', 'restart', '1'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, check=False)
+        for _ in range(30):
+            if taken_by(address) != 'lighttpd':
                 break
+            time.sleep(0.5)
+        if launch():
+            return
+        who = taken_by(address)
+    sys.stderr.write('the block page did not start: %s\n' % (who + ' listens on its address' if who else 'its address is not there, or in use'))
 
 
 def main(argv):
@@ -666,7 +746,8 @@ def main(argv):
         sys.stderr.write(__doc__)
         return 2
     conf = load_conf()
-    print(json.dumps({'ok': True, 'running': bool(running()), 'pid': running(), 'enabled': bool(conf.get('enabled')),
+    up = running()
+    print(json.dumps({'ok': True, 'running': bool(up), 'pid': up, 'taken_by': '' if up or not conf.get('enabled') or not conf.get('address') else taken_by(conf['address']), 'enabled': bool(conf.get('enabled')),
                       'address': conf.get('address', ''), 'https': bool(conf.get('ca'))}))
     return 0
 
