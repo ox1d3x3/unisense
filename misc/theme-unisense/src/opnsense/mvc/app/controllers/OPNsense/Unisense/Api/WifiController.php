@@ -321,14 +321,14 @@ class WifiController extends ApiControllerBase
         return $this->request->isPost() ? $this->runJson('unisense wifi reboot', [$this->word('ap')]) : self::POST_REQUIRED;
     }
 
-    /** POST {wifi_block, history, ev_wifi}: the ones that are given, as "1" or "0" */
+    /** POST {wifi_block, history, roam, ev_wifi}: the ones that are given, as "1" or "0" */
     public function optionsAction()
     {
         if (!$this->request->isPost()) {
             return self::POST_REQUIRED;
         }
         $set = [];
-        foreach (['wifi_block', 'history', 'ev_wifi'] as $k) {
+        foreach (['wifi_block', 'history', 'roam', 'ev_wifi'] as $k) {
             $v = $this->input($k);
             if ($v !== null) {
                 $set[$k] = in_array($v, ['1', 1, true], true) ? '1' : '0';

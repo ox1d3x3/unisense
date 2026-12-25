@@ -351,6 +351,7 @@ The **overview** shows all of it at once: the networks with who is on them and w
 - **On and off times:** under *Edit*, choose days and hours for a network, or let it end after some hours. Good for a children's network at bedtime, or guests off at night.
 - **Health and controls of the access point** (UniWRT 2.4): processor, memory, storage, temperature and the speed of each network port. Restart only the Wi-Fi, make its lights blink to find it, switch the lights off for the night (OpenWrt 25.12), or read its log.
 - **Speed limits:** for one device (also by cable, from the Network Map) or for everybody on a Wi-Fi together. They count for the Internet only, use OPNsense's own shaper, and nobody else notices them: devices without a limit don't go through it at all.
+- **Roaming help** (UniWRT 2.9): a device that looks for a better signal can ask, and gets a list of your access points with the same Wi-Fi (802.11k, and 802.11v where the access point has it). It decides by itself; nothing is moved. Off until you turn it on.
 - **Night and restart:** switch the lights of an access point off between two times, and let it restart once a week if it needs that. Both are off until you turn them on.
 - **Backup and updates** (UniWRT 2.7): download all settings of an access point as one file, see what is new, and install a new UniWRT with one press. New versions of OpenWrt are only announced, with how to install them on the access point's own page.
 - **Access points:** channel, width and power of each radio, how busy the channel was in the last 24 hours, and a search for the quietest channel. Radar channels are marked, because they can interrupt a match.
@@ -369,7 +370,7 @@ The **overview** shows all of it at once: the networks with who is on them and w
 
 **Times** follow this firewall's clock. A network you switch by hand stays that way until its next switching time. The other networks stay on the air while one switches. Only on a radar channel, where the network is the only one on its radio, does it take about a minute to come on.
 
-**What it needs:** OpenWrt 23.05, 24.10 or 25.12 with UniWRT 2.3 (or the connect script), and HTTPS on the access point. With UniWRT 2.2 everything but the guest Wi-Fi works; health, ports, lights and log need 2.4, the smart-home Wi-Fi 2.6, backup and updates 2.7, changing a network that still allows WPA 2.8. **Where things are kept:** the settings and Wi-Fi passwords stay on the access point; a password is read only when you press *Show* or *Share*, or use a network in a new place. A backup has them too: it goes straight to your browser, and UniSense keeps no copy. The page has a privilege of its own, *Lobby: Wi-Fi*.
+**What it needs:** OpenWrt 23.05, 24.10 or 25.12 with UniWRT 2.3 (or the connect script), and HTTPS on the access point. With UniWRT 2.2 everything but the guest Wi-Fi works; health, ports, lights and log need 2.4, the smart-home Wi-Fi 2.6, backup and updates 2.7, changing a network that still allows WPA 2.8, roaming help 2.9. **Where things are kept:** the settings and Wi-Fi passwords stay on the access point; a password is read only when you press *Show* or *Share*, or use a network in a new place. A backup has them too: it goes straight to your browser, and UniSense keeps no copy. The page has a privilege of its own, *Lobby: Wi-Fi*.
 
 ## Traffic Map
 

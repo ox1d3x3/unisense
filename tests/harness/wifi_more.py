@@ -42,9 +42,12 @@ def main():
         if not a.only:
             care(pg, R, out)
             smart_home(pg, R, out)
-        if a.only != 'limits':
+        if a.only in ('', 'night'):
             night(pg, R, out)
-        limits(pg, out)
+        if a.only in ('', 'roam'):
+            roaming(pg, R, out)
+        if a.only in ('', 'limits'):
+            limits(pg, out)
         check(not errs, 'no script errors', errs)
         b.close()
     httpd.shutdown()
@@ -262,6 +265,33 @@ def night(pg, R, out):
     pg.click(M + '[data-dismiss="modal"] >> nth=0')
     pg.wait_for_selector('.uwf-modal', state='detached')
     up.nets = [x for x in up.nets if x['id'] != 'attic']
+
+
+def roaming(pg, R, out):
+    print('roaming help')
+    up, garage = R['a'], R['b']
+    up.api = garage.api = 7
+    fresh(pg, up, garage)
+    pg.click('[data-uwf-tab="networks"]')
+    if pg.locator('[data-uwf="ideas"]:has-text("All")').count():
+        pg.click('[data-uwf="ideas"]')
+    check(until(lambda: pg.locator('.uwf-check-up li:has-text("could help devices to move")').count() == 1, 10), 'two access points with the same Wi-Fi: a tip')
+    pg.click('.uwf-check-up li:has-text("could help devices to move") .btn')
+    check(not pg.is_checked('[data-uwf-opt="roam"]') and up.near == {}, 'off until he wants it')
+    pg.click('.uwf-roam label')
+    check(until(lambda: len(up.near) and 'knows 2 places on other access points' in pg.inner_text('.uwf-roam'), 25), 'on: each knows the places of the other', (up.near, pg.inner_text('.uwf-roam')))
+    pg.evaluate("document.querySelector('.uwf-roam').scrollIntoView({ block: 'center' })")
+    pg.screenshot(path=str(out / 'wifi-roam.png'))
+    garage.api = 6
+    fresh(pg, garage)
+    from wifirig import run
+    run('accesspoints.py', 'tick')
+    pg.click('[data-uwf="refresh"]')
+    check(until(lambda: 'needs UniWRT 2.9' in pg.inner_text('.uwf-roam'), 10), 'one with an older UniWRT: said', pg.inner_text('.uwf-roam'))
+    garage.api = 7
+    fresh(pg, garage)
+    pg.click('.uwf-roam label')
+    check(until(lambda: up.near == {} and garage.near == {} and pg.locator('.uwf-roams').count() == 0, 15), 'off again: nothing is left', (up.near, garage.near))
 
 
 def limits(pg, out):

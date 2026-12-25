@@ -38,7 +38,7 @@ def start():
                    [[m, s, b, sig, mb * 1000, mb * 900] for m, _, _, s, b, sig, mb in WHO], wired=[['02:cc:00:00:00:01', 'lan2']])
         b = FakeAP('garage', [radio('radio0', '2.4', 11), radio('radio1', '5', 149)], [net('default_radio0', 'radio0', 'Home'), net('default_radio1', 'radio1', 'Home')], [], mac='02:aa:00:00:00:02')
         a.scan = [{'ssid': 'Neighbour', 'channel': 6, 'mhz': 2437, 'signal': -55}, {'ssid': 'NextDoor <b>', 'channel': 1, 'mhz': 2412, 'signal': -78}]
-        R.update(a=a, b=b, opts={'wifi_block': '0', 'history': '1', 'ev_wifi': '1'}, blocked=[], aps=[(UP, 'Upstairs AP', a), (DOWN, 'Garage', b)], calls=[], lost=False, times=[])
+        R.update(a=a, b=b, opts={'roam': '0', 'wifi_block': '0', 'history': '1', 'ev_wifi': '1'}, blocked=[], aps=[(UP, 'Upstairs AP', a), (DOWN, 'Garage', b)], calls=[], lost=False, times=[])
         os.makedirs(TMP + '/profiles')
         with open(TMP + '/ping', 'w') as f:
             f.write('#!/bin/sh\nsleep 1\nprintf "10 packets transmitted, 7 packets received, 30.0%% packet loss\\nround-trip min/avg/max/stddev = 3.1/48.2/190.4/60.1 ms\\n"\n')
@@ -54,9 +54,9 @@ def start():
 def config():
     o = R['opts']
     with open(TMP + '/config.xml', 'w') as f:
-        f.write('<opnsense><OPNsense><unisense><accesspoints><wifi_block>%s</wifi_block><history>%s</history><aps>%s</aps><times>%s</times></accesspoints><networkmap><devices>%s</devices></networkmap>'
+        f.write('<opnsense><OPNsense><unisense><accesspoints><roam>%s</roam><wifi_block>%s</wifi_block><history>%s</history><aps>%s</aps><times>%s</times></accesspoints><networkmap><devices>%s</devices></networkmap>'
                 '<profiles><blocked>%s</blocked><ev_wifi>%s</ev_wifi><ntfy_url>https://ntfy.example/x</ntfy_url></profiles></unisense></OPNsense></opnsense>' % (
-                    o['wifi_block'], o['history'], ''.join(x.xml(u, n) for u, n, x in R['aps']),
+                    o['roam'], o['wifi_block'], o['history'], ''.join(x.xml(u, n) for u, n, x in R['aps']),
                     ''.join('<time>%s</time>' % ''.join('<%s>%s</%s>' % (k, escape(str(v)), k) for k, v in t.items() if v) for t in R['times']),
                     ''.join('<device uuid="%s"><mac>%s</mac><name>%s</name></device>' % (m, m, n) for m, n, *_ in WHO), ','.join(R['blocked']), o['ev_wifi']))
 

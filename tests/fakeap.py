@@ -33,6 +33,7 @@ class FakeAP:
         self.host, self.radios, self.nets, self.stations, self.mac = host, radios, nets, [list(s) for s in stations], mac
         self.manage, self.uniwrt, self.wired, self.api = manage, uniwrt, wired, 6
         self.lights, self.tools = True, []
+        self.steered, self.near = False, {}      # usteer runs there; the lists hostapd has now
         self.care, self.uptime = {}, 93784       # what UniSense keeps for it: dark_from, dark_to, restart_day, restart_at
         self.sockets = [['lan2', True, 1000], ['lan3', False, 0], ['lan4', True, 100], ['wan', True, 1000]]
         self.guest = None                       # its guest network: {dns, rate, at (when it stands), error}
@@ -283,6 +284,20 @@ class FakeAP:
         return {'v': 1, 'ok': True, 'state': {'version': self.uniwrt, 'latest': n['latest'] or self.uniwrt, 'update': newer, 'type': 'standalone', 'edition': 'standard', 'pm': 'apk', 'release': '25.12.7', 'checked': self.looked,
                 'checking': now < self.looks, 'error': '', 'block': n['block'] if newer else [], 'notes': ['Something <b>good</b>'] if newer else [], 'cron': True,
                 'fw': {'version': '25.12.7', 'latest': n['fw'], 'kind': n['kind'] if n['fw'] else '', 'asu': True, 'error': '', 'block': n['fwblock']}, **({'run': run} if run else {})}}
+
+    def do_roam(self, a):
+        if self.api < 7:
+            return {'v': 1, 'error': 'bad'}
+        if self.steered and a['what'] != 'off':
+            return {'v': 1, 'error': 'steered'}
+        own = []
+        for r in self.air():
+            m = '02:aa:00:00:%s:%02x' % (self.mac[-2:], 16 * (self.radios[0]['band'] != r['band']) + int(r['dev'][-1]))
+            own.append([r['dev'], m, r['ssid'], m.replace(':', '') + '8f0000005101%02x' % r['channel'], r['band'] == '5'])
+        if a['what'] == 'own':
+            return {'v': 1, 'ok': True, 'own': own}
+        self.near = {d: a['lists'][d] for d in a['lists']} if a['what'] == 'set' else {}
+        return {'v': 1, 'ok': True, 'n': len(self.near), 'trans': 1}
 
     def do_tool(self, a):
         self.tools.append(a['what'])

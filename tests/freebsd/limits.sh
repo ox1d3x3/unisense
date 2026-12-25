@@ -124,6 +124,24 @@ pfctl -ss | grep -q "192.168.1.10.*5005" && bad "a download that ran before does
 kill %1 %2 2>/dev/null
 is "its download now (20)" "$(down slow 10)" 14 22
 python3 "$TOOL" status; echo
+# a limit in one direction only: the other one has a pipe too (4000 Mbit/s, Limits.php), and has to stay open
+sends() { # the device sends to the Internet
+	jexec inet timeout 90 sh -c "nc -d -l 5006 > /dev/null" &
+	sleep 1
+	a="$(now)"; jexec "$1" timeout 90 sh -c "dd if=/dev/zero bs=1m count=$2 2>/dev/null | nc -N -w 60 198.51.100.10 5006"; wait $!; b="$(now)"
+	echo "$a $b $2" | awk '{ printf "%.1f", $3 * 8.388608 / ($2 - $1) }'
+}
+cp /tmp/dnctl.conf /tmp/dnctl.both
+is "both ways: it sends (4)" "$(sends slow 3)" 2.5 4.6
+sed 's/bw 4Mbit/bw 4000Mbit/' /tmp/dnctl.both > /tmp/dnctl.conf
+python3 "$TOOL" apply; echo
+is "download only: it downloads (20)" "$(down slow 10)" 14 22
+is "download only: it sends as fast as it can" "$(sends slow 400)" 400 99999
+sed 's/bw 20Mbit/bw 4000Mbit/' /tmp/dnctl.both > /tmp/dnctl.conf
+python3 "$TOOL" apply; echo
+is "upload only: it sends (4)" "$(sends slow 3)" 2.5 4.6
+is "upload only: it downloads as fast as it can" "$(down slow 400)" 400 99999       # its answers go through the 4 Mbit/s
+cp /tmp/dnctl.both /tmp/dnctl.conf
 config ""
 python3 "$TOOL" apply; echo
 [ ! -e "$W/plug/unisense.inc" ] && ok "taken away: OPNsense gets no rules from UniSense any more" || bad "the plugin file" "is still there"
