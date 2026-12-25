@@ -30,8 +30,11 @@
     blockpage.py serve        (in the foreground; start runs this in the background)
 
 Blocked names (Privacy) and web visits to known-bad addresses (Shield, 26.1+)
-are answered with a private address on the firewall's loopback; this small
-server answers there on ports 80 and 443. It binds as root, then runs as www.
+are answered with a private address on the firewall's loopback. A web GUI with
+chosen "Listen Interfaces" takes ports 80 and 443 of every loopback address, this
+one too, so this small server has two ports of its own there and the firewall
+forwards the visits to them (26.1+, Privacy.php). On 25.7 it answers on 80 and 443
+itself. It binds as root, then runs as www.
 
 - a page visit gets "Stopped by UniSense Shield", the reason and a Request to
   unblock button; anything else (ad scripts, images) gets an empty answer
@@ -72,6 +75,7 @@ SOCKSTAT = os.environ.get('UNISENSE_SOCKSTAT', '/usr/bin/sockstat')
 CONFIGCTL = os.environ.get('UNISENSE_CONFIGCTL', '/usr/local/sbin/configctl')
 CONFIG_XML = os.environ.get('UNISENSE_CONFIG_XML', '/conf/config.xml')
 PORTS = tuple(int(x) for x in os.environ.get('UNISENSE_BLOCKPAGE_PORTS', '80,443').split(','))
+OWN = tuple(int(x) for x in os.environ.get('UNISENSE_BLOCKPAGE_OWN', '18080,18443').split(','))      # Privacy.php, PAGE_PORTS
 OPENSSL = os.environ.get('UNISENSE_OPENSSL', '/usr/bin/openssl')
 PRIVACY_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'privacy.py')
 HOST_RE = re.compile(r'^(?=.{1,253}$)[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*$')
@@ -589,17 +593,22 @@ def drop_privileges():
     os.setuid(pw.pw_uid)
 
 
+def ports(conf):
+    """never 80 and 443 when it can do without: a web GUI that wants this address too would not start any more"""
+    return OWN if conf.get('forward') else PORTS
+
+
 def serve():
     conf = load_conf()
     if not conf.get('enabled') or not conf.get('address'):
         print('the block page is off')
         return 1
     try:
-        servers = start_servers(conf, *PORTS, before_serving=drop_privileges)
+        servers = start_servers(conf, *ports(conf), before_serving=drop_privileges)
     except OSError as e:
         if e.errno not in (errno.EADDRINUSE, errno.EADDRNOTAVAIL):
             raise
-        sys.stderr.write('block page: %s:%s: %s\n' % (conf['address'], '/'.join(map(str, PORTS)), e.strerror))
+        sys.stderr.write('block page: %s:%s: %s\n' % (conf['address'], '/'.join(map(str, ports(conf))), e.strerror))
         return 1
     told = os.environ.pop('UNISENSE_READY_FD', '')
     if told.isdigit():                  # start() waits for this: the addresses are ours
@@ -649,16 +658,16 @@ def stop():
         pass
 
 
-def taken_by(address):
+def taken_by(address, wanted=PORTS):
     """the program that listens on the block page's own address, if it is another one: its name, or ''"""
     try:
-        r = subprocess.run([SOCKSTAT, '-4', '-l', '-q', '-P', 'tcp', '-p', ','.join(map(str, PORTS))], capture_output=True, text=True, timeout=10)
+        r = subprocess.run([SOCKSTAT, '-4', '-l', '-q', '-P', 'tcp', '-p', ','.join(map(str, wanted))], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return ''
     ours = [str(p) for p in servers_up()]
     for line in r.stdout.splitlines():
         f = line.split()                # user, command, pid, fd, protocol, local address, foreign address
-        if len(f) >= 6 and f[2] not in ours and f[5] in ['%s:%d' % (address, p) for p in PORTS]:
+        if len(f) >= 6 and f[2] not in ours and f[5] in ['%s:%d' % (address, p) for p in wanted]:
             return re.sub(r'[^A-Za-z0-9._-]', '', f[1])[:32]
     return ''
 
@@ -710,8 +719,8 @@ def start():
         except OSError:
             pass
         return
-    who = taken_by(address)
-    if who == 'lighttpd' and reserved(address) and not asked_before(asked, address):
+    who = taken_by(address, ports(conf))
+    if not conf.get('forward') and who == 'lighttpd' and reserved(address) and not asked_before(asked, address):
         # OPNsense's web GUI took the address before it was reserved. It lets go of it when it starts again,
         # which takes it a second or two: what OPNsense itself does after a change of its settings. Once: where
         # that does not help, it would only interrupt the web GUI again at every start
@@ -747,8 +756,8 @@ def main(argv):
         return 2
     conf = load_conf()
     up = running()
-    print(json.dumps({'ok': True, 'running': bool(up), 'pid': up, 'taken_by': '' if up or not conf.get('enabled') or not conf.get('address') else taken_by(conf['address']), 'enabled': bool(conf.get('enabled')),
-                      'address': conf.get('address', ''), 'https': bool(conf.get('ca'))}))
+    print(json.dumps({'ok': True, 'running': bool(up), 'pid': up, 'taken_by': '' if up or not conf.get('enabled') or not conf.get('address') else taken_by(conf['address'], ports(conf)), 'enabled': bool(conf.get('enabled')),
+                      'address': conf.get('address', ''), 'https': bool(conf.get('ca')), 'forward': bool(conf.get('forward'))}))
     return 0
 
 

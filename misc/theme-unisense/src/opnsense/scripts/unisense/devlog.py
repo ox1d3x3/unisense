@@ -1099,12 +1099,15 @@ def snapshot():
             snap['settings'] = scrub(_xml_dict(node))
         snap['theme'] = (root.findtext('theme') or '').strip()
         snap['webgui'] = {k: (root.findtext('system/webgui/' + k) or '').strip() for k in ('protocol', 'port', 'interfaces', 'disablehttpredirect')}
+        # OPNsense only leaves a "nobind" address alone when its configuration has the loopback as an interface
+        snap['loopback'] = {'interface': root.find('interfaces/lo0') is not None, 'nobind': [(v.findtext('nobind') or '').strip() for v in root.iterfind('virtualip/vip')
+                                                                                         if (v.findtext('interface') or '').strip() == 'lo0']}
         snap['hostname'] = (root.findtext('system/hostname') or '').strip()
     except Exception:  # noqa: BLE001
         pass
     # who listens on the ports of the web GUI and the block page, and how the block page is
     snap['listeners'] = [' '.join([f[1], f[5]]) for f in (x.split() for x in _run(
-        [os.environ.get('UNISENSE_SOCKSTAT', '/usr/bin/sockstat'), '-4', '-6', '-l', '-q', '-P', 'tcp', '-p', '80,443']).splitlines()) if len(f) >= 6][:40]
+        [os.environ.get('UNISENSE_SOCKSTAT', '/usr/bin/sockstat'), '-4', '-6', '-l', '-q', '-P', 'tcp', '-p', '80,443,18080,18443']).splitlines()) if len(f) >= 6][:40]
     try:
         snap['block_page'] = json.loads(_run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blockpage.py'), 'status'], 15))
     except ValueError:

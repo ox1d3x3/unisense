@@ -363,6 +363,23 @@ def run(work):
         e = ctl('start')
         t('any other program is only named', e['running'] is False and e['taken_by'] == 'nginx' and asked() == ['webgui restart 1'], (e, asked()))
         s.close()
+        # 26.1+: the firewall forwards the visits to two ports of its own
+        hp5, sp5 = free_port(), free_port()
+        env['UNISENSE_BLOCKPAGE_OWN'] = '%d,%d' % (hp5, sp5)
+        (bp_dir / 'conf.json').write_text(json.dumps({'enabled': True, 'address': '127.0.0.1', 'domain': 'lan.internal', 'ca': False, 'forward': True}))
+        (work / 'asked').write_text('')
+        s = holder()
+        e = ctl('restart')
+        t('with forwards: the web GUI keeps the address, the block page runs beside it, and nothing is restarted', e['running'] and e['taken_by'] == '' and e['forward'] is True and asked() == [] and
+          get(hp5, 'ads.example')[0] == 200, (e, asked()))
+        s.close()
+        try:
+            socket.create_server(('127.0.0.1', hp4)).close()
+            free = True
+        except OSError:
+            free = False
+        t('…and it never holds 80 or 443, which the web GUI may want', free)
+        ctl('stop')
     finally:
         subprocess.run(['pkill', '-9', '-f', 'blockpage.py serve$'], check=False)
 

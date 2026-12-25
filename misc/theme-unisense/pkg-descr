@@ -35,6 +35,12 @@ or email.
 Plugin Changelog
 ================
 
+1.53.1
+
+* The block page runs beside a web GUI with chosen "Listen Interfaces": it
+  has two ports of its own, and the firewall forwards the visits to them
+  (OPNsense 26.1 and later).
+
 1.53.0
 
 * Wi-Fi: help devices find the nearest access point. One that asks gets a

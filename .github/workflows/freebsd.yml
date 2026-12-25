@@ -4,7 +4,7 @@ name: On a real FreeBSD
 on:
   push:
     branches: [main, 'lab/**']
-    paths: ['tests/freebsd/**', '.github/workflows/freebsd.yml', 'misc/theme-unisense/src/etc/**', '**/Limits.*', '**/limits.py', '**/unisense/plugin.inc']
+    paths: ['tests/freebsd/**', '.github/workflows/freebsd.yml', 'misc/theme-unisense/src/etc/**', '**/Limits.*', '**/limits.py', '**/unisense/plugin.inc', '**/blockpage.py']
   workflow_dispatch:
 
 permissions:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   limits:
-    name: Speed limits (FreeBSD ${{ matrix.release }})
+    name: Speed limits, block page (FreeBSD ${{ matrix.release }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -27,4 +27,4 @@ jobs:
           usesh: true
           copyback: false
           prepare: pkg install -y python3
-          run: sh tests/freebsd/limits.sh
+          run: sh tests/freebsd/blockpage.sh && sh tests/freebsd/limits.sh
