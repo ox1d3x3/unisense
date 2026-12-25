@@ -634,7 +634,30 @@ if ($cmd === 'set') {
     $o[] = 'address=' . ($p === null ? '' : (string)$p->address);
     $thr = array_filter(array_keys($ids), function ($k) { return strpos($k, 'bp-thr-') === 0; });
     $o[] = 'thr=' . (class_exists('\OPNsense\Firewall\DNat') ? implode('+', $thr) : 'n/a');
+    $web = [];
+    foreach ($ids as $k => $id) {
+        if (class_exists('\OPNsense\Firewall\DNat') && preg_match('/^bp-(web|thr)-/', $k)) {
+            $n = (new \OPNsense\Firewall\DNat())->getNodeByReference('rule.' . $id);
+            $web[] = substr($k, 3) . ':' . (string)$n->destination->network . ':' . (string)$n->destination->port . '>' . (string)$n->target . ':' . (string)$n->{'local-port'};
+        }
+    }
+    $o[] = 'web=' . (class_exists('\OPNsense\Firewall\DNat') ? implode('+', $web) : 'n/a');
     echo implode(' ', $o), "\n";
+} elseif ($cmd === 'bprdr') {
+    /* OPNsense's own writer, as filter.lib.inc calls it */
+    if (!class_exists('\OPNsense\Firewall\DNat')) {
+        echo "n/a\n";
+        exit(0);
+    }
+    $fw = new \OPNsense\Firewall\Plugin();
+    $map = ['lan' => ['if' => 'em1', 'ifconfig' => ['ipv4' => [['ipaddr' => '192.168.1.1']]]]];
+    $fw->setInterfaceMapping($map);
+    foreach ((new \OPNsense\Firewall\DNat())->rule->sortedBy(['sequence']) as $rule) {
+        if (strpos((string)$rule->descr, 'UniSense: block page') === 0) {
+            $fw->registerForwardRule(600, array_merge($rule->getNodeContent(), ["local-port" => (string)$rule->{"local-port"}]));
+        }
+    }
+    echo $fw->outputNatRules();
 }
 PHP
 pv() { "$PHP" "$S/priv.php" "$@" 2>>"$S/priv.err"; }
@@ -955,7 +978,14 @@ out="$(pv bp)"
 t "address on the loopback, rules to it on 80 and 443, unblock.<domain>, Unbound answers with it" 'printf "%s" "$out" | grep -q "vip=lo0:198.18.0.80/32 reserved" && printf "%s" "$out" | grep -q "bp-http=pass:198.18.0.80:80" && printf "%s" "$out" | grep -q "bp-https=pass:198.18.0.80:443" && printf "%s" "$out" | grep -qE "host=unblock\.[a-z.]+>198.18.0.80" && printf "%s" "$out" | grep -q "address=198.18.0.80"' show
 t "known-bad sites sent to the page on 26.1+, not offered on 25.7" 'printf "%s" "$out" | grep -qE "thr=(n/a|bp-thr-lan-80\+bp-thr-lan-443)( |$)"' show
 t "its settings file, and the CA key for root only (the block page reads it before it runs as www)" 'grep -q "\"enabled\":true" "$S/bp/conf.json" && grep -q "\"ca\":true" "$S/bp/conf.json" && cmp -s "$S/bp/ca.crt" "$S/ca.crt" && [ "$(stat -c %a "$S/bp/ca.key")" = 600 ] && [ "$(stat -c %a "$S/bp")" = 700 ]' show
+pv bprdr | sed -n 's/  */ /g; s/ $//; /^rdr/p' > "$S/rdr" || true
+[ -z "${SHOW_RDR:-}" ] || cat "$S/rdr"
+t "26.1+: visits to it go to ports of its own, written by OPNsense as they were tried on a real FreeBSD" 'if printf "%s" "$out" | grep -q "web=n/a"; then grep -q "\"forward\":false" "$S/bp/conf.json"; else printf "%s" "$out" | grep -qF "web-lan-80:198.18.0.80:80>198.18.0.80:18080" && printf "%s" "$out" | grep -qF "web-lan-443:198.18.0.80:443>198.18.0.80:18443" && grep -q "\"forward\":true" "$S/bp/conf.json" && [ "$(wc -l < "$S/rdr")" = 2 ] && grep "^rdr" tests/freebsd/blockpage.conf | diff - "$S/rdr"; fi' show
 t "second sync changes nothing" '[ "$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")" = unchanged ]'
+# as a firewall that updates from 1.53: known-bad sites still go to port 80 and 443 themselves
+sed -i 's:<local-port>18080</local-port>:<local-port>80</local-port>:; s:<local-port>18443</local-port>:<local-port>443</local-port>:' /conf/config.xml
+out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")" || true
+t "an update moves the older forwards to those ports" '! pv bp | grep -qE ">198.18.0.80:(80|443)([+ ]|$)" && { pv bp | grep -q "web=n/a" || printf "%s" "$out" | grep -q "nat"; }' show
 sed -i 's:<nobind>1</nobind>:<nobind>0</nobind>:' /conf/config.xml
 out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
 t "an address from before 1.48.1 gets reserved at the update, and the block page starts again" 'printf "%s" "$out" | grep -qE "^vip blockpage$" && pv bp | grep -q "vip=lo0:198.18.0.80/32 reserved vips=1" && [ "$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")" = unchanged ]' show
@@ -968,7 +998,7 @@ t "address change: still one address, moved" 'printf "%s" "$out" | grep -q "vip=
 pv set bp_enabled 0 >/dev/null
 "$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
 out="$(pv bp)"
-t "block page off: address, rules, unblock name and redirects gone; Unbound back to 0.0.0.0" 'printf "%s" "$out" | grep -q "vip=none vips=0 bp-http=none bp-https=none host=none address= thr=\(n/a\|\)$" && grep -q "\"enabled\":false" "$S/bp/conf.json"' show
+t "block page off: address, rules, unblock name and redirects gone; Unbound back to 0.0.0.0" 'printf "%s" "$out" | grep -q "vip=none vips=0 bp-http=none bp-https=none host=none address= thr=\(n/a\|\) web=\(n/a\|\)$" && grep -q "\"enabled\":false" "$S/bp/conf.json"' show
 pv set bp_enabled 1 >/dev/null
 "$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
 

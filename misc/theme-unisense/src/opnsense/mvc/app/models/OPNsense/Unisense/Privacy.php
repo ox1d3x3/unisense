@@ -240,6 +240,12 @@ class Privacy extends BaseModel
         }));
     }
 
+    /**
+     * where the block page really listens (blockpage.py, OWN): OPNsense's web GUI may hold 80 and 443 of its address,
+     * so the firewall forwards the visits. Only where port forwards have a model (26.1+)
+     */
+    const PAGE_PORTS = ['80' => '18080', '443' => '18443'];
+
     private $vip = null;
 
     private function vipModel()
@@ -350,7 +356,7 @@ class Privacy extends BaseModel
             }
         }
 
-        /* web visits to known-bad addresses go to the page (26.1+, when Shield's lists are on) */
+        /* visits to its address, and to known-bad ones when Shield's lists are on, go to its own ports (26.1+) */
         if ($nat === null && class_exists('\OPNsense\Firewall\DNat')) {
             $nat = new \OPNsense\Firewall\DNat();
         }
@@ -361,33 +367,36 @@ class Privacy extends BaseModel
             }
             $ports = (string)$this->bp_ca !== '' ? ['80', '443'] : ['80'];
             $want = [];
-            if ($on && $alias) {
-                foreach ($ifs as $if) {
-                    foreach ($ports as $p) {
-                        $want['bp-thr-' . $if . '-' . $p] = [$if, $p];
-                    }
+            foreach ($on ? $ifs : [] as $if) {
+                /* 443 without a CA too: nothing answers there then, instead of the web GUI */
+                foreach (array_keys(self::PAGE_PORTS) as $p) {
+                    $want['bp-web-' . $if . '-' . $p] = [$if, (string)$p, $addr, 'UniSense: block page on ' . $if];
+                }
+                foreach ($alias ? $ports : [] as $p) {
+                    $want['bp-thr-' . $if . '-' . $p] = [$if, $p, 'unisense_threats',
+                        'UniSense Shield: known-bad sites on ' . $if . ' show the block page'];
                 }
             }
             foreach ($ids as $k => $uuid) {
-                if (strpos($k, 'bp-thr-') === 0 && !isset($want[$k])) {
+                if (preg_match('/^bp-(thr|web)-/', $k) && !isset($want[$k])) {
                     $nat->rule->del($uuid);
                     unset($ids[$k]);
                     $res['nat'] = true;
                 }
             }
-            foreach ($want as $k => [$if, $p]) {
+            foreach ($want as $k => [$if, $p, $to, $descr]) {
                 $fields = ['interface' => $if, 'ipprotocol' => 'inet', 'protocol' => 'TCP',
-                    'source' => ['network' => 'any'], 'destination' => ['network' => 'unisense_threats', 'port' => $p],
-                    'target' => $addr, 'local-port' => $p, 'pass' => 'pass',
-                    'descr' => 'UniSense Shield: known-bad sites on ' . $if . ' show the block page'];
+                    'source' => ['network' => 'any'], 'destination' => ['network' => $to, 'port' => $p],
+                    'target' => $addr, 'local-port' => self::PAGE_PORTS[$p], 'pass' => 'pass', 'descr' => $descr];
                 $n = isset($ids[$k]) ? $nat->getNodeByReference('rule.' . $ids[$k]) : null;
                 if ($n === null) {
                     $n = $nat->rule->Add();
                     $ids[$k] = $n->getAttribute('uuid');
                     $n->setNodes($fields);
                     $res['nat'] = true;
-                } elseif ((string)$n->target !== $addr) {
-                    $n->target = $addr;
+                } elseif ((string)$n->target !== $addr || (string)$n->{'local-port'} !== $fields['local-port'] ||
+                    ($to === $addr && (string)$n->destination->network !== $addr)) {
+                    $n->setNodes(['target' => $addr, 'local-port' => $fields['local-port'], 'destination' => $fields['destination']]);
                     $res['nat'] = true;
                 }
             }
@@ -685,7 +694,9 @@ class Privacy extends BaseModel
             }
         }
         $conf = json_encode(['enabled' => $on, 'address' => (string)$this->bp_address,
-            'domain' => self::systemDomain(), 'ca' => $key !== '', 'ca_refid' => $key !== '' ? (string)$this->bp_ca : '']);
+            'domain' => self::systemDomain(), 'ca' => $key !== '', 'ca_refid' => $key !== '' ? (string)$this->bp_ca : '',
+            /* visits are forwarded to its own ports: it needs nothing from the web GUI */
+            'forward' => $on && count(preg_grep('/^bp-web-/', array_keys($this->managedIds()))) > 0]);
         /* the block page names the admin's own blocks as the reason (it cannot read the config) */
         $www = getenv('UNISENSE_BLOCKPAGE_WWW') ?: '/var/db/unisense-blockpage';
         if ($on && is_dir($www)) {
