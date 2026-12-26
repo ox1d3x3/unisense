@@ -88,8 +88,17 @@
     }
 
     /* POST through jQuery so OPNsense's CSRF header is added */
+    var SAVE = { sent: 0, open: 0 };           // changes sent so far, and those not answered yet
+
     function post(url, body) {
-        return new Promise(function (resolve) {
+        var change = 1;
+        SAVE.sent += change;
+        SAVE.open += change;
+        return new Promise(function (ready) {
+            var resolve = function (d) {
+                SAVE.open -= change;
+                ready(d);
+            };
             if (!window.jQuery) {
                 resolve(null);
                 return;
@@ -100,6 +109,27 @@
                 success: function (d) { resolve(d); },
                 error: function () { resolve(null); }
             });
+        });
+    }
+
+    /* An answer that was asked for before a change was saved still has the old state: shown late, it would turn
+       the switch back, and the next press would set the wrong thing. So it is asked for again, after the change. */
+    function settled() {
+        return new Promise(function (resolve) {
+            (function wait() {
+                if (SAVE.open) {
+                    setTimeout(wait, 150);
+                } else {
+                    resolve();
+                }
+            }());
+        });
+    }
+
+    function upToDate(question) {
+        var n = SAVE.sent, was = SAVE.open;
+        return question().then(function (d) {
+            return was || n !== SAVE.sent ? settled().then(function () { return upToDate(question); }) : d;
         });
     }
 
@@ -200,7 +230,8 @@
 
     /* ------------------------------------------------------------ loading */
     function load() {
-        return fetchJson(API + 'get', 30000).then(function (d) {
+        var ask = function () { return fetchJson(API + 'get', 30000); };
+        return upToDate(ask).then(function (d) {
             if (!d || !d.settings) {
                 var b = q('banner');
                 b.hidden = false;

@@ -40,6 +40,7 @@ Plugin Changelog
 * Every chart in one modern style: smooth lines with a read-out instead of
   blocks, on the dashboard cards, in Shield and in Privacy.
 * The dashboard cards always show everything, also after a layout was saved.
+* A switch no longer jumps back when an older answer comes in late.
 
 1.53.2
 

@@ -113,13 +113,43 @@
         }).catch(function () { return null; });
     }
 
+    var SAVE = { sent: 0, open: 0 };           // changes sent so far, and those not answered yet
+
     function post(url, body) {
-        return new Promise(function (resolve) {
+        var change = /^(options|times|care)$|\/block$/.test(url) ? 1 : 0;
+        SAVE.sent += change;
+        SAVE.open += change;
+        return new Promise(function (ready) {
+            var resolve = function (d) {
+                SAVE.open -= change;
+                ready(d);
+            };
             window.jQuery.ajax({
                 url: url.charAt(0) === '/' ? url : API + url, type: 'POST', dataType: 'json', data: JSON.stringify(body || {}),
                 contentType: 'application/json; charset=utf-8', global: false, timeout: 100000,
                 success: function (d) { resolve(plain(d)); }, error: function () { resolve(null); }
             });
+        });
+    }
+
+    /* An answer that was asked for before a change was saved still has the old state: shown late, it would turn
+       the switch back, and the next press would set the wrong thing. So it is asked for again, after the change. */
+    function settled() {
+        return new Promise(function (resolve) {
+            (function wait() {
+                if (SAVE.open) {
+                    setTimeout(wait, 150);
+                } else {
+                    resolve();
+                }
+            }());
+        });
+    }
+
+    function upToDate(question) {
+        var n = SAVE.sent, was = SAVE.open;
+        return question().then(function (d) {
+            return was || n !== SAVE.sent ? settled().then(function () { return upToDate(question); }) : d;
         });
     }
 
@@ -246,7 +276,7 @@
 
     /* ------------------------------------------------------------- loading */
     function load(all) {
-        return get('status').then(function (d) {
+        return upToDate(function () { return get('status'); }).then(function (d) {
             if (!d || !d.ok || !Array.isArray(d.aps)) {
                 S.failed = true;
                 draw();
