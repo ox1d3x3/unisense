@@ -20,6 +20,12 @@
 
 const LIB = 2;              /* the speedgraph.js interface this card needs */
 
+/* the shared chart (js/unisense/chart.js), once for the whole dashboard; without it the card goes on, without the chart */
+const chart = () => {
+    window.UniSenseChartReady = window.UniSenseChartReady || import('/ui/js/unisense/chart.js?v=1.' + Date.now()).catch(() => null);
+    return window.UniSenseChartReady.then(() => window.UniSenseChart || null);
+};
+
 export default class UnisenseInternet extends BaseWidget {
     static get ALL() {
         return ['internet', 'shield', 'system', 'netmap', 'info', 'interfaces', 'gateways', 'services', 'firewall'];
@@ -339,7 +345,9 @@ export default class UnisenseInternet extends BaseWidget {
         const bad = (d.devices || []).reduce((a, x) => a + (x.threat || 0), 0);
         const alerts = d.alerts || 0;
         const hrs = (d.timeline && d.timeline.hours) || [];
-        const max = Math.max(1, ...hrs.map((h) => h.in + h.out));
+        const CH = await chart();
+        const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const end = hrs.length - 1;
         const grade = { excellent: T('excellent', 'Excellent'), good: T('good', 'Good'), fair: T('fair', 'Fair'), risk: T('risk', 'At risk') };
         const r = 15;
         const len = 2 * Math.PI * r;
@@ -356,9 +364,14 @@ export default class UnisenseInternet extends BaseWidget {
             `<a href="/ui/unisense/shield"><b>${this.esc(today.toLocaleString())}</b><small>${this.esc(T('blockedToday', 'blocked today'))}</small></a>` +
             `<a href="/ui/unisense/shield" class="${bad ? 'is-bad' : ''}"><b>${this.esc(bad.toLocaleString())}</b><small>${this.esc(T('knownBad', 'known-bad, 7 d'))}</small></a>` +
             `<a href="/ui/unisense/shield" class="${alerts ? 'is-bad' : ''}"><b>${this.esc(alerts.toLocaleString())}</b><small>${this.esc(T('newAlerts', 'new alerts'))}</small></a></div>` +
-            (hrs.length ? `<div class="usd-sh-hours" role="img" aria-label="${this.esc(T('blocks24', 'Blocks per hour, last 24 hours'))}">` +
-                hrs.map((h) => `<i title="${this.esc(new Date(h.t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ': ' + (h.in + h.out).toLocaleString())}" ` +
-                    `style="height:${Math.max(h.in + h.out ? 8 : 2, Math.round(100 * (h.in + h.out) / max))}%"${h.threat ? ' class="is-bad"' : ''}></i>`).join('') + '</div>' : ''));
+            (CH && hrs.length ? '<div class="usd-sh-hours">' + CH.lines({
+                id: 'usd-' + this.id, sofar: true, label: T('blocks24', 'Blocks per hour, last 24 hours'),
+                series: [{ cls: 'is-1', vals: hrs.map((h) => h.in + h.out), area: true }],
+                dots: (i) => (hrs[i].threat ? [['is-bad', hrs[i].in + hrs[i].out]] : []),
+                tip: (i) => `<b>${this.esc(clock(hrs[i].t))} – ${this.esc(i === end ? T('now', 'now') : clock(hrs[i].t + 3600))}</b>` + CH.row('is-1', (hrs[i].in + hrs[i].out).toLocaleString(), T('blockedWord', 'blocked')) +
+                    (hrs[i].threat ? CH.row('is-bad', hrs[i].threat.toLocaleString(), T('knownBadShort', 'known-bad')) : ''),
+                ticks: hrs.map((h, i) => [i, i === end ? T('now', 'now') : clock(h.t)]).filter((x) => x[0] === end || x[0] % 6 === 0)
+            }) + '</div>' : ''));
     }
 
     async netmapTick(root) {
@@ -418,7 +431,7 @@ export default class UnisenseInternet extends BaseWidget {
     }
 
     getGridOptions() {
-        return { minW: 2, sizeToContent: 6000 };
+        return { minW: 2 };         // no sizeToContent: OPNsense would keep the height of the day the layout was saved, and cut the card there
     }
 
     t(key, fallback) {
@@ -456,8 +469,8 @@ export default class UnisenseInternet extends BaseWidget {
                 <a class="usi-tile" href="/ui/core/dashboard" data-usi="uptime"><small>${T('uptime', 'Uptime')}</small><b>–</b><span></span></a>
             </div>
             <div class="usi-day">
-                <div class="usi-day-head"><small>${T('day', 'Last 24 hours')}</small><span class="usi-day-key"><i class="is-ok"></i>${T('ok', 'OK')}<i class="is-warn"></i>${T('unstable', 'Unstable')}<i class="is-down"></i>${T('downKey', 'Down')}</span></div>
-                <div class="usi-hours" role="list"></div>
+                <div class="usi-day-head"><small>${T('day', 'Last 24 hours')}</small><span class="uch-legend"><span class="is-1"><i></i>${T('down', 'Download')}</span><span class="is-2"><i></i>${T('up', 'Upload')}</span><span class="is-warn"><i></i>${T('unstable', 'Unstable')}</span><span class="is-bad"><i></i>${T('downKey', 'Down')}</span></span></div>
+                <div class="usi-hours"></div>
             </div>
           </section>
           <section class="usd-sec" data-usd-sec="shield">
@@ -710,7 +723,7 @@ export default class UnisenseInternet extends BaseWidget {
         });
         root.find('[data-usd="swap-sub"]').text(st ? `${this.t('swap', 'Swap')} ${pct(su, st)}% · ${gb(su / 1024)} / ${gb(st / 1024)}` : '');
         if (time && time.uptime) {
-            root.find('[data-usd="uptime"]').prop('hidden', false).text(`${this.t('upFor', 'up')} ${time.uptime.replace(/ \d\d:\d\d:\d\d$/, '')}`)
+            root.find('[data-usd="uptime"]').prop('hidden', false).text(`${this.t('upFor', 'up')} ${time.uptime.replace(/,? \d\d:\d\d:\d\d$/, '')}`)
                 .attr('title', time.datetime || '');
         }
         if (time && time.loadavg) {
@@ -1059,8 +1072,11 @@ export default class UnisenseInternet extends BaseWidget {
     }
 
     async onWidgetTick() {
-        this.systemTick();
-        this.extrasTick();
+        // the dashboard fits the card to its content when this is done, so all of it is waited for
+        await Promise.all([this.systemTick(), this.extrasTick(), this.internetTick()]);
+    }
+
+    async internetTick() {
         if (this.sections.indexOf('internet') === -1 && this.sections.indexOf('firewall') === -1) {
             return;
         }
@@ -1140,16 +1156,24 @@ export default class UnisenseInternet extends BaseWidget {
         const sys = d.system || {};
         set('uptime', sys.uptime ? S.fmtDur(sys.uptime) : '–', sys.boot ? `${T('since', 'since')} ${new Date(sys.boot * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : '');
 
-        /* hour by hour: height = data, colour = the worst state in that hour */
+        /* hour by hour: the data as two lines, and below them the worst state of each hour */
         const hours = Array.isArray(day.hours) ? day.hours : [];
-        const top = Math.max(1, ...hours.map((x) => x.rx + x.tx));
-        root.find('.usi-hours').html(hours.map((x) => {
-            const st = x.n ? (x.state === 2 ? 'down' : x.state === 1 || x.loss > 0 ? 'warn' : 'ok') : 'none';
-            const pct = x.n ? Math.max(8, Math.round((x.rx + x.tx) / top * 100)) : 4;
-            const when = new Date(x.t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            const title = x.n ? `${when}: ↓ ${S.fmtBytes(x.rx)} ↑ ${S.fmtBytes(x.tx)}${x.loss ? ` · ${T('max', 'max')} ${x.loss}% ${T('lossShort', 'loss')}` : ''}` : `${when}: ${T('noData', 'no data')}`;
-            return `<span role="listitem" class="usi-hour is-${st}" title="${esc(title)}"><i style="height:${pct}%"></i></span>`;
-        }).join(''));
+        const CH = await chart();
+        const state = (x) => (!x.n ? 'none' : x.state === 2 ? 'bad' : x.state === 1 || x.loss > 0 ? 'warn' : 'ok');
+        const end = hours.length - 1;
+        root.find('.usi-hours').html(CH && hours.length ? CH.lines({
+            id: 'usi-' + this.id, sofar: true, label: `${T('day', 'Last 24 hours')}: ↓ ${S.fmtBytes(day.rx)} ↑ ${S.fmtBytes(day.tx)}`,
+            series: [{ cls: 'is-1', vals: hours.map((x) => (x.n ? x.rx : null)), area: true }, { cls: 'is-2', vals: hours.map((x) => (x.n ? x.tx : null)) }],
+            y: (v) => S.fmtBytes(v).replace('.0 ', ' '),
+            strip: (i) => 'is-' + state(hours[i]),
+            tip: (i) => {
+                const x = hours[i], st = state(x);
+                return `<b>${esc(clock(x.t))} – ${esc(i === end ? T('now', 'now') : clock(x.t + 3600))}</b>` + (x.n ? CH.row('is-1', S.fmtBytes(x.rx), T('down', 'Download')) + CH.row('is-2', S.fmtBytes(x.tx), T('up', 'Upload')) +
+                    (st === 'ok' ? '' : CH.row('is-' + st, st === 'bad' ? T('downKey', 'Down') : T('unstable', 'Unstable'), x.loss ? `${T('max', 'max')} ${x.loss}% ${T('lossShort', 'loss')}` : '')) :
+                    `<span>${esc(T('noData', 'no data'))}</span>`);
+            },
+            ticks: hours.map((x, i) => [i, i === end ? T('now', 'now') : clock(x.t)]).filter((x) => x[0] === end || (x[0] % 6 === 0))
+        }) : '');
 
         /* the firewall */
         const fw = d.firewall || {};

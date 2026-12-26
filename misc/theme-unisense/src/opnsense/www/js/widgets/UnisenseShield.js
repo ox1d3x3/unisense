@@ -9,6 +9,12 @@
  * Four small requests every 30 s; a source that is off or not allowed is left out.
  */
 
+/* the shared chart (js/unisense/chart.js), once for the whole dashboard; without it the card goes on, without the chart */
+const chart = () => {
+    window.UniSenseChartReady = window.UniSenseChartReady || import('/ui/js/unisense/chart.js?v=1.' + Date.now()).catch(() => null);
+    return window.UniSenseChartReady.then(() => window.UniSenseChart || null);
+};
+
 export default class UnisenseShield extends BaseWidget {
     constructor(config) {
         super(config);
@@ -16,7 +22,7 @@ export default class UnisenseShield extends BaseWidget {
     }
 
     getGridOptions() {
-        return { minW: 2, sizeToContent: 720 };
+        return { minW: 2 };         // no sizeToContent: OPNsense would keep the height of the day the layout was saved, and cut the card there
     }
 
     t(key, fallback) {
@@ -164,16 +170,21 @@ export default class UnisenseShield extends BaseWidget {
 
         /* the last seven days */
         const days = (st.stats && Array.isArray(st.stats.days)) ? st.stats.days.slice(-7) : [];
+        const CH = await chart();
         const vals = days.map((d) => sum(d.counts, IN) + sum(d.counts, OUT));
-        const max = Math.max(1, ...vals);
         const wk = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-        root.find('.uss-bars').html(days.map((d, i) => {
+        const names = days.map((d) => {
             const day = new Date(String(d.day) + 'T12:00:00');
-            const name = isNaN(day) ? '' : T('d' + day.getDay(), wk[day.getDay()]);
-            const h = Math.max(4, Math.round(vals[i] / max * 100));
-            return `<span class="uss-bar${i === days.length - 1 ? ' is-today' : ''}" title="${esc(name + ': ' + fmt(vals[i]))}">` +
-                `<i style="height:${h}%"></i><small>${esc(name.slice(0, 1))}</small></span>`;
-        }).join(''));
+            return isNaN(day) ? '' : T('d' + day.getDay(), wk[day.getDay()]);
+        });
+        root.find('.uss-bars').html(CH && days.length ? CH.lines({
+            id: 'uss-' + this.id, sofar: true, label: `${T('week', 'Last 7 days')}: ${vals.map((v, i) => names[i] + ' ' + fmt(v)).join(', ')}`,
+            series: [{ cls: 'is-1', vals: vals, area: true }],
+            dots: (i) => (i === vals.length - 1 ? [['is-1', vals[i]]] : []),
+            tip: (i) => `<b>${esc(names[i])}</b>` + CH.row('is-1', fmt(vals[i]), T('blockedWord', 'blocked')) +
+                `<span>${esc(`${fmt(sum(days[i].counts, IN))} ${T('internet', 'from the Internet')} · ${fmt(sum(days[i].counts, OUT))} ${T('devices', 'your devices')}`)}</span>`,
+            ticks: names.map((n, i) => [i, n])
+        }) : '');
         root.find('.uss-week-total').text(vals.length ? fmt(vals.reduce((a, b) => a + b, 0)) : '');
         root.find('.uss-week').toggle(days.length > 0);
 

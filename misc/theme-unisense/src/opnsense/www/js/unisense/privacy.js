@@ -22,6 +22,7 @@
 
     var API = '/api/unisense/privacy/';
     var POLL_MS = 20000;
+    var CH = window.UniSenseChart;
 
     var T = {};
     Object.keys(root.dataset).forEach(function (k) {
@@ -144,7 +145,7 @@
             '<div data-upv="dash" hidden>' +
             '<div class="utm-stats ush-stats" data-upv="stats"></div>' +
             '<div class="utm-card upv-chart-card"><div class="utm-card-head"><b data-upv="period">' + esc(t('last24', 'last 24 hours')) + '</b>' +
-            '<span class="upv-legend"><i class="is-total"></i>queries<i class="is-blocked"></i>blocked</span></div><div class="upv-chart" data-upv="chart"></div></div>' +
+            '<span class="upv-legend">' + CH.legend([['is-1', 'queries'], ['is-2', 'blocked']]) + '</span></div><div class="upv-chart" data-upv="chart"></div></div>' +
             '<div class="ush-grid"><div class="ush-col">' +
             '<div class="upv-pair">' + card('top-blocked', t('topBlocked', 'Top blocked'), '', '') + card('top-domains', t('topDomains', 'Top domains'), '', '') + '</div>' +
             card('log', t('log', 'Query log'), '', '',
@@ -660,17 +661,20 @@
         setHtml(q('sub'), isExt(d.provider) ? EXT[d.provider] + ' ' + esc(d.version || '') : 'Unbound DNS · updated every ' + (POLL_MS / 1000) + ' s');
         // chart
         var ser = d.series || [];
-        var max = Math.max.apply(null, ser.map(function (x) { return x.total; }).concat([1]));
-        setHtml(q('chart'), ser.length ? '<div class="upv-bars">' + ser.map(function (x) {
-            var h = Math.round(100 * x.total / max);
-            var b = x.total ? Math.round(100 * x.blocked / x.total) : 0;
-            var when = new Date(x.t * 1000);
-            var tm = d.units === 'days' ? when.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) :
-                (days > 1 ? when.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' : '') +
-                when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            return '<span style="height:' + Math.max(2, h) + '%" title="' + esc(tm + ': ' + x.total + ' queries, ' + x.blocked + ' blocked') + '">' +
-                '<i style="height:' + b + '%"></i></span>';
-        }).join('') + '</div>' : '<div class="utm-empty">No queries yet.</div>');
+        var when = function (x) {
+            var at = new Date(x.t * 1000);
+            return d.units === 'days' ? at.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) :
+                (days > 1 ? at.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' : '') + at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        };
+        setHtml(q('chart'), ser.length ? CH.lines({
+            id: 'dns', sofar: true, y: num, label: num(d.total) + ' DNS queries, ' + num(d.blocked) + ' blocked, ' + period,
+            series: [{ cls: 'is-1', vals: ser.map(function (x) { return x.total; }), area: true }, { cls: 'is-2', vals: ser.map(function (x) { return x.blocked; }) }],
+            tip: function (i) { return '<b>' + esc(when(ser[i])) + '</b>' + CH.row('is-1', num(ser[i].total), 'queries') + CH.row('is-2', num(ser[i].blocked), 'blocked'); },
+            ticks: [0, 1, 2, 3, 4].map(function (n) {
+                var i = Math.round(n * (ser.length - 1) / 4);
+                return [i, n === 4 ? 'now' : d.units === 'days' ? new Date(ser[i].t * 1000).toLocaleDateString([], { day: 'numeric', month: 'short' }) : when(ser[i])];
+            }).filter(function (x, i, all) { return !i || x[0] !== all[i - 1][0]; })
+        }) : '<div class="utm-empty">No queries yet.</div>');
         // tops
         setHtml(q('clients'), (d.top_clients || []).length ? '<ul class="upv-list">' + d.top_clients.map(function (c) {
             return '<li>' + devLabel(c) + '<span class="upv-count">' + esc(num(c.count)) + '</span></li>';

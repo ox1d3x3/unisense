@@ -39,26 +39,8 @@
 
 /* ------------------------------------------------------------- chart */
 .upv-chart-card { margin: 0 0 16px; }
-.upv-chart { height: 150px; padding: 12px 16px 14px; }
-.upv-bars { display: flex; align-items: flex-end; gap: 2px; height: 100%; }
-.upv-bars > span {
-  position: relative;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  justify-content: flex-end;
-  min-width: 2px;
-  overflow: hidden;
-  border-radius: 3px 3px 0 0;
-  background: color-mix(in srgb, var(--utm-accent) 55%, transparent);
-  transition: height .4s var(--utm-ease, ease);
-}
-.upv-bars > span > i { display: block; width: 100%; background: var(--us-crit, #f0383b); }
-.upv-bars > span:hover { filter: brightness(1.15); }
-.upv-legend { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--utm-text-3); font-size: 12px; }
-.upv-legend i { display: inline-block; width: 10px; height: 10px; margin-left: 8px; border-radius: 2px; }
-.upv-legend .is-total { background: color-mix(in srgb, var(--utm-accent) 55%, transparent); }
-.upv-legend .is-blocked { background: var(--us-crit, #f0383b); }
+.upv-chart { --uch-h: 130px; padding: 4px 16px 12px; }
+.upv-legend { margin-left: auto; }
 
 /* --------------------------------------------------------- top lists */
 .upv-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }

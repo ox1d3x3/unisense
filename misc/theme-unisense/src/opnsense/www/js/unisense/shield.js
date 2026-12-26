@@ -19,6 +19,7 @@
     }
 
     var POLL_MS = 15000;
+    var CH = window.UniSenseChart;
     var FLAG_DIR = '/ui/css/unisense/flags/';
     var API = '/api/unisense/shield/';
 
@@ -697,11 +698,7 @@
         var vals = days.map(function (d) {
             return kinds.reduce(function (a, k) { return a + ((d.counts || {})[k] || 0); }, 0);
         });
-        var max = Math.max.apply(null, vals.concat([1]));
-        return '<span class="ush-bars" aria-hidden="true">' + vals.map(function (v, i) {
-            return '<i style="height:' + Math.max(6, Math.round(100 * v / max)) + '%" title="' + esc(days[i].day + ': ' + v) + '"' +
-                (v ? '' : ' class="is-zero"') + '></i>';
-        }).join('') + '</span>';
+        return '<span class="ush-trend">' + CH.spark(vals, kinds.indexOf('threat-out') === -1 ? 'is-1' : 'is-warn') + '</span>';
     }
 
     function renderStats() {
@@ -1030,10 +1027,7 @@
     }
 
     function sparkHtml(vals, kind) {
-        var max = Math.max.apply(null, vals.concat([1]));
-        return '<span class="ush-dev-spark' + (kind === 'in' ? ' is-in' : '') + '" aria-hidden="true">' + vals.map(function (v) {
-            return '<i style="height:' + Math.max(v ? 12 : 4, Math.round(100 * v / max)) + '%"' + (v ? '' : ' class="is-zero"') + '></i>';
-        }).join('') + '</span>';
+        return '<span class="ush-dev-spark' + (kind === 'in' ? ' is-in' : '') + '">' + CH.spark(vals, kind === 'in' ? 'is-1' : 'is-warn') + '</span>';
     }
 
     function devDetailHtml(ip) {
@@ -1044,17 +1038,18 @@
         if (!d.ok) {
             return '<p class="utm-muted">' + esc(d.error || 'Could not load this device.') + '</p>';
         }
-        var max = 1;
-        d.days.forEach(function (x) {
-            max = Math.max(max, x.out + x['in']);
-        });
-        var week = '<div class="ush-dev-week">' + d.days.map(function (x) {
-            var pct = function (n) { return (100 * n / max).toFixed(1) + '%'; };
-            return '<div class="ush-dev-day" title="' + esc(dayName(x.day) + ': ' + num(x.out) + ' stopped (' + num(x.threat) + ' known-bad), ' +
-                num(x['in']) + ' aimed at it from the Internet') + '"><span class="ush-dev-bar">' +
-                '<i class="is-in" style="height:' + pct(x['in']) + '"></i><i class="is-out" style="height:' + pct(x.out - x.threat) + '"></i>' +
-                '<i class="is-threat" style="height:' + pct(x.threat) + '"></i></span><small>' + esc(dayName(x.day)) + '</small></div>';
-        }).join('') + '</div>';
+        var today = d.days.length - 1;
+        var week = '<div class="ush-dev-week">' + CH.legend([['is-1', 'Aimed at it from the Internet'], ['is-2', 'Stopped'], ['is-bad', 'Known-bad']]) + CH.lines({
+            id: 'dev-' + ip.replace(/[^0-9a-z]/gi, '-'), sofar: true, y: num, label: 'Its last seven days',
+            series: [{ cls: 'is-1', vals: d.days.map(function (x) { return x['in']; }), area: true }, { cls: 'is-2', vals: d.days.map(function (x) { return x.out; }) }],
+            dots: function (i) { return d.days[i].threat ? [['is-bad', d.days[i].out]] : []; },
+            tip: function (i) {
+                var x = d.days[i];
+                return '<b>' + esc(i === today ? 'Today so far' : dayName(x.day)) + '</b>' + CH.row('is-1', num(x['in']), 'aimed at it') + CH.row('is-2', num(x.out), 'stopped') +
+                    (x.threat ? CH.row('is-bad', num(x.threat), 'known-bad') : '');
+            },
+            ticks: d.days.map(function (x, i) { return [i, i === today ? 'today' : dayName(x.day)]; })
+        }) + '</div>';
         var feeds = {};
         ((S.status || {}).feeds || []).forEach(function (f) {
             feeds[f.id] = f.name;
@@ -1420,62 +1415,27 @@
             '<span class="ush-tl-act">' + act + '</span></li>';
     }
 
-    /* a round top for the scale whose half is a whole number too */
-    function niceTop(v) {
-        var p = Math.pow(10, Math.floor(Math.log10(Math.max(v, 4))));
-        return [1, 2, 4, 6, 8, 10].map(function (n) { return n * p; }).filter(function (n) { return n >= v && n >= 4; })[0];
-    }
-
-    /* smooth curves through [x, y] points that never overshoot them: one "C" for each step */
-    function curves(pts) {
-        var m = [], g = [];
-        pts.slice(1).forEach(function (b, i) { m.push((b[1] - pts[i][1]) / (b[0] - pts[i][0])); });
-        pts.forEach(function (x, i) {
-            var l = m[i - 1], r = m[i];
-            g.push(l === undefined ? r : r === undefined ? l : l * r <= 0 ? 0 : 2 * l * r / (l + r));
-        });
-        return pts.slice(1).map(function (b, i) {
-            var a = pts[i], d = (b[0] - a[0]) / 3;
-            return 'C' + [a[0] + d, a[1] + g[i] * d, b[0] - d, b[1] - g[i + 1] * d, b[0], b[1]].map(function (n) { return +n.toFixed(2); }).join(' ');
-        });
-    }
-
-    /* the last 24 hours as two smooth lines on one scale; each hour is a column that shows its numbers under the pointer */
-    function hoursChart(hrs, spikes, since) {
-        var last = hrs.length - 1;
-        var most = niceTop(Math.max.apply(null, hrs.map(function (h) { return Math.max(h['in'], h.out); }).concat([0])));
-        var first = 0;
+    /* the last 24 hours as two smooth lines on one scale; pointing at an hour shows its numbers */
+    function hoursChart(hrs, spikes, since, said) {
+        var last = hrs.length - 1, first = 0;
         while (first < last - 1 && hrs[first].t + 3600 <= since) {      // nothing is drawn for the hours before it counted
             first++;
         }
-        var x = function (i) { return 100 * i / Math.max(1, last); };
-        var y = function (n) { return 100 - 100 * n / most; };
-        var line = function (k) {
-            var pts = hrs.map(function (h, i) { return [x(i), y(h[k])]; }).slice(first);
-            var c = curves(pts), at = function (p) { return 'M' + p[0].toFixed(2) + ' ' + p[1].toFixed(2); };
-            var soFar = pts[pts.length - 2] || pts[0];                  // this hour is not over: its piece is dashed
-            return { all: at(pts[0]) + c.join(''), done: at(pts[0]) + c.slice(0, -1).join(''), now: at(soFar) + c.slice(-1).join('') };
-        };
-        var net = line('in'), dev = line('out');
-        var cols = hrs.map(function (h, i) {
-            var row = function (cls, n, what) { return '<span class="' + cls + '"><i></i><b>' + esc(num(n)) + '</b> ' + esc(what) + '</span>'; };
-            var dot = function (cls, n) { return '<i class="ush-tl-dot ' + cls + '" style="top:' + y(n).toFixed(2) + '%"></i>'; };
-            var off = i < first;
-            return '<div class="ush-tl-col' + (spikes[h.t] ? ' is-spike' : '') + (i === last ? ' is-now' : '') + (i > last / 2 ? ' is-right' : '') +
-                '" style="left:' + x(i).toFixed(2) + '%">' + (off ? '' : dot('is-in', h['in']) + dot('is-out', h.out) + (h.threat ? dot('is-threat', h.out) : '')) +
-                '<div class="ush-tl-tip"><b>' + esc(hourLabel(h.t) + ' – ' + (i === last ? 'now' : hourLabel(h.t + 3600))) + '</b>' +
-                (off ? '<span>Not counted yet</span>' : row('is-in', h['in'], 'from the Internet') + row('is-out', h.out, 'by your devices') +
-                    (h.threat ? row('is-threat', h.threat, 'known-bad') : '') + (spikes[h.t] ? '<span>Unusual wave</span>' : '')) + '</div></div>';
-        }).join('');
-        return '<div class="ush-tl-chart"><div class="ush-tl-y" aria-hidden="true"><span>' + esc(num(most)) + '</span><span>' + esc(num(most / 2)) + '</span><span>0</span></div>' +
-            '<div class="ush-tl-plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="ush-tl-fade" x1="0" y1="0" x2="0" y2="1">' +
-            '<stop offset="0"/><stop offset="1"/></linearGradient></defs><path class="ush-tl-grid" d="M0 0H100M0 50H100M0 100H100"/>' +
-            '<path class="ush-tl-area" d="' + net.all + 'V100H' + x(first).toFixed(2) + 'z"/>' +
-            [['is-in', net], ['is-out', dev]].map(function (l) {
-                return '<path class="ush-tl-line ' + l[0] + '" d="' + l[1].done + '"/><path class="ush-tl-line is-sofar ' + l[0] + '" d="' + l[1].now + '"/>';
-            }).join('') + '</svg>' + cols + '</div><div class="ush-tl-x" aria-hidden="true">' + hrs.map(function (h, i) {
-                return i === last ? '<span class="is-now">now</span>' : i % 6 === 0 ? '<span style="left:' + x(i).toFixed(2) + '%">' + esc(hourLabel(h.t)) + '</span>' : '';
-            }).join('') + '</div></div>';
+        return CH.lines({
+            id: 'hours', first: first, sofar: true, y: num, label: said,
+            series: [{ cls: 'is-1', vals: hrs.map(function (h) { return h['in']; }), area: true }, { cls: 'is-2', vals: hrs.map(function (h) { return h.out; }) }],
+            dots: function (i) {
+                var h = hrs[i];
+                return (spikes[h.t] || i === last ? [['is-1' + (spikes[h.t] ? ' is-spike' : ''), h['in']]] : []).concat(h.threat ? [['is-bad', h.out]] : []);
+            },
+            tip: function (i) {
+                var h = hrs[i];
+                return '<b>' + esc(hourLabel(h.t) + ' – ' + (i === last ? 'now' : hourLabel(h.t + 3600))) + '</b>' + (i < first ? '<span>Not counted yet</span>' :
+                    CH.row('is-1', num(h['in']), 'from the Internet') + CH.row('is-2', num(h.out), 'by your devices') +
+                    (h.threat ? CH.row('is-bad', num(h.threat), 'known-bad') : '') + (spikes[h.t] ? '<span>Unusual wave</span>' : ''));
+            },
+            ticks: hrs.map(function (h, i) { return [i, i === last ? 'now' : hourLabel(h.t)]; }).filter(function (x) { return x[0] % 6 === 0 || x[0] === last; })
+        });
     }
 
     function renderTimeline() {
@@ -1502,11 +1462,9 @@
         var collecting = tl.since && nowTs - tl.since < 86400;
         var evs = (tl.events || []).map(eventHtml).filter(Boolean);
         var more = S.tlAll ? evs.length : 5;
-        setHtml(q('tl-legend'), '<span class="is-in"><i></i>' + esc(num(tot['in']) + ' from the Internet') + '</span>' +
-            '<span class="is-out"><i></i>' + esc(num(tot.out) + ' by your devices') + '</span>' +
-            '<span class="is-threat"><i></i>' + esc(num(tot.threat) + ' known-bad') + '</span>');
-        setHtml(q('timeline'), '<div role="img" aria-label="' +
-            esc('Blocks per hour, last 24 hours: ' + num(tot['in']) + ' from the Internet, ' + num(tot.out) + ' by your devices') + '">' + hoursChart(hrs, spikes, tl.since || 0) + '</div>' +
+        setHtml(q('tl-legend'), CH.legend([['is-1', num(tot['in']) + ' from the Internet'], ['is-2', num(tot.out) + ' by your devices'], ['is-bad', num(tot.threat) + ' known-bad']]));
+        setHtml(q('timeline'), hoursChart(hrs, spikes, tl.since || 0,
+            'Blocks per hour, last 24 hours: ' + num(tot['in']) + ' from the Internet, ' + num(tot.out) + ' by your devices') +
             (collecting ? '<p class="ush-help ush-tl-note"><i class="fa fa-hourglass-half"></i> ' +
                 esc('Counting since ' + hourLabel(tl.since) + ': the chart fills in over the next hours.') + '</p>' : '') +
             '<div class="ush-tl-events"><b class="ush-tl-h">' + esc('What happened this week') + '</b>' +

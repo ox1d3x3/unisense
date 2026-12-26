@@ -284,7 +284,7 @@
         /* the scale eases to its new top */
         this.max += (this.target - this.max) * (reduceMotion() ? 1 : 0.08);
         var col = this.palette();
-        var top = this.o.labels === false ? 3 : 6, bottom = h - 2, plotH = bottom - top;
+        var top = this.o.labels === false ? 3 : 16, bottom = h - 2, plotH = bottom - top;
         var max = this.max || 1;
         ctx.font = '600 10px system-ui, -apple-system, Segoe UI, sans-serif';
         ctx.textAlign = 'right';

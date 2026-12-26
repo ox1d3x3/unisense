@@ -1,0 +1,109 @@
+/*
+ * UniSense for OPNsense: the small charts (js/unisense/chart.js)
+ * (c) Ox1d3x3, BSD 2-Clause License
+ *
+ * Linked by the pages and built into the theme for the dashboard. The accent can
+ * be any colour, an orange next to amber too: the second line is neutral.
+ */
+.uch, .uch-legend, .uch-spark {
+  --uch-1: var(--us-accent, #006fff);
+  --uch-2: var(--us-heading, #1c1e21);
+  --uch-warn: var(--us-warn, #f5a623);
+  --uch-bad: var(--us-crit, #f0383b);
+  --uch-c: var(--uch-1);
+  --uch-t3: var(--us-text-3, #808893);
+  --uch-t2: var(--us-text-2, #50565e);
+  --uch-grid: var(--us-line-2, var(--us-line, #e6e8eb));
+  --uch-off: var(--us-surface-3, #eceef1);
+  --uch-line: var(--us-line, #e6e8eb);
+  --uch-bg: var(--us-surface, #fff);
+  --uch-h1: var(--us-heading, #1c1e21);
+}
+.uch .is-2, .uch-legend .is-2, .uch-spark.is-2 { --uch-c: var(--uch-2); }
+.uch .is-warn, .uch-legend .is-warn, .uch-spark.is-warn { --uch-c: var(--uch-warn); }
+.uch .is-bad, .uch-legend .is-bad { --uch-c: var(--uch-bad); }
+.uch { container-type: inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; margin: 14px 6px 4px 0; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.uch.is-bare { grid-template-columns: minmax(0, 1fr); margin: 6px 5px 2px; }
+.uch-y { display: flex; flex-direction: column; justify-content: space-between; margin: -8px 0; text-align: right; white-space: nowrap; }
+.uch-y, .uch-x { color: var(--uch-t3); font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.uch-plot { position: relative; height: var(--uch-h, 170px); }
+.uch-plot svg, .uch-spark svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.uch-plot path, .uch-spark path { vector-effect: non-scaling-stroke; }
+.uch-grid { fill: none; stroke: var(--uch-grid); stroke-width: 1; }
+.uch-plot stop { stop-color: var(--uch-1); stop-opacity: .28; }
+.uch-plot stop + stop { stop-opacity: 0; }
+.uch-line { fill: none; stroke: var(--uch-c); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.uch-line.is-now { stroke-dasharray: 2 5; }
+
+/* one column for each point: its line and dots, and the read-out after it */
+.uch-col { position: absolute; top: 0; bottom: 0; transform: translateX(-50%); }
+.uch-col::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--uch-t3); opacity: 0; }
+.uch-dot {
+  position: absolute;
+  left: 50%;
+  width: 9px;
+  height: 9px;
+  margin: -4.5px 0 0 -4.5px;
+  border-radius: 50%;
+  background: var(--uch-c);
+  box-shadow: 0 0 0 2px var(--uch-bg);
+  opacity: 0;
+}
+.uch-dot.is-on, .uch-col:hover .uch-dot { opacity: 1; }
+.uch-col:hover { z-index: 1; }
+.uch-col:hover::before { opacity: .5; }
+.uch-tip {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: calc(var(--x) + 12px);
+  display: none;
+  flex-direction: column;
+  gap: 3px;
+  width: max-content;
+  max-width: calc(100% - var(--x) - 12px);
+  padding: 8px 11px;
+  border: 1px solid var(--uch-line);
+  border-radius: 9px;
+  background: var(--uch-bg);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .22);
+  color: var(--uch-t2);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  pointer-events: none;
+}
+.uch-tip.is-right { right: calc(100% - var(--x) + 12px); left: auto; max-width: calc(var(--x) - 12px); }
+.uch-col:hover + .uch-tip { display: flex; }
+.uch-tip > b { color: var(--uch-t3); font-weight: 500; }
+.uch-tip > span { display: flex; flex-wrap: wrap; align-items: center; gap: 0 7px; }
+.uch-tip span b { color: var(--uch-h1); font-weight: 600; font-variant-numeric: tabular-nums; }
+.uch-tip i, .uch-legend i { flex: none; width: 12px; height: 3px; border-radius: 2px; background: var(--uch-c); }
+.uch-tip .is-bad i, .uch-tip .is-warn i, .uch-legend .is-bad i, .uch-legend .is-warn i { width: 8px; height: 8px; margin: 0 2px; border-radius: 50%; }
+
+/* a slim mark below each point: nothing to say, unstable, down */
+.uch-strip { position: relative; grid-column: -2; height: 4px; overflow: hidden; border-radius: 2px; }
+.uch-strip i { position: absolute; top: 0; bottom: 0; transform: translateX(-50%); border: solid transparent; border-width: 0 1.5px; border-radius: 3px; background: var(--uch-off); background-clip: padding-box; }
+.uch-strip .is-warn, .uch-strip .is-bad { background-color: var(--uch-c); }
+.uch-strip .is-none { opacity: .35; }
+
+.uch-x { position: relative; grid-column: -2; height: 16px; }
+.uch-x span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.uch-x .is-start { transform: none; }
+.uch-x .is-end { right: 0; transform: none; }
+
+/* long labels on a phone or in a narrow card: every second one */
+@container (max-width: 440px) { .uch-x.is-long span:nth-child(even) { display: none; } }
+
+.uch-legend { display: inline-flex; flex-wrap: wrap; gap: 4px 16px; color: var(--uch-t2); font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.uch-legend > span { display: inline-flex; align-items: center; gap: 7px; }
+
+/* the tiny one */
+.uch-spark { position: relative; display: inline-block; width: 64px; height: 26px; }
+.uch-spark .uch-line { stroke-width: 1.75; }
+.uch-wash { fill: var(--uch-c); opacity: .13; }
+.uch-spark > i { position: absolute; left: 100%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: var(--uch-c); }
+@media (max-width: 720px) {
+  .uch-plot { height: min(var(--uch-h, 170px), 130px); }
+  .uch-tip { padding: 7px 9px; font-size: 11px; }
+}

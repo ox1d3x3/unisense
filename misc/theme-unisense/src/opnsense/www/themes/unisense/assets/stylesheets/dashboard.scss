@@ -743,22 +743,13 @@ div {
 .uss-week-head { display: flex; align-items: baseline; justify-content: space-between; }
 .uss-week-head small { color: var(--us-text-3); font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
 .uss-week-total { color: var(--us-text-2); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.uss-bars { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; align-items: end; gap: 6px; height: 64px; }
-.uss-bar {
-  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; height: 100%;
-  i { display: block; width: 100%; max-width: 26px; border-radius: 5px 5px 2px 2px; background: color-mix(in srgb, var(--us-accent) 35%, transparent);
-    transform-origin: bottom; animation: uss-grow .6s cubic-bezier(.2, .8, .2, 1) both; }
-  small { color: var(--us-text-3); font-size: 10px; font-weight: 600; }
-  &.is-today i { background: var(--us-accent); }
-  &.is-today small { color: var(--us-accent); }
-}
-@keyframes uss-grow { from { transform: scaleY(0); } }
+.uss-bars { display: block; --uch-h: 74px; }
 
 .uss-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; color: var(--us-text-3); font-size: 12px; }
 .uss-foot a { display: inline-flex; align-items: center; gap: 6px; }
 .uss-foot a:hover { color: var(--us-accent); }
 .uss-foot a:empty { display: none; }
-@media (prefers-reduced-motion: reduce) { .uss-shield::after, .uss-bar i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .uss-shield::after { animation: none; } }
 
 // UniSense Internet card (js/widgets/UnisenseInternet.js): health, live speed, the day, the firewall
 .usi {
@@ -790,7 +781,7 @@ div {
   &::after { animation-delay: 1.5s; }
 }
 .usi-hero.is-down .usi-orb::before, .usi-hero.is-down .usi-orb::after { animation-duration: 1.2s; }
-@keyframes usi-ripple { 0% { opacity: .6; transform: scale(1); } 100% { opacity: 0; transform: scale(1.9); } }
+@keyframes usi-ripple { 0% { opacity: .6; transform: scale(1); } 100% { opacity: 0; transform: scale(1.42); } }
 .usi-hero-main { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; line-height: 1.3; }
 .usi-grade { color: var(--us-heading); font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
 .usi-hero-sub { overflow: hidden; color: var(--us-text-2); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
@@ -832,23 +823,11 @@ div {
 }
 
 .usi-day { display: flex; flex-direction: column; gap: 6px; }
-.usi-day-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.usi-day-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
 .usi-day-head small { color: var(--us-text-3); font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
-.usi-day-key { display: inline-flex; align-items: center; gap: 4px; color: var(--us-text-3); font-size: 10.5px;
-  i { width: 8px; height: 8px; margin-left: 6px; border-radius: 2px; }
-  i.is-ok { background: var(--us-accent); } i.is-warn { background: var(--us-warn); } i.is-down { background: var(--us-crit); } }
-.usi-hours { display: grid; grid-template-columns: repeat(24, 1fr); align-items: end; gap: 3px; height: 46px; }
-.usi-hour {
-  display: flex; align-items: flex-end; height: 100%;
-  i { display: block; width: 100%; border-radius: 3px 3px 1px 1px; background: color-mix(in srgb, var(--us-accent) 45%, transparent);
-    transform-origin: bottom; animation: usi-grow .7s cubic-bezier(.2, .8, .2, 1) both; transition: height .5s ease, background-color .3s ease; }
-  &:hover i { filter: brightness(1.15); }
-  &:last-child i { background: var(--us-accent); }
-  &.is-warn i { background: var(--us-warn); }
-  &.is-down i { background: var(--us-crit); }
-  &.is-none i { background: var(--us-surface-3); }
-}
-@keyframes usi-grow { from { transform: scaleY(0); } }
+.usi-day .uch, .usi-day .uch-legend { --uch-2: var(--us-ok); }
+.usi-day .uch-legend { font-size: 11.5px; }
+.usi-hours { min-height: 60px; --uch-h: 120px; }
 
 .usi-fw { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--us-surface-2); }
 .usi-fw-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
@@ -865,7 +844,7 @@ div {
 .usi-fw-title .fa { color: var(--us-warn); }
 .usi-note { padding: 8px 10px; border-radius: 8px; background: var(--us-info-soft); color: var(--us-info-text); font-size: 12px; }
 @media (prefers-reduced-motion: reduce) {
-  .usi-orb::before, .usi-orb::after, .usi-hour i { animation: none !important; }
+  .usi-orb::before, .usi-orb::after { animation: none !important; }
 }
 
 // UniSense Dashboard: sections (chosen with the card's gear) and the System section
@@ -879,12 +858,19 @@ div {
 .usd-chip[hidden] { display: none; }
 a.usd-chip:hover { color: var(--us-accent); }
 .usd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+/* with room for it: the processor's graph large, memory above disk, no half-empty tiles */
+@container (min-width: 700px) {
+  .usd-grid { grid-template-columns: 2fr 1fr 1fr; grid-auto-flow: column; grid-template-rows: auto auto; }
+  .usd-grid > .usd-cpu, .usd-grid > [data-usd="sensors-tile"] { grid-row: 1 / 3; }
+  .usd-grid > .usd-tile:not(.usd-cpu, [data-usd="sensors-tile"]) { justify-content: center; }
+}
 .usd-tile {
   display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 10px 12px; border-radius: 12px; background: var(--us-surface-2);
   transition: background-color .15s ease, transform .15s ease;
   &:hover, &:focus-visible { background: var(--us-surface-3); transform: translateY(-1px); }
   > b { color: var(--us-heading); font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1.1; }
   > b small { margin-left: 1px; color: var(--us-text-3); font-size: 13px; font-weight: 600; }
+  > span[data-usd] { min-height: 1.45em; line-height: 1.45; }      /* filled a moment later: the card is measured before */
   > span { overflow: hidden; color: var(--us-text-2); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
 }
 .usd-top { display: flex; align-items: center; justify-content: space-between; gap: 6px;
@@ -893,7 +879,7 @@ a.usd-chip:hover { color: var(--us-accent); }
 .usd-temp[hidden] { display: none; }
 .usd-temp.is-warm { background: var(--us-warn-soft); color: var(--us-warn-text); }
 .usd-temp.is-hot { background: var(--us-crit-soft); color: var(--us-crit-text); }
-.usd-spark { display: block; width: 100%; height: 34px; --usg-dl: var(--us-accent); }
+.usd-spark { display: block; flex: 1 1 34px; width: 100%; height: 34px; min-height: 34px; --usg-dl: var(--us-accent); }
 .usd-cpu.is-hot { --usg-dl: var(--us-crit); }
 .usd-bar { position: relative; display: flex; height: 8px; margin: 6px 0 4px; overflow: hidden; border-radius: 4px; background: var(--us-surface-3);
   > i { display: block; height: 100%; background: var(--us-accent); transition: width .8s cubic-bezier(.2, .8, .2, 1); }
@@ -1036,9 +1022,7 @@ a.usd-kv:hover, a.usd-kv:focus-visible { background: var(--us-surface-3); }
   &.is-bad b { color: var(--us-crit-text, var(--us-crit)); }
   &.is-warn b { color: var(--us-warn-text, var(--us-warn)); }
 }
-.usd-sh-hours { display: grid; grid-template-columns: repeat(24, 1fr); align-items: end; gap: 2px; height: 30px; }
-.usd-sh-hours > i { display: block; border-radius: 2px 2px 0 0; background: var(--us-accent); opacity: .75; }
-.usd-sh-hours > i.is-bad { background: var(--us-crit); opacity: 1; }
+.usd-sh-hours { --uch-h: 56px; }
 .usd-nm-h { color: var(--us-text-3); font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
 .usd-nm-top { display: flex; flex-direction: column; gap: 6px; }
 .usd-nm-top .usd-row { grid-template-columns: minmax(90px, 1.4fr) minmax(60px, 1fr) minmax(70px, auto); }
@@ -1087,3 +1071,6 @@ a.usd-kv:hover, a.usd-kv:focus-visible { background: var(--us-surface-3); }
   .usd-row { padding-top: 4px; padding-bottom: 4px; }
   .usd-sh-main { padding: 5px 8px; }
 }
+
+/* the small charts, the same file the pages link */
+@import "../../../../css/unisense/chart";

@@ -55,11 +55,11 @@ def main():
         pg.wait_for_selector('.uss-widget .uss-today:not(:empty)', timeout=8000)
         check(pg.inner_text('.uss-widget .uss-today') not in ('', '–') and 'Protected' in pg.inner_text('.uss-widget')
               and pg.locator('.uss-widget .us-alert-badge').count() == 0, 'Shield widget on the dashboard: today, alerts, requests')
-        pg.wait_for_selector('.uss-widget .uss-bar', timeout=8000)
+        pg.wait_for_selector('.uss-widget .uch-col', timeout=8000)
         card = pg.evaluate("""(() => { const w = document.querySelector('.uss-widget');
             return { todo: [...w.querySelectorAll('.uss-todo-item')].map(a => [a.textContent.trim(), a.getAttribute('href')]),
                      state: w.querySelector('.uss-state').className, sub: w.querySelector('.uss-state-sub').textContent,
-                     dns: w.querySelector('.uss-dns').textContent, bars: w.querySelectorAll('.uss-bar').length, today: !!w.querySelector('.uss-bar.is-today'),
+                     dns: w.querySelector('.uss-dns').textContent, bars: w.querySelectorAll('.uss-bars .uch-col').length, today: !!w.querySelector('.uss-bars .uch-line.is-now'),
                      links: [...w.querySelectorAll('a')].every(a => a.getAttribute('href').indexOf('/ui/unisense/') === 0),
                      foot: w.querySelector('.uss-foot').textContent }; })()""")
         todo = dict(card['todo'])
@@ -81,12 +81,12 @@ def main():
         check(not calm['att'] and calm['dns'] == 'Off' and calm['off'].endswith('#privacy'), f'nothing waiting: all clear; ad blocking off says so and opens Privacy {calm}')
         p2.close()
         # the Internet card
-        pg.wait_for_selector('.usi .usi-hour', timeout=10000)
+        pg.wait_for_selector('.usi .usi-hours .uch-col', timeout=10000)
         pg.wait_for_function("document.querySelector('.usi .usi-live.is-on') && /\\d/.test(document.querySelector('.usi [data-usi=rx]').textContent)", timeout=12000)
         usi = pg.evaluate("""(() => { const w = document.querySelector('.usi'); const q = s => w.querySelector(s);
             return { grade: q('.usi-grade').textContent, hero: q('.usi-hero').className, rx: q('[data-usi=rx]').textContent,
                      data: q('[data-usi=data] b').textContent, peak: q('[data-usi=peak] span').textContent, outages: q('[data-usi=outages] b').textContent,
-                     uptime: q('[data-usi=uptime] b').textContent, hours: w.querySelectorAll('.usi-hour').length, down: w.querySelectorAll('.usi-hour.is-down').length,
+                     uptime: q('[data-usi=uptime] b').textContent, hours: w.querySelectorAll('.usi-hours .uch-col').length, down: w.querySelectorAll('.usi-hours .uch-strip .is-bad').length,
                      states: q('[data-usi=states] b').textContent, canvas: q('canvas').width > 0,
                      links: [...w.querySelectorAll('a')].map(a => a.getAttribute('href')) }; })()""")
         check(usi['grade'] == 'Excellent' and 'is-excellent' in usi['hero'] and 'b/s' in usi['rx'] and usi['canvas'],
@@ -136,7 +136,7 @@ def main():
         pg.wait_for_selector('.usi [data-usd="netmap"] .usd-sh-nums', timeout=15000)
         shd = pg.evaluate("""(() => { const w = document.querySelector('.usi [data-usd=shield]');
             return { ring: (w.querySelector('.usd-ring b') || {}).textContent, state: w.querySelector('.usd-sh-state').innerText,
-                     nums: [...w.querySelectorAll('.usd-sh-nums b')].map(b => b.textContent), bars: w.querySelectorAll('.usd-sh-hours > i').length,
+                     nums: [...w.querySelectorAll('.usd-sh-nums b')].map(b => b.textContent), bars: w.querySelectorAll('.usd-sh-hours .uch-col').length,
                      href: w.querySelector('.usd-sh-main').getAttribute('href') }; })()""")
         check(shd['ring'] == '65' and 'Protected' in shd['state'] and 'Fair' in shd['state'] and len(shd['nums']) == 3 and shd['bars'] == 24 and
               shd['href'] == '/ui/unisense/shield', f'card: Shield with its score, today, known-bad, alerts and 24 hours {shd}')
@@ -215,11 +215,20 @@ def main():
         check('netmap' in (cw.get('parts') or []) and cw.get('density') == 'expanded',
               f'older card: saved with Network Map and a layout, so the next load agrees {cw}')
         dashpost(b'')
-        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi .usi-hour', timeout=15000)
+        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi .usi-hours .uch-col', timeout=15000)
         pg.wait_for_selector('.usi [data-usd="netmap"] .usd-sh-nums', timeout=15000); pg.wait_for_timeout(800)
         fit = pg.evaluate("""(() => { const u = document.querySelector('.usi'); const c = u.closest('.grid-stack-item-content') || u.parentElement;
             return [u.scrollHeight, c.clientHeight, getComputedStyle(c).overflowY]; })()""")
         check(fit[0] <= fit[1] + 2, f'the whole card fits its box (nothing cut off) {fit}')
+        size = pg.evaluate("""async () => { const o = []; for (const n of ['UnisenseInternet', 'UnisenseShield']) {
+            const c = (await import('/ui/js/widgets/' + n + '.js')).default; o.push('sizeToContent' in c.prototype.getGridOptions.call({})); } return o; }""")
+        check(size == [False, False], f'and it stays that way when a layout was saved with less in the card {size}')
+        pg.locator('.usi .usi-hours .uch-col').nth(3).hover(); pg.wait_for_timeout(150)
+        tips = pg.evaluate("[...document.querySelectorAll('.usi .uch-tip')].filter(x => getComputedStyle(x).display !== 'none').map(x => x.innerText)")
+        check(len(tips) == 1 and 'Download' in tips[0] and 'Upload' in tips[0], f'pointing at an hour shows its data {tips}')
+        out_ = pg.evaluate("""(() => { const bad = []; document.querySelectorAll('.uch-tip').forEach((x, i) => { const p = x.parentElement.getBoundingClientRect(); x.style.display = 'flex';
+            const r = x.getBoundingClientRect(); x.style.display = ''; if (r.left < p.left - 1 || r.right > p.right + 1) bad.push(i); }); return bad; })()""")
+        check(out_ == [], f'no read-out leaves its chart {out_}')
         check(pg.evaluate("document.documentElement.getAttribute('data-us-theme')") is None, 'default mode is auto (no attribute)')
         bg_light = pg.evaluate("getComputedStyle(document.body).backgroundColor")
         pg.click('.us-appearance-btn')
@@ -259,7 +268,7 @@ def main():
         ctx.add_init_script("""window.UniSenseSpeed = { poll: () => () => {}, fmtBits: String, fmtBytes: String, fmtDur: String,
             Graph: function () { this.push = () => {}; this.loop = () => {}; this.destroy = () => {}; } };""")
         pg = ctx.new_page(); errs = []; watch(pg, errs)
-        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi .usi-hour', timeout=15000)
+        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi .usi-hours .uch-col', timeout=15000)
         pg.wait_for_function("document.querySelector('.usi .usi-live.is-on')", timeout=12000)
         check(pg.evaluate("window.UniSenseSpeed.v") == 2 and not errs, f'an old graph script in the browser cache: the card loads the current one {errs}')
         ctx.close()
@@ -271,7 +280,7 @@ def main():
         urllib_post('/__update')
         ctx = b.new_context(viewport={'width': 1600, 'height': 1000})
         pg = ctx.new_page(); errs = []; watch(pg, errs)
-        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi .usi-hour', timeout=15000)
+        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi .usi-hours .uch-col', timeout=15000)
         pg.wait_for_function("document.querySelectorAll('.usi .usd-if').length && document.querySelectorAll('.usi .usd-gw').length"
                              " && document.querySelector('.usi [data-usd=svcs] .usd-svc') && /%/.test(document.querySelector('.usi [data-usi=mbuf] b').textContent)"
                              " && /\\d/.test(document.querySelector('.usi [data-usd=uni-ver]').textContent)", timeout=15000)
@@ -1645,15 +1654,15 @@ def main():
               'score card: open ports shown, but cost no points')
         check('7 things already right' in pg.inner_text('details.ush-done summary') and not pg.is_visible('details.ush-done .is-ok'),
               'score card: what is right is folded away')
-        cols = pg.locator('[data-ush="timeline"] .ush-tl-col')
-        check(cols.count() == 24 and pg.locator('[data-ush="timeline"] .ush-tl-col.is-spike').count() == 1 and
+        cols = pg.locator('[data-ush="timeline"] .uch-col')
+        check(cols.count() == 24 and pg.locator('[data-ush="timeline"] .uch-dot.is-spike').count() == 1 and
               'from the Internet' in pg.inner_text('[data-ush="tl-legend"]'), 'timeline: 24 hours, the wave marked, a legend')
         cols.nth(18).hover()
-        tip = pg.locator('.ush-tl-col .ush-tl-tip:visible')
+        tip = pg.locator('.uch-tip:visible')
         check(tip.count() == 1 and '640 from the Internet' in ' '.join(tip.inner_text().split()) and 'Unusual wave' in tip.inner_text(), 'timeline: each hour says what it holds', tip.all_inner_texts())
         far = pg.evaluate('''() => { var c = document.querySelector('[data-ush="timeline-card"]').getBoundingClientRect(), bad = [];
-            document.querySelectorAll('.ush-tl-tip').forEach((x, i) => { x.style.display = 'flex'; var r = x.getBoundingClientRect(); x.style.display = ''; if (r.left < c.left || r.right > c.right) bad.push(i); }); return bad; }''')
-        lines = pg.evaluate("[...document.querySelectorAll('.ush-tl-line, .ush-tl-area')].map(x => x.getAttribute('d')).filter(d => !d || /NaN|undefined|Infinity/.test(d)).length")
+            document.querySelectorAll('[data-ush="timeline-card"] .uch-tip').forEach((x, i) => { x.style.display = 'flex'; var r = x.getBoundingClientRect(); x.style.display = ''; if (r.left < c.left || r.right > c.right) bad.push(i); }); return bad; }''')
+        lines = pg.evaluate("[...document.querySelectorAll('.uch path')].map(x => x.getAttribute('d')).filter(d => !d || /NaN|undefined|Infinity/.test(d)).length")
         check(not far and lines == 0, 'timeline: no read-out leaves the card, and the lines are whole', (far, lines))
         evs = pg.locator('.ush-tl-events li')
         check(evs.count() == 5 and 'ps5' in evs.first.inner_text() and 'Unusual wave' in pg.inner_text('.ush-tl-events'),
@@ -1678,7 +1687,7 @@ def main():
               'devices: a port-forwarded device shows what reached it, not bars for what it never tried')
         rows.first.click(); pg.wait_for_selector('.ush-dev-week', timeout=8000); pg.wait_for_timeout(200)
         det = pg.inner_text('.ush-dev-detail')
-        check(pg.locator('.ush-dev-day').count() == 7 and pg.locator('.ush-dev-to > li').count() == 4 and 'abuse.ch Feodo Tracker' in det and
+        check(pg.locator('.ush-dev-week .uch-col').count() == 7 and pg.locator('.ush-dev-to > li').count() == 4 and 'abuse.ch Feodo Tracker' in det and
               '14 tries' in det and rows.first.get_attribute('aria-expanded') == 'true', 'device opened: its week and where it tried to go', det[:160])
         lis = pg.locator('.ush-dev-to > li')
         check(lis.nth(0).locator('[data-ush-allow]').count() == 1 and lis.nth(1).locator('[data-ush-allow]').count() == 1 and
@@ -1714,7 +1723,7 @@ def main():
         check('No root password login over SSH' in sh_items, 'score card: items read as goals', sh_items[:200])
         urllib_post('/__shnew', b'1')
         pn = ctx.new_page(); pe = []; watch(pn, pe)
-        pn.goto(f'{base}/shield.html'); pn.wait_for_selector('.ush-tl-col', timeout=15000); pn.wait_for_timeout(600)
+        pn.goto(f'{base}/shield.html'); pn.wait_for_selector('[data-ush="timeline"] .uch-col', timeout=15000); pn.wait_for_timeout(600)
         check('Counting since' in pn.inner_text('[data-ush="timeline"]') and 'Nothing unusual' in pn.inner_text('.ush-tl-events'),
               'just installed: the timeline says it is filling in, and that all is quiet', pn.inner_text('[data-ush="timeline"]')[:160])
         check(not pe, 'no console errors (new timeline): ' + '; '.join(pe))
@@ -1952,7 +1961,7 @@ def main():
         check(pg.locator('#mainmenu a[href="/ui/unisense/privacy"]').count() == 0, 'no separate Privacy menu entry')
         check('Blocking ads' in pg.inner_text('[data-upv="state"]') and pg.locator('[data-upv="stats"] .utm-stat').count() == 4,
               'state and four counters')
-        check(pg.locator('.upv-bars > span').count() == 144, '24 h chart (10-minute bars)')
+        check(pg.locator('[data-upv="chart"] .uch-col').count() == 144, '24 h chart (every ten minutes)')
         check(pg.locator('[data-upv="top-blocked"] li').count() == 6 and pg.locator('[data-upv="top-domains"] li').count() == 6, 'top lists')
         check(pg.locator('[data-upv="log"] tbody tr').count() > 20, 'query log')
         pg.click('[data-upv="top-blocked"] [data-upv-act="allow"] >> nth=0'); pg.wait_for_timeout(900)
@@ -2334,12 +2343,12 @@ def main():
         pg = ctx.new_page(); errs = []; watch(pg, errs)
         pg.goto(f'{base}/syslog.html'); pg.evaluate("fetch('/__aghdays', {method: 'POST', body: '1'})")
         pg.goto(f'{base}/shield.html#privacy')
-        pg.wait_for_selector('[data-upv="chart"] .upv-bars span', timeout=10000); pg.wait_for_timeout(600)
-        bars = pg.locator('[data-upv="chart"] .upv-bars span')
-        first = bars.first.get_attribute('title') or ''
+        pg.wait_for_selector('[data-upv="chart"] .uch-col', timeout=10000); pg.wait_for_timeout(600)
+        bars = pg.locator('[data-upv="chart"] .uch-col')
+        first = pg.locator('[data-upv="chart"] .uch-tip b').first.text_content()
         check(bars.count() == 30 and pg.inner_text('[data-upv="period"]').lower() == 'last 30 days' and 'last 30 days' in pg.inner_text('[data-upv="stats"]').lower()
               and re.search(r'[A-Za-z]', first.split(':')[0] or ''),
-              f"daily statistics: 30 bars, 'last 30 days', dates on the bars ({first} {bars.count()} {pg.inner_text('[data-upv=\"period\"]')!r} {pg.inner_text('[data-upv=\"stats\"]')[:80]!r})")
+              f"daily statistics: 30 points, 'last 30 days', a date on each ({first} {bars.count()} {pg.inner_text('[data-upv=\"period\"]')!r} {pg.inner_text('[data-upv=\"stats\"]')[:80]!r})")
         swp = pg.locator('[data-upv-set="protection"]')
         check(swp.count() == 1 and swp.is_checked() and not swp.is_disabled() and 'is-on' in (swp.locator('xpath=ancestor::li[1]').get_attribute('class') or ''),
               'the Filtering switch shows that AdGuard Home is filtering')
