@@ -319,7 +319,10 @@ def main():
         check('again' in pg.inner_text('.usi [data-usd=uni-go]'), 'first click asks to confirm')
         pg.click('.usi [data-usd=uni-go]')
         pg.wait_for_function("document.querySelector('.usi [data-usd=uni]').classList.contains('is-busy')", timeout=5000)
-        check(True, 'the update runs: progress on the card')
+        said = "(() => { const c = document.querySelector('.usi [data-usd=uni]').innerText, m = (document.querySelector('.us-update-log') || {}).textContent; return [c, m]; })()"
+        pg.wait_for_function("/Installing the theme/.test(document.querySelector('.usi [data-usd=uni]').innerText) && document.querySelector('.us-update-log')", timeout=5000)
+        now = pg.evaluate(said)
+        check('&' not in now[0] + now[1] and '=' not in now[0] + now[1] and now[1] == 'Installing the theme', f'the update runs: progress on the card and in the menu, in plain words {now}')
         pg.wait_for_function("document.querySelector('.usi [data-usd=uni]').classList.contains('is-ok')", timeout=15000)
         pg.click('.us-appearance-btn'); pg.wait_for_timeout(300)
         check('Updated to' in pg.inner_text('.usi [data-usd=uni]') and pg.locator('.us-appearance-menu [data-us-update-reload]').count() == 1,

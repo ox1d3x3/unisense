@@ -75,10 +75,26 @@
         return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago';
     }
 
+    /* OPNsense's API writes & < > as &amp; &lt; &gt; in every answer: read them back once, here */
+    function plain(v) {
+        if (typeof v === 'string') {
+            return v.indexOf('&') === -1 ? v : v.replace(/&(amp|lt|gt);/g, function (m, e) { return { amp: '&', lt: '<', gt: '>' }[e]; });
+        }
+        if (Array.isArray(v)) {
+            return v.map(plain);
+        }
+        if (v && typeof v === 'object') {
+            var out = {};
+            Object.keys(v).forEach(function (k) { out[plain(k)] = plain(v[k]); });
+            return out;
+        }
+        return v;
+    }
+
     function ajax(type, url, data) {
         return new Promise(function (resolve, reject) {
             $.ajax({ url: API + url, type: type, data: data, dataType: 'json', timeout: 200000 })
-                .done(resolve).fail(function (x) {
+                .done(function (d) { resolve(plain(d)); }).fail(function (x) {
                     reject(new Error((x && x.status) || 'failed'));
                 });
         });

@@ -20,7 +20,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.54.0';   /* stamped from VERSION by scripts/build.mjs */
+    var VERSION = '1.54.1';   /* stamped from VERSION by scripts/build.mjs */
     var REPO_URL = 'https://github.com/ox1d3x3/unisense';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
@@ -970,6 +970,22 @@
         return color;
     }
 
+    /* OPNsense's API writes & < > as &amp; &lt; &gt; in every answer: read them back once, here */
+    function plain(v) {
+        if (typeof v === 'string') {
+            return v.indexOf('&') === -1 ? v : v.replace(/&(amp|lt|gt);/g, function (m, e) { return { amp: '&', lt: '<', gt: '>' }[e]; });
+        }
+        if (Array.isArray(v)) {
+            return v.map(plain);
+        }
+        if (v && typeof v === 'object') {
+            var out = {};
+            Object.keys(v).forEach(function (k) { out[plain(k)] = plain(v[k]); });
+            return out;
+        }
+        return v;
+    }
+
     function escapeHtml(v) {
         return String(v).replace(/[&<>"']/g, function (ch) {
             return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
@@ -1317,7 +1333,7 @@
                     return;
                 }
                 window.jQuery.ajax({ url: url, type: type, data: data, dataType: 'json', timeout: 40000 })
-                    .done(resolve).fail(function (x) { reject(new Error((x && x.status) || 'failed')); });
+                    .done(function (d) { resolve(plain(d)); }).fail(function (x) { reject(new Error((x && x.status) || 'failed')); });
             });
         }
 
@@ -1330,16 +1346,21 @@
             paintMenu();
         }
 
+        /* the installer writes for a terminal: "==> Installing", " ✓ done"; here only the words */
+        function words(line) {
+            return String(line).replace(/\x1b\[[0-9;]*m/g, '').replace(/^\s*(==>|✓|!|error:)\s*/, '');
+        }
+
         /* what to show: idle, available, confirm, running, done, failed */
         function view() {
             var s = state || {};
             var last = s.last || {};
             if (s.running || (target && timer)) {
                 var log = s.log || [];
-                return { mode: 'running', version: target || last.version, text: log.length ? log[log.length - 1] : 'Starting…' };
+                return { mode: 'running', version: target || last.version, text: log.length ? words(log[log.length - 1]) : 'Starting…' };
             }
             if (last.version && last.done && last.version === target) {
-                return last.ok ? { mode: 'done', version: last.version } : { mode: 'failed', version: last.version, text: last.error || 'Update failed' };
+                return last.ok ? { mode: 'done', version: last.version } : { mode: 'failed', version: last.version, text: words(last.error || 'Update failed') };
             }
             if (s.available) {
                 return { mode: armed ? 'confirm' : 'available', version: s.latest, url: s.url };
@@ -2388,7 +2409,7 @@
         x.onload = function () {
             var d = null;
             try {
-                d = x.status === 200 ? JSON.parse(x.responseText) : null;
+                d = x.status === 200 ? plain(JSON.parse(x.responseText)) : null;
             } catch (e) { /* not JSON: a login page */ }
             done(d);
         };

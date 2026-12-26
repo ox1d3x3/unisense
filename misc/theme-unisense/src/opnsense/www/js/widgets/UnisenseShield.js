@@ -15,6 +15,18 @@ const chart = () => {
     return window.UniSenseChartReady.then(() => window.UniSenseChart || null);
 };
 
+/* OPNsense writes & < > as &amp; &lt; &gt; in every answer: read them back once, here; esc() makes them safe to show */
+const plain = (v) => {
+    if (typeof v === 'string') {
+        return v.replace(/&(amp|lt|gt);/g, (m, e) => ({ amp: '&', lt: '<', gt: '>' }[e]));
+    }
+    if (Array.isArray(v)) {
+        return v.map(plain);
+    }
+    return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [plain(k), plain(x)])) : v;
+};
+const safe = (v) => String(v === undefined || v === null ? '' : v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
 export default class UnisenseShield extends BaseWidget {
     constructor(config) {
         super(config);
@@ -25,8 +37,12 @@ export default class UnisenseShield extends BaseWidget {
         return { minW: 2 };         // no sizeToContent: OPNsense would keep the height of the day the layout was saved, and cut the card there
     }
 
+    async ajaxCall(...args) {
+        return plain(await super.ajaxCall(...args));
+    }
+
     t(key, fallback) {
-        return (this.translations && this.translations[key]) || fallback;
+        return plain((this.translations && this.translations[key]) || fallback);
     }
 
     getMarkup() {
@@ -82,7 +98,7 @@ export default class UnisenseShield extends BaseWidget {
         const root = $(`#uss-${this.id}`);
         const T = (k, f) => this.t(k, f);
         const fmt = (n) => Number(n || 0).toLocaleString();
-        const esc = (s) => $('<i>').text(String(s).replace(/&(amp|lt|gt);/g, (m, e) => ({ amp: '&', lt: '<', gt: '>' }[e]))).html();
+        const esc = safe;
         if (!st || !st.ok) {
             root.find('.uss-state-text').text('–');
             root.find('.uss-state-sub').text(T('unavailable', 'Shield status is not available'));

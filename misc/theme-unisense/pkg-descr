@@ -35,6 +35,11 @@ or email.
 Plugin Changelog
 ================
 
+1.54.1
+
+* Names and messages with &, < and > are shown as they are, everywhere: the
+  progress of an update, Shield, Privacy, Dev logs and the dashboard cards.
+
 1.54.0
 
 * Every chart in one modern style: smooth lines with a read-out instead of

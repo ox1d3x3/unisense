@@ -26,6 +26,18 @@ const chart = () => {
     return window.UniSenseChartReady.then(() => window.UniSenseChart || null);
 };
 
+/* OPNsense writes & < > as &amp; &lt; &gt; in every answer: read them back once, here; esc() makes them safe to show */
+const plain = (v) => {
+    if (typeof v === 'string') {
+        return v.replace(/&(amp|lt|gt);/g, (m, e) => ({ amp: '&', lt: '<', gt: '>' }[e]));
+    }
+    if (Array.isArray(v)) {
+        return v.map(plain);
+    }
+    return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [plain(k), plain(x)])) : v;
+};
+const safe = (v) => String(v === undefined || v === null ? '' : v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
 export default class UnisenseInternet extends BaseWidget {
     static get ALL() {
         return ['internet', 'shield', 'system', 'netmap', 'info', 'interfaces', 'gateways', 'services', 'firewall'];
@@ -434,8 +446,12 @@ export default class UnisenseInternet extends BaseWidget {
         return { minW: 2 };         // no sizeToContent: OPNsense would keep the height of the day the layout was saved, and cut the card there
     }
 
+    async ajaxCall(...args) {
+        return plain(await super.ajaxCall(...args));
+    }
+
     t(key, fallback) {
-        return (this.translations && this.translations[key]) || fallback;
+        return plain((this.translations && this.translations[key]) || fallback);
     }
 
     getMarkup() {
@@ -713,7 +729,7 @@ export default class UnisenseInternet extends BaseWidget {
             const v = +x.temperature;
             const cls = v >= 80 ? 'is-hot' : v >= 65 ? 'is-warm' : '';
             const name = `${x.type_translated || x.type || ''} ${x.device_seq !== undefined ? x.device_seq : ''}`.trim();
-            return `<span class="usd-sensor ${cls}" title="${$('<i>').text(x.device || name).html()}"><em>${$('<i>').text(name).html()}</em>` +
+            return `<span class="usd-sensor ${cls}" title="${safe(x.device || name)}"><em>${safe(name)}</em>` +
                 `<i class="usd-tbar"><i style="width:${Math.max(4, Math.min(100, v))}%"></i></i><b>${Math.round(v)}°</b></span>`;
         }).join('') : `<span class="usd-none">${this.t('noSensors', 'No sensors')}</span>`);
         let st = 0, su = 0;
@@ -749,9 +765,7 @@ export default class UnisenseInternet extends BaseWidget {
     }
 
     esc(v) {
-        // OPNsense's API has already written & < > as entities: undo that, so it is escaped exactly once
-        const s = (v === undefined || v === null ? '' : String(v)).replace(/&(amp|lt|gt);/g, (m, e) => ({ amp: '&', lt: '<', gt: '>' }[e]));
-        return $('<i>').text(s).html();
+        return safe(v);
     }
 
     async extrasTick() {
@@ -1089,7 +1103,7 @@ export default class UnisenseInternet extends BaseWidget {
         const root = $(`#usi-${this.id}`);
         const T = (k, f) => this.t(k, f);
         const S = window.UniSenseSpeed || { fmtBytes: (b) => b + ' B', fmtBits: (b) => b + ' b/s', fmtDur: (s) => s + ' s' };
-        const esc = (s) => $('<i>').text(String(s)).html();
+        const esc = safe;
         const note = root.find('.usi-note');
         if (!d || !d.ok) {
             note.text(T('unavailable', 'Internet health is not available') + (d && d.error ? ': ' + d.error : '')).prop('hidden', false);

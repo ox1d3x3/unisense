@@ -157,6 +157,9 @@ jobs:
       - name: Interaction checks
         working-directory: tests/harness
         run: python interact.py --core "$RUNNER_TEMP/core"
+      - name: Names with & < > and code in them, on every page
+        working-directory: tests/harness
+        run: python hostile.py --core "$RUNNER_TEMP/core"
       - name: Interaction checks, Wi-Fi page
         working-directory: tests/harness
         run: python wifi_interact.py --core "$RUNNER_TEMP/core"
