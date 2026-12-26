@@ -35,6 +35,11 @@ or email.
 Plugin Changelog
 ================
 
+1.53.2
+
+* Shield: the "Last 24 hours" chart has slim, smooth lines instead of
+  blocks, with a read-out for each hour.
+
 1.53.1
 
 * The block page runs beside a web GUI with chosen "Listen Interfaces": it

@@ -221,7 +221,7 @@
             '<div class="utm-banner is-error" data-ush="banner" hidden></div>' +
             '<div class="utm-stats ush-stats" data-ush="stats"></div>' +
             '<div class="utm-card ush-card ush-tl" data-ush="timeline-card" hidden>' +
-            '<div class="utm-card-head"><b><i class="fa fa-chart-column"></i> ' + esc(t('timeline', 'Last 24 hours')) + '</b>' +
+            '<div class="utm-card-head"><b><i class="fa fa-chart-line"></i> ' + esc(t('timeline', 'Last 24 hours')) + '</b>' +
             '<span class="ush-tl-legend" data-ush="tl-legend"></span></div>' +
             '<div data-ush="timeline"></div></div>' +
             '<div class="ush-grid">' +
@@ -1420,6 +1420,64 @@
             '<span class="ush-tl-act">' + act + '</span></li>';
     }
 
+    /* a round top for the scale whose half is a whole number too */
+    function niceTop(v) {
+        var p = Math.pow(10, Math.floor(Math.log10(Math.max(v, 4))));
+        return [1, 2, 4, 6, 8, 10].map(function (n) { return n * p; }).filter(function (n) { return n >= v && n >= 4; })[0];
+    }
+
+    /* smooth curves through [x, y] points that never overshoot them: one "C" for each step */
+    function curves(pts) {
+        var m = [], g = [];
+        pts.slice(1).forEach(function (b, i) { m.push((b[1] - pts[i][1]) / (b[0] - pts[i][0])); });
+        pts.forEach(function (x, i) {
+            var l = m[i - 1], r = m[i];
+            g.push(l === undefined ? r : r === undefined ? l : l * r <= 0 ? 0 : 2 * l * r / (l + r));
+        });
+        return pts.slice(1).map(function (b, i) {
+            var a = pts[i], d = (b[0] - a[0]) / 3;
+            return 'C' + [a[0] + d, a[1] + g[i] * d, b[0] - d, b[1] - g[i + 1] * d, b[0], b[1]].map(function (n) { return +n.toFixed(2); }).join(' ');
+        });
+    }
+
+    /* the last 24 hours as two smooth lines on one scale; each hour is a column that shows its numbers under the pointer */
+    function hoursChart(hrs, spikes, since) {
+        var last = hrs.length - 1;
+        var most = niceTop(Math.max.apply(null, hrs.map(function (h) { return Math.max(h['in'], h.out); }).concat([0])));
+        var first = 0;
+        while (first < last - 1 && hrs[first].t + 3600 <= since) {      // nothing is drawn for the hours before it counted
+            first++;
+        }
+        var x = function (i) { return 100 * i / Math.max(1, last); };
+        var y = function (n) { return 100 - 100 * n / most; };
+        var line = function (k) {
+            var pts = hrs.map(function (h, i) { return [x(i), y(h[k])]; }).slice(first);
+            var c = curves(pts), at = function (p) { return 'M' + p[0].toFixed(2) + ' ' + p[1].toFixed(2); };
+            var soFar = pts[pts.length - 2] || pts[0];                  // this hour is not over: its piece is dashed
+            return { all: at(pts[0]) + c.join(''), done: at(pts[0]) + c.slice(0, -1).join(''), now: at(soFar) + c.slice(-1).join('') };
+        };
+        var net = line('in'), dev = line('out');
+        var cols = hrs.map(function (h, i) {
+            var row = function (cls, n, what) { return '<span class="' + cls + '"><i></i><b>' + esc(num(n)) + '</b> ' + esc(what) + '</span>'; };
+            var dot = function (cls, n) { return '<i class="ush-tl-dot ' + cls + '" style="top:' + y(n).toFixed(2) + '%"></i>'; };
+            var off = i < first;
+            return '<div class="ush-tl-col' + (spikes[h.t] ? ' is-spike' : '') + (i === last ? ' is-now' : '') + (i > last / 2 ? ' is-right' : '') +
+                '" style="left:' + x(i).toFixed(2) + '%">' + (off ? '' : dot('is-in', h['in']) + dot('is-out', h.out) + (h.threat ? dot('is-threat', h.out) : '')) +
+                '<div class="ush-tl-tip"><b>' + esc(hourLabel(h.t) + ' – ' + (i === last ? 'now' : hourLabel(h.t + 3600))) + '</b>' +
+                (off ? '<span>Not counted yet</span>' : row('is-in', h['in'], 'from the Internet') + row('is-out', h.out, 'by your devices') +
+                    (h.threat ? row('is-threat', h.threat, 'known-bad') : '') + (spikes[h.t] ? '<span>Unusual wave</span>' : '')) + '</div></div>';
+        }).join('');
+        return '<div class="ush-tl-chart"><div class="ush-tl-y" aria-hidden="true"><span>' + esc(num(most)) + '</span><span>' + esc(num(most / 2)) + '</span><span>0</span></div>' +
+            '<div class="ush-tl-plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="ush-tl-fade" x1="0" y1="0" x2="0" y2="1">' +
+            '<stop offset="0"/><stop offset="1"/></linearGradient></defs><path class="ush-tl-grid" d="M0 0H100M0 50H100M0 100H100"/>' +
+            '<path class="ush-tl-area" d="' + net.all + 'V100H' + x(first).toFixed(2) + 'z"/>' +
+            [['is-in', net], ['is-out', dev]].map(function (l) {
+                return '<path class="ush-tl-line ' + l[0] + '" d="' + l[1].done + '"/><path class="ush-tl-line is-sofar ' + l[0] + '" d="' + l[1].now + '"/>';
+            }).join('') + '</svg>' + cols + '</div><div class="ush-tl-x" aria-hidden="true">' + hrs.map(function (h, i) {
+                return i === last ? '<span class="is-now">now</span>' : i % 6 === 0 ? '<span style="left:' + x(i).toFixed(2) + '%">' + esc(hourLabel(h.t)) + '</span>' : '';
+            }).join('') + '</div></div>';
+    }
+
     function renderTimeline() {
         var tl = S.status && S.status.timeline;
         var c = q('timeline-card');
@@ -1428,10 +1486,8 @@
         }
         c.hidden = false;
         var hrs = tl.hours || [];
-        var max = 1;
         var tot = { 'in': 0, out: 0, threat: 0 };
         hrs.forEach(function (h) {
-            max = Math.max(max, h['in'] + h.out);
             tot['in'] += h['in'];
             tot.out += h.out;
             tot.threat += h.threat;
@@ -1443,26 +1499,14 @@
             }
         });
         var nowTs = S.status.ts || Date.now() / 1000;
-        var bars = hrs.map(function (h, i) {
-            var pct = function (n) { return (100 * n / max).toFixed(2) + '%'; };
-            var tip = hourLabel(h.t) + '–' + hourLabel(h.t + 3600) + ': ' +
-                (h['in'] + h.out ? num(h['in']) + ' from the Internet, ' + num(h.out) + ' by your devices' +
-                    (h.threat ? ' (' + num(h.threat) + ' known-bad)' : '') : 'nothing blocked');
-            return '<div class="ush-tl-col' + (spikes[h.t] ? ' is-spike' : '') + (i === hrs.length - 1 ? ' is-now' : '') + '" title="' + esc(tip) + '">' +
-                '<i class="is-in" style="height:' + pct(h['in']) + '"></i>' +
-                '<i class="is-out" style="height:' + pct(h.out - h.threat) + '"></i>' +
-                '<i class="is-threat" style="height:' + pct(h.threat) + '"></i>' +
-                (i % 6 === 0 ? '<span class="ush-tl-x">' + esc(hourLabel(h.t)) + '</span>' : '') +
-                (i === hrs.length - 1 ? '<span class="ush-tl-x is-now">now</span>' : '') + '</div>';
-        }).join('');
         var collecting = tl.since && nowTs - tl.since < 86400;
         var evs = (tl.events || []).map(eventHtml).filter(Boolean);
         var more = S.tlAll ? evs.length : 5;
         setHtml(q('tl-legend'), '<span class="is-in"><i></i>' + esc(num(tot['in']) + ' from the Internet') + '</span>' +
             '<span class="is-out"><i></i>' + esc(num(tot.out) + ' by your devices') + '</span>' +
             '<span class="is-threat"><i></i>' + esc(num(tot.threat) + ' known-bad') + '</span>');
-        setHtml(q('timeline'), '<div class="ush-tl-chart" role="img" aria-label="' +
-            esc('Blocks per hour, last 24 hours: ' + num(tot['in']) + ' from the Internet, ' + num(tot.out) + ' by your devices') + '">' + bars + '</div>' +
+        setHtml(q('timeline'), '<div role="img" aria-label="' +
+            esc('Blocks per hour, last 24 hours: ' + num(tot['in']) + ' from the Internet, ' + num(tot.out) + ' by your devices') + '">' + hoursChart(hrs, spikes, tl.since || 0) + '</div>' +
             (collecting ? '<p class="ush-help ush-tl-note"><i class="fa fa-hourglass-half"></i> ' +
                 esc('Counting since ' + hourLabel(tl.since) + ': the chart fills in over the next hours.') + '</p>' : '') +
             '<div class="ush-tl-events"><b class="ush-tl-h">' + esc('What happened this week') + '</b>' +

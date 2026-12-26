@@ -1648,8 +1648,13 @@ def main():
         cols = pg.locator('[data-ush="timeline"] .ush-tl-col')
         check(cols.count() == 24 and pg.locator('[data-ush="timeline"] .ush-tl-col.is-spike').count() == 1 and
               'from the Internet' in pg.inner_text('[data-ush="tl-legend"]'), 'timeline: 24 hours, the wave marked, a legend')
-        tip = cols.nth(18).get_attribute('title') or ''
-        check('640 from the Internet' in tip, 'timeline: each hour says what it holds', tip)
+        cols.nth(18).hover()
+        tip = pg.locator('.ush-tl-col .ush-tl-tip:visible')
+        check(tip.count() == 1 and '640 from the Internet' in ' '.join(tip.inner_text().split()) and 'Unusual wave' in tip.inner_text(), 'timeline: each hour says what it holds', tip.all_inner_texts())
+        far = pg.evaluate('''() => { var c = document.querySelector('[data-ush="timeline-card"]').getBoundingClientRect(), bad = [];
+            document.querySelectorAll('.ush-tl-tip').forEach((x, i) => { x.style.display = 'flex'; var r = x.getBoundingClientRect(); x.style.display = ''; if (r.left < c.left || r.right > c.right) bad.push(i); }); return bad; }''')
+        lines = pg.evaluate("[...document.querySelectorAll('.ush-tl-line, .ush-tl-area')].map(x => x.getAttribute('d')).filter(d => !d || /NaN|undefined|Infinity/.test(d)).length")
+        check(not far and lines == 0, 'timeline: no read-out leaves the card, and the lines are whole', (far, lines))
         evs = pg.locator('.ush-tl-events li')
         check(evs.count() == 5 and 'ps5' in evs.first.inner_text() and 'Unusual wave' in pg.inner_text('.ush-tl-events'),
               'timeline: newest events, device by name, the wave explained', [evs.count(), evs.first.inner_text()[:80] if evs.count() else ''])
