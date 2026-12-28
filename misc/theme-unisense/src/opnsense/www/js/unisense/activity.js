@@ -81,6 +81,10 @@
             return ['sec', 'fa-triangle-exclamation', 'crit', b(e.name) + ' tried to reach a known-bad address, and was stopped',
                 esc(e.remote + (e.org ? ' (' + e.org + (e.cc ? ', ' + e.cc : '') + ')' : '') + (e.source ? ' · on ' + e.source : ''))];
         },
+        ids: function (e) {
+            return ['sec', 'fa-magnifying-glass-chart', e.stopped ? 'warn' : 'crit', b(e.name || 'The firewall or a device behind it') + ': ' + esc(e.sig),
+                esc((e.dir === 'in' ? 'From ' : 'To ') + e.remote + (e.org ? ' (' + e.org + ')' : '') + ' · Suricata, ' + (e.stopped ? 'blocked' : 'not blocked'))];
+        },
         'list-error': function (e) { return ['sec', 'fa-rotate', 'warn', 'The block list ' + b(e.name) + ' could not be updated', 'The last good copy stays in use.']; },
         'list-back': function (e) { return ['sec', 'fa-check', 'ok', 'The block list ' + b(e.name) + ' is updating again', '']; },
         'tables-error': function () { return ['sec', 'fa-shield-halved', 'crit', 'Shield\'s block lists could not be loaded into the firewall', '']; },
@@ -186,7 +190,7 @@
         var blocked = Object.keys(S.d.blocked).reduce(function (n, d) { return n + S.d.blocked[d]; }, 0);
         var longest = lost.slice().sort(function (x, y) { return off(y) - off(x); })[0];
         var rows = [['Outages', lost.length.toLocaleString(), longest ? 'longest ' + long(off(longest)) : 'none'], ['New devices', count('new').toLocaleString(), ''],
-            ['Security alerts', count('alert').toLocaleString(), ''], ['Blocked from the Internet', blocked.toLocaleString(), '']];
+            ['Security alerts', (count('alert') + count('ids')).toLocaleString(), ''], ['Blocked from the Internet', blocked.toLocaleString(), '']];
         var kept = S.d.lanes.filter(function (l) { return l.kind === 'device'; }).length;
         return '<div class="utm-card uac-facts"><div class="utm-card-head"><b><i class="fa fa-list-check"></i> In short</b></div><dl>' + rows.map(function (r) {
             return '<div><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + (r[2] ? '<small>' + esc(r[2]) + '</small>' : '') + '</dd></div>';

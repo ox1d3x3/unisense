@@ -88,6 +88,10 @@ jobs:
         run: python3 tests/test-activity.py
       - name: Keep watch (devices that go away and come back; the real ping and ARP table run in freebsd.yml)
         run: python3 tests/test-watch.py
+      - name: Suricata's alerts in Shield (with the real Suricata)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends suricata
+          python3 tests/test-idslog.py
       - name: Guest Wi-Fi, on and off times, and why a device is slow
         run: python3 tests/test-wifimore.py
       - name: QR codes, read back with another decoder

@@ -2252,6 +2252,8 @@ def main():
         pg.fill('[data-upv-kind="adguard"] [name="agh_url"]', 'http://192.168.1.5:3000')
         pg.fill('[data-upv-kind="adguard"] [name="agh_user"]', 'admin')
         pg.fill('[data-upv-kind="adguard"] [name="agh_pass"]', 'pw')
+        # OPNsense's layout does this to the forms it finds when the page is ready: ours may be drawn before that
+        pg.evaluate("jQuery('form').submit(function () { return false; })")
         pg.click('[data-upv-kind="adguard"] button[type="submit"]')
         for _ in range(50):          # the save and the connection test, however slow the machine
             if any(u.endswith('/privacy/set') for u, _, _ in posts) and 'AdGuard' in pg.inner_text('[data-upv="state"]'):
@@ -2479,6 +2481,92 @@ def main():
             check(not errs, 'no console errors: ' + '; '.join(errs))
             ctx.close()
 
+        # ---- Suricata among the security alerts, and double NAT on the Network Map
+        import server as _s2
+        SH2 = _s2.Handler.SH
+        keep2 = {k: SH2.get(k) for k in ('ack', 'dismissed', 'ids', 'ids_mute', 'suri')}
+        keep2['dismissed'] = keep2['dismissed'] or set()
+        SH2.update(ack=0, dismissed=set(), suri='')
+        ctx = b.new_context(viewport={'width': 1500, 'height': 1100}); pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/shield.html'); pg.wait_for_selector('[data-ush="alerts"] tbody tr', timeout=15000)
+        check(pg.locator('[data-ush-sid]').count() == 0 and pg.locator('[data-ush="alerts-card"] .utm-card-head b').inner_text().strip() == 'Security alerts', 'Suricata off: none of its alerts')
+        pg.click('[data-ush-tab="settings"]'); pg.wait_for_timeout(300)
+        if pg.locator('[data-ush="addons-card"].is-open').count() == 0:
+            pg.click('[data-ush="addons-card"] .utm-card-head')
+        check(pg.is_disabled('[data-ush-ids="on"]') and 'Intrusion Detection is off' in pg.inner_text('[data-ush="ids"]'), 'settings: it says that Suricata is off')
+        SH2['suri'] = 'ids'
+        pg.reload(); pg.wait_for_selector('[data-ush-sid]', state='attached', timeout=15000)
+        if pg.locator('[data-ush-tab="overview"]').count():
+            pg.click('[data-ush-tab="overview"]')
+        rows = {r.get_attribute('data-ush-sid'): ' '.join(r.inner_text().split()) for r in pg.locator('[data-ush-sid]').all()}
+        check(len(rows) == 3 and 'LeftHook' in rows['2045001'] and 'Not blocked' in rows['2045001'] and '142.11.240.191' in rows['2045001'], f'Suricata: its alerts among the others {rows}')
+        check('or a device behind it' in rows['2522034'] and '20 or more other addresses' in rows['2522034'] and 'Blocked' in rows['2001569'].replace('Not blocked', ''), 'one that names no device says so; many addresses are one line; blocked ones are told apart')
+        pg.locator('[data-ush-sid="2522034"] [data-ush-action="dismiss"]').click(); pg.wait_for_timeout(500)
+        check(pg.locator('[data-ush-sid="2522034"]').count() == 0 and '100.64.12.34|s2522034' in SH2['dismissed'], f"dismissed by its rule {SH2['dismissed']}")
+        pg.locator('[data-ush-sid="2001569"] [data-ush-action="ids-mute"]').click(); pg.wait_for_timeout(900)
+        check(SH2['ids_mute'] == ['2001569'] and pg.locator('[data-ush-sid="2001569"]').count() == 0, f"muted {SH2['ids_mute']}")
+        pg.click('[data-ush-tab="settings"]'); pg.wait_for_timeout(300)
+        if pg.locator('[data-ush="addons-card"].is-open').count() == 0:
+            pg.click('[data-ush="addons-card"] .utm-card-head')
+        pg.wait_for_selector('.ush-ids-muted .ush-chip', timeout=8000)
+        check('Unusual Port 445' in pg.inner_text('.ush-ids-muted') and 'WAN only' in pg.inner_text('[data-ush="ids"]') and 'Detects only' in pg.inner_text('[data-ush="ids"]'), 'settings: what is muted, by name; that it listens on WAN only')
+        pg.click('[data-ush-action="ids-unmute"]'); pg.wait_for_timeout(900)
+        check(SH2['ids_mute'] == [] and pg.locator('[data-ush-sid="2001569"]').count() == 1, 'and back again')
+        pg.select_option('[data-ush-ids="level"]', 'all'); pg.wait_for_timeout(700)
+        check(SH2['ids'] == 'all', 'everything, also scans')
+        pg.locator('[data-ush-ids="on"]').evaluate('e => e.click()'); pg.wait_for_timeout(1200)
+        check(SH2['ids'] == 'off' and pg.locator('[data-ush-sid]').count() == 0 and pg.locator('[data-ush="alerts"] tbody tr').count() >= 1, 'switched off here: only Shield\'s own are left')
+        check(not errs, 'Suricata alerts: no console errors: ' + '; '.join(errs)); ctx.close()
+        SH2.update(keep2, ids='mine', ids_mute=[], suri='ids')
+        ctx = b.new_context(viewport={'width': 390, 'height': 844}); pg = ctx.new_page()
+        pg.goto(f'{base}/shield.html'); pg.wait_for_selector('[data-ush-sid]', state='attached', timeout=15000); pg.wait_for_timeout(500)
+        check(pg.evaluate('document.documentElement.scrollWidth') <= 390, 'Suricata alerts on a phone: nothing runs off the screen'); ctx.close()
+        SH2.update(keep2); SH2['suri'] = ''
+        # the map: judged by the WAN's own address, nothing is sent anywhere
+        ctx = b.new_context(viewport={'width': 1500, 'height': 1000}); pg = ctx.new_page(); errs = []; watch(pg, errs)
+        wan = {'addr4': '100.64.12.34/22', 'addr6': '', 'gateways': ['100.64.12.1']}; own = {'nat': True}; extra = []
+
+        def overview(route):
+            d = route.fetch().json()
+            for r in d['rows']:
+                if r['identifier'] == 'wan':
+                    r.update(wan)
+            d['rows'] += extra
+            route.fulfill(status=200, content_type='application/json', body=json.dumps(d))
+
+        def layout(route):
+            route.fulfill(status=200, content_type='application/json', body=json.dumps(dict(route.fetch().json(), **own)))
+        pg.route('**/api/interfaces/overview/interfaces_info*', overview); pg.route('**/api/unisense/networkmap/layout', layout)
+
+        def card():
+            pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(1200)
+            if pg.locator('.usn-nat-tag').count() == 0:
+                return ''
+            pg.locator('.usn-nat-tag').evaluate('e => e.click()'); pg.wait_for_selector('.usn-nat')
+            return pg.inner_text('.usn-pop')
+        c = card()
+        check('CGNAT' in c and 'Ask your provider' in c and pg.locator('.usn-nat a').count() == 0, f'double NAT: the provider\'s (100.64) {c[:80]}')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+        check(pg.locator('.usn-nat').count() == 0, 'Escape closes it')
+        wan.update(addr4='192.168.0.2/24', gateways=['192.168.0.1'], addr6='2001:db8::2/64')
+        c = card()
+        check('bridge mode' in c and '192.168.0.2' in c and 'IPv6 is not affected' in c and pg.get_attribute('.usn-nat a', 'href') == 'http://192.168.0.1/', 'your own modem or router: what to do, and the way to its page')
+        pg.click('[data-usn="nat"]'); pg.wait_for_timeout(400)
+        check(pg.locator('.usn-nat-tag').count() == 0 and pg.locator('.usn-nat').count() == 0, 'the setting switches it off')
+        pg.reload(); pg.wait_for_selector('.usn-tile'); pg.wait_for_timeout(900)
+        check(pg.locator('.usn-nat-tag').count() == 0 and not pg.is_checked('[data-usn="nat"]'), 'and is remembered')
+        pg.click('[data-usn="nat"]'); pg.wait_for_selector('.usn-toast.is-on')
+        check('Double NAT found' in pg.inner_text('.usn-toast') and pg.locator('.usn-nat-tag').count() == 1, 'on again: it says what it found')
+        for name, w, o, x, want in (('172.16-31', {'addr4': '172.20.0.2/16'}, True, [], True), ('172.32 is public', {'addr4': '172.32.0.2/16'}, True, [], False), ('a public address', {'addr4': '203.0.113.5/24'}, True, [], False),
+                                    ('this firewall does not translate itself', {'addr4': '192.168.0.2/24'}, False, [], False), ('no IPv4', {'addr4': ''}, True, [], False),
+                                    ('a LAN with a route behind it is not the Internet side', {'addr4': '203.0.113.5/24'}, True, [{'identifier': 'opt8', 'description': 'LAB', 'status': 'up', 'enabled': True, 'config': {}, 'device': 'igc3', 'macaddr': '', 'link_type': 'dhcp', 'gateways': ['10.8.0.1'], 'addr4': '10.8.0.2/24', 'addr6': ''}], False),
+                                    ('a VPN with a gateway is not the Internet side', {'addr4': '203.0.113.5/24'}, True, [{'identifier': 'opt9', 'description': 'VPN', 'status': 'up', 'enabled': True, 'config': {}, 'device': 'wg1', 'macaddr': '', 'link_type': 'static', 'gateways': ['10.9.0.1'], 'addr4': '10.9.0.2/24', 'addr6': ''}], False)):
+            wan.update(w); own['nat'] = o; extra[:] = x
+            check(bool(card()) == want, f'double NAT: {name}')
+        extra[:] = []; wan.update(addr4='203.0.113.5/24'); own['nat'] = True; card()
+        pg.click('[data-usn="nat"]'); pg.wait_for_timeout(300); pg.click('[data-usn="nat"]'); pg.wait_for_timeout(300)
+        check('No double NAT: WAN has a public address' in pg.inner_text('.usn-toast'), 'all is well: it says that too', pg.inner_text('.usn-toast'))
+        check(not errs, 'double NAT: no console errors: ' + '; '.join(errs)); ctx.close()
         # ---- keep watch (Network Map, Activity) and phone alerts by QR code
         import server as _srv
         PR = _srv.Handler.PR

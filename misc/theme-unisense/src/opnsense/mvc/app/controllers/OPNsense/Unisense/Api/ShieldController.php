@@ -40,7 +40,7 @@ use OPNsense\Unisense\Shield;
  */
 class ShieldController extends ApiControllerBase
 {
-    const FIELDS = ['enabled', 'countries', 'feeds', 'allowlist', 'vtkey', 'abuseipdbkey', 'autolookup'];
+    const FIELDS = ['enabled', 'countries', 'feeds', 'allowlist', 'vtkey', 'abuseipdbkey', 'autolookup', 'ids', 'ids_mute'];
 
     private function runJson($action, $timeout = 60)
     {
@@ -68,6 +68,9 @@ class ShieldController extends ApiControllerBase
             'abuseipdbkey' => (string)$mdl->abuseipdbkey !== '',
             // look alert addresses up by themselves when a key is set (the manual check always does)
             'autolookup' => (string)$mdl->autolookup !== '0',
+            // Suricata's alerts: mine | all | off, and the rules not to hear about
+            'ids' => (string)$mdl->ids ?: 'mine',
+            'ids_mute' => $list($mdl->ids_mute),
         ];
     }
 
@@ -125,6 +128,9 @@ class ShieldController extends ApiControllerBase
             return ['result' => 'failed', 'error' => implode('; ', $res['errors'])];
         }
         $backend = new Backend();
+        if (!$res['changed'] && isset($new['ids_only'])) {      // what is shown, not what is blocked: pf is left alone
+            return ['result' => 'saved', 'settings' => $this->settings(), 'apply' => null];
+        }
         if ($res['changed']) {
             if ($res['aliases']) {
                 $backend->configdRun('template reload OPNsense/Filter');
@@ -183,6 +189,7 @@ class ShieldController extends ApiControllerBase
 
     /**
      * POST {enabled, countries[], feeds[], allowlist[], vtkey, abuseipdbkey, autolookup} (any subset)
+     * ids (mine|all|off) and ids_mute[]: Suricata's alerts
      */
     public function setAction()
     {
@@ -201,6 +208,9 @@ class ShieldController extends ApiControllerBase
                 if (array_key_exists($f, $in)) {
                     $s[$f] = $in[$f];
                 }
+            }
+            if (!array_diff(array_keys($in), ['ids', 'ids_mute'])) {
+                $s['ids_only'] = true;
             }
             return $s;
         }, 'UniSense Shield: settings saved');
@@ -344,7 +354,9 @@ class ShieldController extends ApiControllerBase
             return ['ok' => false, 'error' => 'POST required'];
         }
         $dev = $this->address($this->input('device'));
-        $rem = $this->address($this->input('remote'));
+        $rem = $this->input('remote');
+        // Suricata's alerts go by the rule's number
+        $rem = is_string($rem) && preg_match('/^s[1-9][0-9]{0,9}$/D', $rem) ? $rem : $this->address($rem);
         if ($dev === null || $rem === null) {
             return ['ok' => false, 'error' => 'invalid address'];
         }

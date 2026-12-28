@@ -39,6 +39,14 @@ or email.
 Plugin Changelog
 ================
 
+1.57.0
+
+* Suricata (Intrusion Detection): its alerts among Shield's security alerts,
+  on the dashboard, in Activity and on your phone; mute the rules you know
+* Network Map: detects double NAT (a second router in front of the firewall,
+  or the provider's CGNAT) and says what helps; with a setting to switch it off
+* Privacy: a Save button that now and then did nothing until a reload
+
 1.56.1
 
 * Phone alerts: what to do when a phone's camera shows the code as text only

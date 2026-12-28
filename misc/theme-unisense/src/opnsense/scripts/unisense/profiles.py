@@ -480,6 +480,7 @@ def device_label(cfg, mac, ips=()):
 
 TITLES = {
     'alerts': 'A device tried to reach a known-bad address',
+    'ids': 'Suricata alert',
     'requests': 'New unblock request',
     'devices': 'New device on your network',
     'test': 'UniSense test message',
@@ -603,9 +604,19 @@ def collect_events(st, cfg, new_macs, seen, ts):
     if 'alerts' not in cur:          # the first run: nothing from before
         cur['alerts'] = cur['requests'] = int(ts)
     ev = cfg['events']
-    shield_st = tm.load_json(sh.STATE_FILE, {})
-    alerts = [a for a in sh.visible_alerts(shield_st) if a.get('first', 0) > cur['alerts']] \
-        if isinstance(shield_st, dict) else []
+    shield_st = sh.load_json(sh.STATE_FILE, {})
+    shown = sh.visible_alerts(shield_st) if isinstance(shield_st, dict) else []
+    alerts = [a for a in shown if a.get('first', 0) > cur['alerts'] and not a.get('sid')]
+    # Suricata's: by when they were read (its log comes in later than the firewall's); not those from before
+    ids = [a for a in shown if a.get('sid') and a.get('added', 0) > cur.setdefault('ids', int(ts) - 90) and not a.get('old')]
+    if ids:
+        cur['ids'] = max(a['added'] for a in ids)
+        if ev['alerts']:
+            labels = ip_labels(st, cfg)
+            queue(st, 'ids', ['%s: %s (%s %s%s). %s' % (
+                'The firewall or a device behind it' if a.get('door') else labels.get(a['device'], a['device']), a.get('sig', ''),
+                'from' if a.get('dir') == 'in' else 'to', a['remote'], ', %s' % a['org'] if a.get('org') else '',
+                'Blocked.' if a.get('stopped') else 'Only reported.') for a in ids])
     if alerts:
         cur['alerts'] = max(a['first'] for a in alerts)
         if ev['alerts']:

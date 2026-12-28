@@ -395,10 +395,11 @@ class NetworkmapController extends ApiMutableModelControllerBase
         return $this->unforget($this->input('mac'), $this->input('label'), $this->input('pin'));
     }
 
-    /** GET: the arrangement {mac: [dx, dy]} */
+    /** GET: the arrangement {mac: [dx, dy]}; nat: this firewall translates addresses (one half of a double NAT) */
     public function layoutAction()
     {
-        return ['layout' => (object)$this->layoutList()];
+        $nat = Config::getInstance()->object()->nat;
+        return ['layout' => (object)$this->layoutList(), 'nat' => (string)($nat->outbound->mode ?? '') !== 'disabled'];
     }
 
     /** POST {layout: {mac: [dx, dy]}}: the whole arrangement ({} = back to automatic) */

@@ -1409,3 +1409,14 @@
 .usn-watch { display: flex; align-items: center; gap: 9px; margin: 0 0 6px; color: var(--usn-heading); font-weight: 600; cursor: pointer; }
 .usn-watch input { flex: none; margin: 0; }
 .usn-tile.is-missing { opacity: 1; border-color: color-mix(in srgb, var(--usn-crit-text) 45%, var(--usn-line-2)); }
+
+/* double NAT (1.57) */
+.usn-nat-tag { flex: none; padding: 1px 7px; border: 0; border-radius: 999px; background: var(--usn-warn-soft); color: var(--usn-warn-text); font-size: 10px; font-weight: 700; line-height: 1.5; cursor: pointer; }
+.usn-nat-tag:hover, .usn-nat-tag:focus-visible { outline: 1.5px solid currentColor; }
+.usn-pop-sock.is-nat { background: var(--usn-warn-soft); color: var(--usn-warn-text); }
+.usn-nat { padding: 2px 4px 0; color: var(--usn-text-2, var(--usn-text-3)); font-size: 12.5px; line-height: 1.45; }
+.usn-nat p { margin: 0 0 8px; }
+.usn-nat > b { color: var(--usn-heading); font-weight: 600; }
+.usn-nat ul { margin: 4px 0 10px; padding-left: 18px; }
+.usn-nat li { margin-bottom: 4px; }
+.usn-nat code { padding: 0 4px; background: none; color: var(--usn-heading); }

@@ -118,6 +118,14 @@
 .ush-feeds.is-off .ush-feed { opacity: .55; }
 .ush-feed.is-missing { opacity: .7; }
 .ush-addon-link { margin-top: 2px; }
+.ush-ids-level { display: block; margin: 6px 0; font-weight: 400; }
+.ush-ids-level select { width: auto; max-width: 100%; height: 34px; padding: 4px 30px 4px 10px; line-height: 1.4; }
+.ush-ids { border-top: 1px solid var(--utm-line, var(--us-line)); }
+.ush-ids-muted { margin: 6px 0 2px; }
+.ush-ids-muted .ush-chip { max-width: 100%; font-size: 12px; }
+.ush-sig { display: block; margin-bottom: 3px; color: var(--utm-heading); font-weight: 600; overflow-wrap: anywhere; }
+.ush-sig-to { display: flex; align-items: center; gap: 7px; }
+.ush-sig-to em { color: var(--utm-text-3); font-style: normal; font-size: 12px; }
 .ush-addon-link a { color: var(--utm-accent); }
 .ush-ok { color: var(--utm-ok-text, #2e9e5b) !important; }
 .ush-auto { display: flex; gap: 12px; align-items: flex-start; margin: 4px 0 10px; padding-top: 10px; border-top: 1px solid var(--utm-line-2); }

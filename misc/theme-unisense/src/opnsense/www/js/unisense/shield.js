@@ -274,9 +274,9 @@
             '<div class="ush-grid">' +
             '<div class="ush-col">' +
             '<div class="utm-card ush-card ush-alerts" data-ush="alerts-card" hidden>' +
-            '<div class="utm-card-head"><b><i class="fa fa-triangle-exclamation"></i> ' + esc(t('alertsTitle', 'Devices that tried to reach a known-bad address')) + '</b>' +
+            '<div class="utm-card-head"><b><i class="fa fa-triangle-exclamation"></i> ' + esc(t('alertsTitle', 'Security alerts')) + '</b>' +
             '<button type="button" class="btn btn-default btn-xs ush-head-btn" data-ush-action="ack" data-ush="ack">' + esc(t('markSeen', 'Mark as seen')) + '</button></div>' +
-            '<p class="ush-help">' + esc(t('alertsHelp', 'Shield refused these connections. A device that keeps trying may be infected: check it, update it, or scan it.')) + '</p>' +
+            '<p class="ush-help">' + esc(t('alertsHelp', 'A device that keeps coming back here may be infected: check it, update it, or scan it.')) + '</p>' +
             '<div data-ush="alerts"></div></div>' +
             '<div class="utm-card ush-card ush-devs" data-ush="devices-card" hidden>' +
             '<div class="utm-card-head"><b><i class="fa fa-laptop"></i> ' + esc(t('devices', 'Your devices this week')) + '</b></div>' +
@@ -299,7 +299,7 @@
                 '<label class="ush-switch" title="Threat lists on or off"><input type="checkbox" data-ush="enabled"><span></span></label>') +
             card('vpn', t('vpn', 'VPN apps'), t('vpnHelp', 'Stops devices using commercial VPN services (NordVPN, PIA, ExpressVPN, Mullvad …) by their networks and the usual VPN ports. Xbox and PlayStation party chat ports stay open. Leave it off if you use a VPN yourself.'), '',
                 '<label class="ush-switch" title="VPN apps blocked"><input type="checkbox" data-ush-feed="vpn"><span></span></label>') +
-            card('addons', t('addons', 'Q-Feeds and CrowdSec'), t('addonsHelp', 'Two OPNsense plugins that block known-bad addresses too. Switch them here; everything else stays on their own pages.'),
+            card('addons', t('addons', 'Q-Feeds, CrowdSec and Suricata'), t('addonsHelp', 'Other protection on this firewall. Switch it here; everything else stays on its own page.'),
                 '<ul class="ush-feeds" data-ush="addons"></ul>') +
             card('countries', t('countries', 'Blocked countries'), t('countriesHelp', 'Connections from these countries are dropped, and your devices cannot connect to them.'),
                 '<div class="ush-chips" data-ush="chips"></div>' +
@@ -334,6 +334,7 @@
             '<a href="https://db-ip.com" target="_blank" rel="noopener">DB-IP</a> (CC BY 4.0)</div>';
 
         q('lists-card').insertAdjacentHTML('beforeend', '<div class="ush-msg" data-ush="lists-msg"></div>');
+        q('addons-card').insertAdjacentHTML('beforeend', '<ul class="ush-feeds ush-ids" data-ush="ids"></ul><div class="ush-msg" data-ush="ids-msg"></div>');
         var list = q('cc-list');
         list.innerHTML = CODES.map(function (cc) {
             return '<option value="' + esc(countryName(cc) + ' (' + cc + ')') + '">';
@@ -882,6 +883,10 @@
         var parts = Object.keys(ADDONS).filter(function (k) { return a[k] && a[k].installed; }).map(function (k) {
             return ADDONS[k].short + ' ' + (a[k][ADDONS[k].field] ? 'on' : 'off');
         });
+        var ids = (S.status || {}).ids;
+        if (ids && ids.on) {
+            parts.push('Suricata ' + (S.settings && S.settings.ids === 'off' ? 'hidden' : 'on'));
+        }
         return parts.length ? parts.join(' · ') : 'not installed';
     }
 
@@ -939,6 +944,32 @@
                 (note2 ? '<small class="' + (note2.error ? 'ush-err' : 'ush-ok') + '">' + (note2.error ? '<i class="fa fa-triangle-exclamation"></i> ' : '<i class="fa fa-check"></i> ') + esc(note2.text) + '</small>' : '') +
                 '<small class="ush-addon-link">' + link + '</small></span></li>';
         }).join(''));
+    }
+
+    /* Suricata (OPNsense's own Intrusion Detection): its alerts among Shield's */
+    function renderIds() {
+        var el = q('ids'), x = (S.status || {}).ids, s = S.settings;
+        if (!el || !x || !s) {
+            return;
+        }
+        var show = s.ids !== 'off';
+        var meta = !x.on ? '' : show ? plural(x.today[0], 'alert', 'alerts') + ' today' + (x.today[1] ? ' · ' + x.today[1].toLocaleString() + ' left out: not a sign of infection or attack' : '') : '';
+        setHtml(el, '<li class="ush-feed' + (x.on && show ? ' is-on' : '') + (x.on ? '' : ' is-missing') + '">' +
+            '<label class="ush-switch ush-switch-sm" title="Suricata alerts here"><input type="checkbox" data-ush-ids="on"' + (x.on && show ? ' checked' : '') + (x.on ? '' : ' disabled') +
+            ' aria-label="Suricata alerts here"><span></span></label>' +
+            '<span class="ush-feed-body"><span class="ush-feed-name"><b>Suricata alerts</b>' + (x.on ? '<span class="ush-tag is-in">' + (x.ips ? 'Detects and blocks' : 'Detects only') + '</span>' : '') + '</span>' +
+            '<small>What OPNsense\'s Intrusion Detection finds, among the security alerts, in Activity and on your phone.</small>' +
+            (x.on ? '' : '<small>Intrusion Detection is off. It inspects all traffic, which takes memory and speed: turn it on only if your box has both to spare.</small>') +
+            (meta ? '<small class="ush-feed-meta">' + esc(meta) + '</small>' : '') +
+            (x.on && show ? '<label class="ush-ids-level"><select class="form-control" data-ush-ids="level" aria-label="Which Suricata alerts">' +
+                '<option value="mine"' + (s.ids === 'mine' ? ' selected' : '') + '>Signs of infection or attack (recommended)</option>' +
+                '<option value="all"' + (s.ids === 'all' ? ' selected' : '') + '>Everything Suricata reports</option></select></label>' : '') +
+            (x.wan_only && show ? '<small>It listens on WAN only, where all devices share the firewall\'s address. Add LAN to its interfaces to always see which device it was.</small>' : '') +
+            (x.muted.length ? '<span class="ush-chips ush-ids-muted">' + x.muted.filter(function (m) { return s.ids_mute.indexOf(String(m.sid)) !== -1; }).map(function (m) {
+                return '<span class="ush-chip" title="Rule ' + esc(m.sid) + '"><i class="fa fa-bell-slash" aria-hidden="true"></i> ' + esc(m.name || 'Rule ' + m.sid) +
+                    '<button type="button" class="ush-chip-x" data-ush-action="ids-unmute" data-sid="' + esc(m.sid) + '" aria-label="Show this rule again"><i class="fa fa-xmark"></i></button></span>';
+            }).join('') + '</span>' : '') +
+            '<small class="ush-addon-link"><a href="/ui/ids">Intrusion Detection</a></small></span></li>');
     }
 
     /* the plugin's own API: a POST that tells its status (403: no privilege, 404: not there) */
@@ -1010,6 +1041,7 @@
     function renderForms() {
         renderAllows();
         renderAddons();
+        renderIds();
         var s = S.settings;
         var ta = q('allowlist');
         if (document.activeElement !== ta && !ta.__dirty) {
@@ -1220,7 +1252,45 @@
     }
 
     function alertKey(x) {
-        return x.device + '|' + x.remote;
+        return x.device + '|' + (x.sid ? 's' + x.sid : x.remote);     // Suricata's: by the rule
+    }
+
+    /* Suricata: the rule's name, who was at the other end, and whether it was stopped */
+    function idsRow(x) {
+        var more = (x.others || []).length;
+        return '<tr class="' + (x['new'] ? 'is-new' : '') + '" data-ush-sid="' + esc(x.sid) + '"><td>' + (x.door ? '<span class="utm-dev"><b>The firewall</b><small>or a device behind it</small></span>' : devHtml(x.device)) + '</td>' +
+            '<td><b class="ush-sig" title="' + esc('Rule ' + x.sid + (x.cat ? ' · ' + x.cat : '')) + '">' + esc(x.sig) + '</b><span class="ush-sig-to"><em>' + (x.dir === 'in' ? 'from' : 'to') + '</em>' +
+            (x.dir === 'lan' ? devHtml(x.remote) : remoteHtml(x.remote, x.cc, x.org)) + (x.port ? '<small class="ush-port">' + esc(String(x.proto || '').toUpperCase() + ' ' + x.port) + '</small>' : '') + '</span>' +
+            (more ? '<small class="ush-port">and ' + (more >= 20 ? '20 or more' : more) + ' other ' + (more === 1 ? 'address' : 'addresses') + '</small>' : '') + (x.dir === 'lan' ? '' : repHtml(x.rep)) + '</td>' +
+            '<td><span class="ush-tag"><i class="fa fa-magnifying-glass-chart"></i> Suricata</span> <span class="ush-tag ' + (x.stopped ? 'is-in">Blocked' : 'is-both">Not blocked') + '</span></td>' +
+            '<td class="ush-nowrap">' + esc(ago(x.last)) + '<small>' + esc(plural(x.count, 'time', 'times')) + '</small></td>' +
+            '<td class="ush-c-act">' + (x.dir === 'lan' ? '' : checkBtn(x.remote)) +
+            '<button type="button" class="btn btn-default btn-xs ush-icon-btn" data-ush-action="ids-mute" data-sid="' + esc(x.sid) + '" title="Mute: never show this rule again (undo in Settings)" aria-label="Mute this rule"><i class="fa fa-bell-slash"></i></button>' +
+            '<button type="button" class="btn btn-default btn-xs ush-icon-btn" data-ush-action="dismiss" data-device="' + esc(x.device) + '" data-remote="s' + esc(x.sid) +
+            '" title="Dismiss: hide until it happens again" aria-label="Dismiss"><i class="fa fa-xmark"></i></button></td></tr>';
+    }
+
+    function setMuted(sid, on) {
+        var list = ((S.settings || {}).ids_mute || []).filter(function (m) { return String(m) !== sid; });
+        if (on) {
+            list.push(sid);
+            if (S.alerts) {
+                S.alerts.alerts.forEach(function (x) {
+                    if (String(x.sid) === sid) {
+                        S.dismissed[alertKey(x)] = true;
+                    }
+                });
+                renderAlerts();
+            }
+        } else {
+            S.dismissed = Object.keys(S.dismissed).reduce(function (o, k) {
+                if (k.slice(-sid.length - 2) !== '|s' + sid) {
+                    o[k] = true;
+                }
+                return o;
+            }, {});
+        }
+        save({ ids_mute: list }, 'ids-msg').then(loadAlerts);
     }
 
     function renderAlerts() {
@@ -1247,9 +1317,12 @@
             feeds[f.id] = f.name;
         });
         function table(rows) {
-            return '<div class="utm-table-wrap ush-alerts-wrap"><table class="utm-table ush-table"><thead><tr><th>Device</th><th>Tried to reach</th>' +
-                '<th>List</th><th>Seen</th><th></th></tr></thead><tbody>' +
+            return '<div class="utm-table-wrap ush-alerts-wrap"><table class="utm-table ush-table"><thead><tr><th>Device</th><th>What</th>' +
+                '<th>Found by</th><th>Seen</th><th></th></tr></thead><tbody>' +
                 rows.map(function (x) {
+                    if (x.sid) {
+                        return idsRow(x);
+                    }
                     return '<tr class="' + (x['new'] ? 'is-new' : '') + '"><td>' + devHtml(x.device) + '</td>' +
                         '<td>' + remoteHtml(x.remote, x.cc, x.org) + (x.port ? '<small class="ush-port">' + esc(x.proto.toUpperCase() + ' ' + x.port) + '</small>' : '') +
                         repHtml(x.rep) + '</td>' +
@@ -1431,6 +1504,12 @@
             text = '<b>' + esc(devName(e.device) || e.device) + '</b> tried to reach a known-bad address ' +
                 remoteHtml(e.remote, e.cc, e.org) + (e.source ? ' <span class="ush-pill is-bad">' + esc(e.source) + '</span>' : '');
             act = checkBtn(e.remote);
+        } else if (e.kind === 'ids') {
+            icon = 'fa-magnifying-glass-chart';
+            cls = e.stopped ? 'is-warn' : 'is-bad';
+            text = '<b>' + esc(e.door ? 'The firewall or a device behind it' : devName(e.device) || e.device) + '</b>: ' + esc(e.sig) + ' ' + remoteHtml(e.remote, e.cc, e.org) +
+                ' <span class="ush-pill is-bad">Suricata</span>' + (e.stopped ? ' <small>blocked</small>' : '');
+            act = e.dir === 'lan' ? '' : checkBtn(e.remote);
         } else if (e.kind === 'spike') {
             icon = 'fa-wave-square';
             cls = 'is-warn';
@@ -1825,6 +1904,11 @@
             });
             return;
         }
+        var ids = el.getAttribute && el.getAttribute('data-ush-ids');
+        if (ids) {
+            save({ ids: ids === 'on' ? (el.checked ? 'mine' : 'off') : el.value }, 'ids-msg').then(loadAlerts);
+            return;
+        }
         var addon = el.getAttribute && el.getAttribute('data-ush-addon');
         if (addon && ADDONS[addon] && S.addons && !(S.addonBusy || {})[addon]) {
             switchAddon(addon, el.checked);
@@ -1889,6 +1973,8 @@
                 ((S.alerts && S.alerts.alerts) || []).forEach(function (x) { S.dismissed[alertKey(x)] = true; });
                 renderAlerts();
                 post(API + 'dismissAll', {}).then(function () { loadAlerts(); });
+            } else if (act === 'ids-mute' || act === 'ids-unmute') {
+                setMuted(a.getAttribute('data-sid'), act === 'ids-mute');
             } else if (act === 'dismiss') {
                 var key = a.getAttribute('data-device') + '|' + a.getAttribute('data-remote');
                 S.dismissed[key] = true;      // the alert list is cached for a few seconds: hide it here at once

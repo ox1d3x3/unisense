@@ -920,7 +920,21 @@ class Handler(SimpleHTTPRequestHandler):
 
     # ---- Shield (scripts/unisense/shield.py output) ----
     SH = {'enabled': True, 'countries': ['RU', 'KP'], 'feeds': ['spamhaus', 'feodo', 'et', 'cins', 'dshield'],
-          'allowlist': ['203.0.113.7'], 'vtkey': True, 'abuseipdbkey': False, 'autolookup': True, 'ack': 0, 'allows': {}}
+          'allowlist': ['203.0.113.7'], 'vtkey': True, 'abuseipdbkey': False, 'autolookup': True, 'ack': 0, 'allows': {},
+          'suri': '', 'ids': 'mine', 'ids_mute': []}        # suri: Suricata is '' (off), 'ids' or 'ips'
+    SH_IDS = [('192.168.1.42', '142.11.240.191', '35361', 'out', 2045001, 'ET MALWARE Win32/LeftHook Stealer Browser Extension Config Inbound', 1, False, False, 'US', 'HOSTWINDS', 4, []),
+              ('100.64.12.34', '185.220.101.34', '443', 'out', 2522034, 'ET MALWARE <b>CnC</b> & "Checkin" to a known server', 1, True, False, 'DE', 'ARTIKEL10', 212, ['185.220.101.%d' % i for i in range(20)]),
+              ('192.168.20.15', '192.168.1.5', '445', 'lan', 2001569, 'ET SCAN Behavioral Unusual Port 445 traffic Potential Scan or Infection', 2, False, True, '', '', 31, ['192.168.1.10'])]
+
+    def sh_ids(self):
+        sh = self.SH
+        if not sh['suri'] or sh['ids'] == 'off':
+            return []
+        now, dis = int(time.time()), sh.get('dismissed', set())
+        return [{'device': d, 'remote': r, 'port': p, 'proto': 'tcp', 'dir': w, 'sid': i, 'sig': n, 'cat': 'A Network Trojan was detected', 'sev': v, 'door': o, 'stopped': x,
+                 'cc': c, 'org': g, 'count': k, 'others': m, 'lists': [], 'source': 'Suricata', 'first': now - 7000, 'last': now - 400 * (j + 1), 'new': now - 400 * (j + 1) > sh['ack']}
+                for j, (d, r, p, w, i, n, v, o, x, c, g, k, m) in enumerate(self.SH_IDS) if str(i) not in sh['ids_mute'] and '%s|s%d' % (d, i) not in dis]
+
     SH_FEEDS = [
         ('spamhaus', 'Spamhaus DROP', 'threat', True, 'Hijacked and criminal networks that should never be reached at all.', 1489),
         ('feodo', 'abuse.ch Feodo Tracker', 'threat', True, 'Active botnet command servers (Emotet, QakBot, Dridex …); often only a handful at a time.', 3),
@@ -933,7 +947,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def sh_settings(self):
         sh = self.SH
-        return {k: sh[k] for k in ('enabled', 'countries', 'feeds', 'allowlist', 'vtkey', 'abuseipdbkey', 'autolookup')}
+        return {k: sh[k] for k in ('enabled', 'countries', 'feeds', 'allowlist', 'vtkey', 'abuseipdbkey', 'autolookup', 'ids', 'ids_mute')}
 
     def sh_status(self):
         now = int(time.time())
@@ -964,6 +978,8 @@ class Handler(SimpleHTTPRequestHandler):
                 'updated': now - 600, 'stats': {'today': days[-1]['counts'], 'week': week, 'days': days},
                 'alerts': unseen, 'alerts_total': 2, 'keys': {'vt': sh['vtkey'], 'abuseipdb': sh['abuseipdbkey'], 'auto': sh['autolookup']},
                 'db': True, 'errors': [], 'home': 'AU',
+                'ids': {'on': bool(sh['suri']), 'ips': sh['suri'] == 'ips', 'level': sh['ids'], 'today': [len(self.sh_ids()), 1204 if sh['suri'] else 0], 'last': now - 400,
+                        'wan_only': bool(sh['suri']), 'log': bool(sh['suri']), 'muted': [{'sid': int(m), 'name': next((x[5] for x in self.SH_IDS if str(x[4]) == str(m)), '')} for m in sh['ids_mute']]},
                 'protection': self.sh_protection(unseen), 'timeline': self.sh_timeline(), 'devices': self.sh_devices(),
                 'allows': [{'net': n + '/32', 'addr': n, 'dur': d, 'until': u, 'added': now, 'forever': False}
                            for n, (d, u) in sorted(sh['allows'].items())] +
@@ -1119,6 +1135,7 @@ class Handler(SimpleHTTPRequestHandler):
                        'lists': ['spamhaus']} for i in range(60)] + alerts
         ack = self.SH['ack']
         alerts = [a for a in alerts if a['device'] + '|' + a['remote'] not in self.SH.setdefault('dismissed', set())]
+        alerts = sorted(alerts + self.sh_ids(), key=lambda a: -a['last'])
         for a in alerts:
             a['new'] = a['last'] > ack
         pending = len([r for r in self.SH_REQS if r['status'] == 'pending'])
@@ -1158,7 +1175,7 @@ class Handler(SimpleHTTPRequestHandler):
         if action == 'dismissAll' and self.command == 'POST':
             d = sh.setdefault('dismissed', set())
             for a in self.sh_alerts().get('alerts', []):
-                d.add(a['device'] + '|' + a['remote'])
+                d.add(a['device'] + '|' + ('s%d' % a['sid'] if a.get('sid') else a['remote']))
             return self._json({'ok': True, 'dismissed': len(d)})
         if action == 'dismiss' and self.command == 'POST':
             b = self.sh_body()
@@ -1212,7 +1229,9 @@ class Handler(SimpleHTTPRequestHandler):
             killed = 0
             if action == 'set':
                 body = self.sh_body().get('shield', {})
-                for k in ('countries', 'feeds', 'allowlist'):
+                if 'ids' in body:
+                    sh['ids'] = str(body['ids'])
+                for k in ('countries', 'feeds', 'allowlist', 'ids_mute'):
                     if k in body:
                         sh[k] = list(body[k]) if isinstance(body[k], list) else [x for x in str(body[k]).split(',') if x]
                 if 'enabled' in body:

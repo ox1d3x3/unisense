@@ -270,6 +270,9 @@
         filter: 'all',
         query: '',
         showOffline: true,
+        nat: true,          // look for a second router in front of the firewall (double NAT)
+        ownNat: true,       // this firewall translates addresses itself
+        wanKey: '',         // the interface with the default route (from the Internet strip)
         live: true,
         loaded: false,
         failed: false,
@@ -309,6 +312,9 @@
         if (typeof pref.showOffline === 'boolean') {
             S.showOffline = pref.showOffline;
         }
+        if (typeof pref.nat === 'boolean') {
+            S.nat = pref.nat;
+        }
         if (typeof pref.live === 'boolean') {
             S.live = pref.live;
         }
@@ -330,7 +336,7 @@
 
     function savePrefs() {
         try {
-            window.localStorage.setItem('unisense.netmap', JSON.stringify({ showOffline: S.showOffline, live: S.live, group: S.group, collapsed: S.collapsed }));
+            window.localStorage.setItem('unisense.netmap', JSON.stringify({ showOffline: S.showOffline, nat: S.nat, live: S.live, group: S.group, collapsed: S.collapsed }));
         } catch (e) { /* ignore */ }
     }
 
@@ -363,6 +369,9 @@
             fetchJson('/api/unisense/networkmap/forgotten' + ((S.loads = (S.loads || 0) + 1) % 10 === 1 ? '?seen=1' : '')),
             fetchJson('/api/unisense/networkmap/layout')
         ]).then(function (res) {
+            if (res[12] && typeof res[12].nat === 'boolean') {
+                S.ownNat = res[12].nat;
+            }
             /* the saved arrangement; never over moves not saved yet */
             if (res[12] && res[12].layout && typeof res[12].layout === 'object' && !S.pinsDirty && !S.arrange) {
                 var pins = {};
@@ -967,6 +976,8 @@
             '    <label class="usn-switch"><input type="checkbox" data-usn="live"> <span>' + esc(t('live', 'Live traffic')) + '</span></label>' +
             '    <label class="usn-switch" title="' + esc(t('groupHint', 'Off: one list, with each device\'s network on its card')) + '"><input type="checkbox" data-usn="group"> <span>' +
             esc(t('group', 'Group by network')) + '</span></label>' +
+            '    <label class="usn-switch" title="' + esc(t('natHint', 'Look for a second router in front of this firewall, which translates addresses too')) + '"><input type="checkbox" data-usn="nat"> <span>' +
+            esc(t('natCheck', 'Detect double NAT')) + '</span></label>' +
             '    <button type="button" class="btn btn-default btn-sm usn-arrange-undo" data-usn="arrange-undo" hidden title="' +
             esc(t('undoMoveHint', 'Undo the last move (Ctrl+Z)')) + '"><i class="fa fa-arrow-rotate-left"></i> ' + esc(t('undoMove', 'Undo')) + '</button>' +
             '    <button type="button" class="btn btn-default btn-sm usn-arrange-reset" data-usn="arrange-reset" hidden>' +
@@ -1014,6 +1025,19 @@
             S.group = grp.checked;
             savePrefs();
             renderMap();
+        });
+        var nat = root.querySelector('[data-usn="nat"]');
+        nat.checked = S.nat;
+        nat.addEventListener('change', function () {
+            S.nat = nat.checked;
+            savePrefs();
+            if (!S.nat && S.pop && S.pop.kind === 'nat') {
+                closePop();
+            }
+            renderMap();
+            if (S.nat && S.loaded) {
+                natResult();
+            }
         });
         var live = root.querySelector('[data-usn="live"]');
         live.checked = S.live;
@@ -1102,6 +1126,16 @@
                 return;
             }
             closePop();
+            var natTag = e.target.closest ? e.target.closest('[data-usn-nat]') : null;
+            if (natTag) {
+                e.stopPropagation();
+                if (S.pop && S.pop.kind === 'nat') {
+                    closePop();
+                } else {
+                    openNatCard(e, natTag);
+                }
+                return;
+            }
             var sock = e.target.closest ? e.target.closest('[data-usn-port]') : null;
             if (sock) {
                 e.stopPropagation();
@@ -1366,6 +1400,12 @@
         };
         var h = d.health || {}, day = d.day || {}, wan = d.wan || {}, fw = d.firewall || {}, sys = d.system || {};
         inet.key = wan.if || '';
+        if (S.wanKey !== inet.key) {        // which interface that is decides the double NAT mark
+            S.wanKey = inet.key;
+            if (S.loaded) {
+                renderMap();
+            }
+        }
         var grade = h.grade || 'unknown';
         ['excellent', 'good', 'online', 'unstable', 'down', 'unknown'].forEach(function (g) { el.classList.toggle('is-' + g, g === grade); });
         var words = { excellent: t('gExcellent', 'Excellent'), good: t('gGood', 'Good'), online: t('gOnline', 'Online'), unstable: t('gUnstable', 'Unstable'), down: t('gDown', 'Down') };
@@ -2119,6 +2159,76 @@
         return wans.map(function (u) { return u.name + ' · ' + (u.addr4 || u.addr6 || u.status); }).join(' · ');
     }
 
+    /* ------------------------------------------------ double NAT
+     * Told by the address the firewall has on the Internet side: one that can't be on the Internet means
+     * somebody in front of it translates addresses too: your own modem or router, or the provider (CGNAT).
+     * Nothing is sent anywhere for it.
+     */
+    function natKind(addr) {
+        var m = /^(\d+)\.(\d+)\.(\d+)\.\d+/.exec(addr || '');
+        if (!m) {
+            return '';
+        }
+        var a = +m[1], b = +m[2];
+        return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ? 'router' :
+            (a === 100 && b >= 64 && b <= 127) || (a === 192 && b === 0 && +m[3] === 0) ? 'cgnat' : 'public';
+    }
+
+    /* the interface that carries the Internet: where the default route goes (the strip above the map knows),
+       else the one called WAN. Not any with a gateway: a VPN, or a LAN with a route behind it, has a private
+       address by design */
+    function internetIf() {
+        var own = S.interfaces.filter(function (i) { return i.uplink && !/^(wg|ovpn|tun|tap|gif|gre|ipsec|enc|zt|tailscale)/.test(i.device); });
+        var by = function (id) { return own.filter(function (i) { return id && i.id === id; })[0]; };
+        return by(S.wanKey) || by('wan') || own.filter(function (i) { return /^(dhcp|pppoe|pptp|l2tp|ppp)$/i.test(i.link_type || ''); })[0] || null;
+    }
+
+    function doubleNat() {
+        if (!S.nat || !S.ownNat) {
+            return null;
+        }
+        var wan = internetIf(), kind = wan ? natKind(wan.addr4) : '';
+        return kind === 'router' || kind === 'cgnat' ? { kind: kind, wan: wan, ip: wan.addr4.split('/')[0] } : null;
+    }
+
+    /* switched on: say what came out, also when all is well */
+    function natResult() {
+        var hit = doubleNat(), wan = internetIf(), pub = wan && natKind(wan.addr4) === 'public' ? wan : null;
+        toast(hit ? t('natFound', 'Double NAT found: see the mark at Internet.') :
+            !S.ownNat ? t('natOwnOff', 'This firewall does not translate addresses itself, so there is no double NAT here.') :
+                pub ? t('natNone', 'No double NAT:') + ' ' + pub.name + ' ' + t('natNone2', 'has a public address.') :
+                    t('natUnknown', 'The Internet side has no IPv4 address to judge by.'), hit ? 'error' : 'ok');
+    }
+
+    function openNatCard(e, anchor) {
+        var n = doubleNat(), el = popEl();
+        if (!n || !el) {
+            return;
+        }
+        closePop();
+        S.pop = { kind: 'nat', key: 'nat' };
+        var gw = (n.wan.gateways || []).map(String).filter(function (g) { return natKind(g) === 'router'; })[0];
+        var mine = n.kind === 'router';
+        el.setAttribute('aria-label', t('nat', 'Double NAT'));
+        el.innerHTML = '<header class="usn-pop-head"><span class="usn-pop-sock is-nat"><i class="fa fa-layer-group" aria-hidden="true"></i></span><span><b>' + esc(t('nat', 'Double NAT')) + '</b><small>' +
+            esc(n.wan.name + ' · ' + n.ip) + '</small></span><button type="button" class="usn-pop-x" data-usn-pop="close" aria-label="' + esc(t('close', 'Close')) + '"><i class="fa fa-xmark"></i></button></header>' +
+            '<div class="usn-nat"><p>' + esc(mine ? t('natRouter', 'This is a private address, so your modem or another router in front of the firewall translates addresses too.') :
+                t('natCgnat', 'Your provider shares one public address between several customers (CGNAT).')) + '</p>' +
+            '<p>' + esc(t('natMeans', 'Browsing is fine. Port forwards, a VPN into your home and some games (strict NAT) can have trouble with it.')) + '</p>' +
+            '<b>' + esc(t('natFix', 'What helps')) + '</b><ul>' + (mine ?
+                '<li>' + esc(t('natBridge', 'Best: set the modem to bridge mode, so the firewall gets the public address.')) + '</li>' +
+                '<li>' + esc(t('natDmz', 'Or make the firewall its DMZ (exposed host):')) + ' <code>' + esc(n.ip) + '</code></li>' :
+                '<li>' + esc(t('natAsk', 'Ask your provider for a public IPv4 address. Nothing at home can change this.')) + '</li>' +
+                '<li>' + esc(t('natTunnel', 'To get in from outside without one: IPv6, or a VPN that connects outwards, like Tailscale.')) + '</li>') + '</ul>' +
+            (/^[23]/.test(n.wan.addr6 || '') ? '<p>' + esc(t('natSix', 'Your IPv6 is not affected.')) + '</p>' : '') +
+            (gw && mine ? '<a class="btn btn-default btn-sm" href="http://' + esc(gw) + '/" target="_blank" rel="noopener noreferrer"><i class="fa fa-arrow-up-right-from-square"></i> ' + esc(t('natOpen', 'Open the modem') + ' (' + gw + ')') + '</a>' : '') +
+            '</div><p class="usn-pop-tip">' + esc(t('natOff', 'Meant to be like this? Switch off "Detect double NAT" above the map.')) + '</p>';
+        placePop(el, e, anchor);
+        if (!e || !e.clientX) {
+            el.querySelector('.usn-pop-x').focus({ preventScroll: true });
+        }
+    }
+
     /* the firewall is the gateway of your networks: their addresses, not the WAN's */
     function lanText(fw) {
         var nets = [];
@@ -2142,7 +2252,7 @@
         if (n.kind === 'dev') {
             return tile(n.d, n.up, style, foldButton(n));
         }
-        var name, sub, extra = '', rate = '', art;
+        var name, sub, extra = '', rate = '', art, nat;
         if (n.kind === 'internet') {
             var gw = S.gateways[0];
             name = t('internet', 'Internet');
@@ -2150,6 +2260,10 @@
                 (gw && gw.delay && gw.delay !== '~' ? ' · ' + esc(gw.delay) : '');
             extra = gw ? '<span class="usn-dot usn-gw-' + gwState(gw) + (gwState(gw) === 'ok' ? ' is-on' : '') + '" title="' +
                 esc((gw.name || '') + ': ' + (gw.status_translated || gw.status || '')) + '"></span>' : '';
+            nat = doubleNat();
+            if (nat) {
+                extra += '<button type="button" class="usn-nat-tag" data-usn-nat title="' + esc(t('natTag', 'What it means, and what helps')) + '">' + esc(t('nat', 'Double NAT')) + '</button>';
+            }
             art = gatewaySvg();
         } else {
             var sys = S.system || {};
@@ -2425,8 +2539,8 @@
     }
 
     function markPop() {
-        root.classList.toggle('usn-port-focus', !!S.pop);
-        if (!S.pop) {
+        root.classList.toggle('usn-port-focus', !!S.pop && S.pop.kind !== 'nat');
+        if (!S.pop || S.pop.kind === 'nat') {
             return;
         }
         var sel = S.pop.kind === 'cable' ? '[data-usn-cable="' + S.pop.key.replace(/"/g, '') + '"]' :

@@ -225,6 +225,8 @@
                 renderLog();
             }
         });
+        /* on the way down (true): OPNsense's layout gives every form that is there when the page is ready a handler
+           that stops the event. A form drawn just before that never let it bubble up to here: a dead button */
         root.addEventListener('submit', function (e) {
             e.preventDefault();
             var f = e.target.getAttribute('data-upv-form');
@@ -241,7 +243,7 @@
             } else if (f === 'agh') {
                 saveAgh(e.target);
             }
-        });
+        }, true);
     }
 
     /* ------------------------------------------------------------ loading */

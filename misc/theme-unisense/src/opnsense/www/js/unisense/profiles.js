@@ -607,7 +607,7 @@
             '<div class="utm-card-head" role="button" tabindex="0" aria-expanded="false"><b><i class="fa fa-bell"></i> Notifications</b>' +
             '<span class="ush-sec-sum">' + (ch.length ? esc(ch.join(' + ')) : 'off') + '</span><i class="fa fa-chevron-down ush-sec-chev" aria-hidden="true"></i></div>' +
             '<p class="ush-help">Get a message on your phone or by email. At most one message per kind each hour; more are grouped. That something went offline, or is back, comes within minutes. The weekly report goes out once on its day.</p>' +
-            '<div class="upr-ev">' + sw('ev_alerts', 'A device tried to reach a known-bad address') + sw('ev_requests', 'Someone asked to unblock a website') +
+            '<div class="upr-ev">' + sw('ev_alerts', 'Security alerts: a known-bad address, or Suricata') + sw('ev_requests', 'Someone asked to unblock a website') +
             sw('ev_devices', 'A new device joined') + sw('newdevices', 'Watch for new devices (Overview card)') + '</div>' +
             '<div class="upr-weekly">' + sw('ev_weekly', 'Weekly report') +
             '<label class="ush-field upr-day"><span>Every</span><select class="form-control" data-upr-n="weekly_day" aria-label="Weekly report day">' +

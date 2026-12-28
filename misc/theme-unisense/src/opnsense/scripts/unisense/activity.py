@@ -135,6 +135,9 @@ def from_shield(labels):
         if k == 'alert':
             ev.append({'t': int(e['ts']), 'kind': 'alert', 'name': labels.get(e.get('device'), e.get('device') or ''), 'remote': e.get('remote') or '',
                        'org': e.get('org') or '', 'cc': e.get('cc') or '', 'source': e.get('source') or ''})
+        elif k == 'ids':
+            ev.append({'t': int(e['ts']), 'kind': 'ids', 'name': '' if e.get('door') else labels.get(e.get('device'), e.get('device') or ''), 'sig': str(e.get('sig') or '')[:160],
+                       'remote': e.get('remote') or '', 'org': e.get('org') or '', 'dir': e.get('dir') or '', 'stopped': bool(e.get('stopped'))})
         elif k in ('list-error', 'list-back', 'tables-error', 'tables-back'):
             ev.append({'t': int(e['ts']), 'kind': k, 'name': str(e.get('name') or '')[:80]})
     days = {d: sum(num(v) for k, v in c.items() if k in sh.KINDS + sh.EXT_KINDS and k.endswith('-in'))

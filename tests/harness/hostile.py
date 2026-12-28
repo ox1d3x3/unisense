@@ -47,6 +47,7 @@ def main():
     # not the list of cards and the news of opnsense.org: OPNsense's own texts, no name from the network is in them
     H._json = lambda self, obj, code=200: real(self, obj if 'core/dashboard/' in self.path else spoil(obj), code)
     server.ACTIVITY['watch'] = 'gone'
+    server.Handler.SH['suri'] = 'ids'
     server.serve(a.core, HERE / 'site/pages', a.port)
     fails = []
 

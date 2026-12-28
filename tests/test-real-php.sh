@@ -252,6 +252,28 @@ $call('unforget', 'aa:bb:cc:dd:ee:04', $r['label'], $r['pin']);
 echo 'undo pin ', json_encode($call('layoutList')), "\n";
 $r = $call('saveLayout', []);
 echo 'reset ', $r['result'], ' ', json_encode($call('layoutList')), "\n";
+// does this firewall translate addresses itself (one half of a double NAT)?
+$cnf = \OPNsense\Core\Config::getInstance()->object();
+$had = isset($cnf->nat) ? (string)$cnf->nat->outbound->mode : '';
+$nat = [];
+foreach (['disabled', 'automatic', 'hybrid', ''] as $mode) {
+    if (!isset($cnf->nat)) {
+        $cnf->addChild('nat');
+    }
+    if (!isset($cnf->nat->outbound)) {
+        $cnf->nat->addChild('outbound');
+    }
+    $cnf->nat->outbound->mode = $mode;
+    $nat[] = $c->layoutAction()['nat'];
+}
+unset($cnf->nat->outbound);
+$nat[] = $c->layoutAction()['nat'];
+$keep = dom_import_simplexml($cnf->nat)->cloneNode(true);
+unset($cnf->nat);
+$nat[] = $c->layoutAction()['nat'];
+dom_import_simplexml($cnf)->appendChild($keep);
+$cnf->nat->addChild('outbound')->addChild('mode', $had);
+echo 'nat ', json_encode($nat), "\n";
 // leave the profiles as the later sections expect them
 $p = new \OPNsense\Unisense\Profiles();
 $p->profiles->profile->del($n->getAttributes()['uuid']);
@@ -269,6 +291,7 @@ t "comes back online: removed from the list; asking twice is harmless" 'printf "
 t "Undo never adds a second label for the same device" 'printf "%s\n" "$out" | grep -qx "twice saved 1"' show
 t "layout: moved devices saved in one go (MACs normalised, junk and far-off positions left out)" 'printf "%s\n" "$out" | grep -qx "layout saved {\"aa:bb:cc:dd:ee:04\":\[340,-86\],\"aa:bb:cc:dd:ee:05\":\[20,10\]} revs+1"' show
 t "Forget takes the device's place on the map with it, Undo brings it back" 'printf "%s\n" "$out" | grep -qx "forget pin \[340,-86\] {\"aa:bb:cc:dd:ee:05\":\[20,10\]}" && printf "%s\n" "$out" | grep -qx "undo pin {\"aa:bb:cc:dd:ee:05\":\[20,10\],\"aa:bb:cc:dd:ee:04\":\[340,-86\]}"' show
+t "double NAT: this firewall's own NAT, off only when it is switched off (also without the setting)" 'printf "%s\n" "$out" | grep -qxF "nat [false,true,true,true,true,true]"' show
 t "Reset layout: nothing moved any more" 'printf "%s\n" "$out" | grep -qx "reset saved \[\]"' show
 t "nothing else written by forget (no warnings)" '! printf "%s\n" "$out" | grep -qE "Warning|Fatal|Deprecated|Exception"' show
 
@@ -488,6 +511,22 @@ echo 'auto ', $r['result'], ' ', var_export($r['settings']['autolookup'], true),
     strpos(file_get_contents('/conf/config.xml'), '<autolookup>0</autolookup>') !== false ? 'stored0' : 'not-stored', "\n";
 $r = $change->invoke($c, function ($s) { $s['autolookup'] = true; return $s; }, 'test');
 echo 'auto ', $r['result'], ' ', var_export($r['settings']['autolookup'], true), "\n";
+// Suricata's alerts: which, and the muted rules; saving them leaves pf alone (no apply)
+$get = new \ReflectionMethod($c, 'settings');
+$first = $get->invoke($c);
+$post = function ($shield) use ($c) {
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_POST = ['shield' => $shield];
+    $c->request = new \OPNsense\Mvc\Request();
+    $c->response = new \OPNsense\Mvc\Response();
+    return $c->setAction();
+};
+$a = $post(['ids' => 'all', 'ids_mute' => ['2001569', '2045001']]);
+$b = $post(['ids' => 'loud']);
+$d = $post(['ids_mute' => ['2001569', '$(id)']]);
+$e = $post(['ids_mute' => [], 'ids' => 'mine']);
+echo 'ids ', json_encode([$first['ids'], $first['ids_mute'], $a['result'], $a['apply'], $a['settings']['ids'], $a['settings']['ids_mute'], $b['result'], $d['result'], $e['settings']['ids'], $e['settings']['ids_mute'],
+    $e['settings']['vtkey'] === $first['vtkey'] && $e['settings']['feeds'] === $first['feeds']]), "\n";
 PHP
 : > "$S/configd.log"
 out="$("$PHP" "$S/api.php" 2>&1)" || true
@@ -500,6 +539,7 @@ t "every list off is saved as empty" '[ "$(printf "%s\n" "$out" | sed -n 6p)" = 
 t "firewall reloaded and tables loaded through configd" 'grep -q "^filter reload" "$S/configd.log" && grep -q "^unisense shield apply kill" "$S/configd.log"' show
 t "list download started when the lists were switched on" 'grep -q "unisense shield update" "$S/configd.log"' show
 t "alert lookups switched off: saved as 0, the key kept" 'printf "%s\n" "$out" | grep -qx "auto saved false key stored0"' show
+t "Suricata's alerts: saved on their own, nonsense refused, nothing else touched" 'printf "%s\n" "$out" | grep -qxF "ids [\"mine\",[],\"saved\",null,\"all\",[\"2001569\",\"2045001\"],\"failed\",\"failed\",\"mine\",[],true]"' show
 t "…and back on" 'printf "%s\n" "$out" | grep -qx "auto saved true" && grep -q "<autolookup>1</autolookup>" /conf/config.xml' show
 t "device view: anything but an address is refused before configd" 'printf "%s\n" "$out" | sed -n 7p | grep -q "invalid address" && ! grep -q "not-an-address" "$S/configd.log"' show
 t "device view: an address is passed to configd" 'grep -qE "^unisense shield device [\"'\'']?192\.168\.1\.42" "$S/configd.log"' show

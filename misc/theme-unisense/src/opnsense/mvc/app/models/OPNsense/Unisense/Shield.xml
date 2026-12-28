@@ -1,6 +1,6 @@
 <model>
     <mount>//OPNsense/unisense/shield</mount>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <description>UniSense Shield: country blocking and threat lists</description>
     <items>
         <!-- the threat lists (countries are blocked whenever the list below is not empty) -->
@@ -35,6 +35,16 @@
             <Default>1</Default>
             <Required>Y</Required>
         </autolookup>
+        <!-- Suricata's alerts among Shield's: signs that a device is infected or attacks (mine), everything (all), or off -->
+        <ids type="TextField">
+            <Default>mine</Default>
+            <Mask>/^(mine|all|off)$/</Mask>
+            <ValidationMessage>Choose which Suricata alerts to show.</ValidationMessage>
+        </ids>
+        <ids_mute type="TextField">
+            <Mask>/^([1-9][0-9]{0,9}(,[1-9][0-9]{0,9}){0,99})?$/</Mask>
+            <ValidationMessage>Up to 100 Suricata rules can be muted, by their numbers.</ValidationMessage>
+        </ids_mute>
         <!-- the firewall rules UniSense manages: "kind:uuid,..." -->
         <rules type="TextField">
             <Mask>/^([a-z-]+:[0-9a-f-]{36}(,[a-z-]+:[0-9a-f-]{36}){0,9})?$/</Mask>

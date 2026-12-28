@@ -64,6 +64,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import idslog  # noqa: E402  (Suricata's alerts)
 import trafficmap as tm  # noqa: E402  (IP databases, pf state parsing)
 
 SHIELD_DIR = os.environ.get('UNISENSE_SHIELD_DIR', os.path.join(tm.DB_DIR, 'shield'))
@@ -176,13 +177,16 @@ def out(obj):
 
 STATE_SHAPE = {'ack': 0, 'alerts': [], 'allows': {}, 'countries': [], 'days': {'*': {}}, 'devs': {}, 'dismissed': {},
                'domain_allows': {}, 'errors': [], 'events': [], 'feeds': {'*': {}}, 'hours': {'*': []}, 'limit': 0,
-               'recent': [], 'since': 0, 'tables': {'*': {}}, 'updated': 0, 'log': {}, 'looktry': {}}
+               'ids': {}, 'recent': [], 'since': 0, 'tables': {'*': {}}, 'updated': 0, 'log': {}, 'looktry': {}}
 
 
 def load_json(path, default):
     st = tm.load_json(path, default, STATE_SHAPE if path == STATE_FILE else {'rules': {'*': []}, 'tables': {'*': ''}} if path == EXT_FILE else None)
     if path == STATE_FILE and not all(isinstance(e, (list, tuple)) and len(e) > 1 for e in st.get('errors') or []):
         st.pop('errors', None)
+    if path == STATE_FILE and st.get('alerts'):
+        st['alerts'] = [a for a in st['alerts'] if isinstance(a, dict) and isinstance(a.get('last'), (int, float)) and
+                        isinstance(a.get('device'), str) and isinstance(a.get('remote'), str)]
     return st
 
 
@@ -245,6 +249,7 @@ def settings(root=None):
         # look alert addresses up by themselves (cron): on unless switched off (no element = a box from before 1.37)
         'autolookup': text(node, 'autolookup') != '0',
         'rules': rules,
+        'ids': idslog.settings(root, text, node),      # Suricata's alerts among ours
     }
 
 
@@ -1012,7 +1017,7 @@ def record(st, hits, cfg):
         # (Q-Feeds, CrowdSec …); your own aliases are counted, not alerted
         if h['kind'] != 'threat-out' and not (h['kind'] == 'ext-out' and h.get('threat')):
             continue
-        a = next((x for x in alerts if x['device'] == h['device'] and x['remote'] == h['remote']), None)
+        a = next((x for x in alerts if x['device'] == h['device'] and x['remote'] == h['remote'] and not x.get('sid')), None)
         if a is None:
             cc, asn, org = look(h['remote']) if look.ready else ('', 0, '')
             a = {'device': h['device'], 'remote': h['remote'], 'port': h['port'], 'proto': h['proto'],
@@ -1194,6 +1199,9 @@ def weekly_report(ts, labels=None, host='OPNsense'):
         alerts = len([e for e in evs if e['kind'] == 'alert' and e['ts'] < end])
         if alerts:
             happened.append('%d new device alert%s' % (alerts, '' if alerts == 1 else 's'))
+        ids = len([e for e in evs if e['kind'] == 'ids' and e['ts'] < end])
+        if ids:
+            happened.append('%d new Suricata alert%s' % (ids, '' if ids == 1 else 's'))
         lines += ['', 'What happened:'] + ['- ' + h for h in happened] if happened else ['', 'What happened: nothing unusual.']
         fresh = next((i for i in pr['items'] if i['id'] == 'fresh'), None)
         on = [f for f in cfg['feeds'] if cfg['enabled']]
@@ -1305,7 +1313,7 @@ def protection(st, cfg, checks):
     add('scanner', 5, 5 if scan else 0, 'Scanner lists',
         'Known port scanners are dropped before they reach you.' if scan else
         'Turn on a scanner list (DShield or CINS Army) to drop known port scanners.', '', 'lists')
-    shown = visible_alerts(st)
+    shown = [a for a in visible_alerts(st) if not a.get('sid')]     # the score is about Shield's own lists
     day = [a for a in shown if a['last'] >= t - 86400]
     week = [a for a in shown if a['last'] >= t - 7 * 86400]
     if day:
@@ -1380,6 +1388,7 @@ def read_log(cfg):
                 apply(cfg, st)            # a timed exception ran out: take it out of the tables
             gone = prune_domains(st)
             collect(st, cfg)
+            idslog.collect(st, cfg, now(), add_event)
             prune_hours(st)
             if json.dumps(st, sort_keys=True) != before:
                 save_json(STATE_FILE, st)
@@ -1392,7 +1401,7 @@ def read_log(cfg):
 def visible_alerts(st):
     """alerts without the dismissed ones (a dismissed alert comes back on a newer try)"""
     dis = st.get('dismissed', {})
-    return [a for a in st.get('alerts', []) if a['last'] > dis.get(a['device'] + '|' + a['remote'], 0)]
+    return [a for a in st.get('alerts', []) if a['last'] > dis.get(idslog.key(a), 0)]
 
 
 def cmd_status():
@@ -1417,7 +1426,7 @@ def cmd_status():
         'db': bool(tm.Lookup().geo4.n), 'errors': st.get('errors', []), 'home': home_country(),
         'allows': allow_list(st, cfg), 'external': ext,
         'protection': protection(st, cfg, checkup_checks(root, cfg)), 'timeline': timeline(st),
-        'devices': device_summary(st),
+        'devices': device_summary(st), 'ids': idslog.info(st, cfg, now()),
     })
 
 
@@ -1563,6 +1572,8 @@ def lookup_todo(st, cfg):
     todo = []
     for a in visible_alerts(st):
         ip = a['remote']
+        if a.get('sid') and a.get('dir') != 'out':
+            continue
         if a['last'] < now() - 7 * 86400:
             break                      # newest first: the rest are older than a week
         if ip in todo or now() - tried.get(ip, 0) < LOOKUP_RETRY:
@@ -1613,7 +1624,7 @@ def cmd_alerts():
                 a['rep'] = r
     # "enabled": alerts only come from the threat lists; the menu badge stops polling without them
     bp = load_json(os.path.join(os.environ.get('UNISENSE_BLOCKPAGE_DIR', os.path.join(tm.DB_DIR, 'blockpage')), 'conf.json'), {})
-    return out({'ok': True, 'enabled': cfg['enabled'], 'unseen': len([a for a in alerts if a['new']]), 'alerts': alerts,
+    return out({'ok': True, 'enabled': cfg['enabled'] or (cfg['ids']['on'] and cfg['ids']['level'] != 'off'), 'unseen': len([a for a in alerts if a['new']]), 'alerts': alerts,
                 'requests': pending_count(), 'blockpage': bool(bp.get('enabled'))})
 
 
@@ -1628,13 +1639,13 @@ def cmd_ack():
 def cmd_dismiss(device, remote):
     with Locked():
         st = load_json(STATE_FILE, {})
-        key = device + '|' + remote
-        a = next((x for x in st.get('alerts', []) if x['device'] + '|' + x['remote'] == key), None)
+        key = device + '|' + remote        # remote: an address, or s<rule number> for Suricata's
+        a = next((x for x in st.get('alerts', []) if idslog.key(x) == key), None)
         if a is None:
             return out({'ok': False, 'error': 'no such alert'})
         dis = st.setdefault('dismissed', {})
         dis[key] = a['last']
-        known = {x['device'] + '|' + x['remote'] for x in st.get('alerts', [])}
+        known = {idslog.key(x) for x in st.get('alerts', [])}
         for k in [k for k in dis if k not in known]:
             del dis[k]
         save_json(STATE_FILE, st)
@@ -1647,7 +1658,7 @@ def cmd_dismiss_all():
         st = load_json(STATE_FILE, {})
         dis = {}
         for a in st.get('alerts', []):
-            dis[a['device'] + '|' + a['remote']] = a['last']
+            dis[idslog.key(a)] = a['last']
         st['dismissed'] = dis
         save_json(STATE_FILE, st)
     return out({'ok': True, 'dismissed': len(dis)})
