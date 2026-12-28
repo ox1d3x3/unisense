@@ -222,6 +222,9 @@ class NetworkmapController extends ApiMutableModelControllerBase
         if (in_array($mac, self::macs($p->quarantine), true)) {
             return 'quarantine';
         }
+        if (in_array($mac, self::macs($p->watched), true)) {
+            return 'watched';
+        }
         foreach ($p->profiles->profile->iterateItems() as $node) {
             if (in_array($mac, self::macs($node->devices), true)) {
                 return 'profile';
@@ -265,7 +268,7 @@ class NetworkmapController extends ApiMutableModelControllerBase
 
     /**
      * forget a device: off the map, with its name and icon, until it connects again.
-     * Never one a rule still uses (blocked, quarantined, in a profile).
+     * Never one a rule still uses (blocked, quarantined, watched, in a profile).
      * Returns the label it had, so Undo can put it back.
      */
     private function forget($mac)

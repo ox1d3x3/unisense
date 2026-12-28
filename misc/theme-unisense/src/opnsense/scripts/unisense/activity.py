@@ -4,7 +4,7 @@
     activity.py list [days]     outages, restarts, new devices, alerts, Wi-Fi changes and updates (JSON)
 
 Nothing runs for this page and nothing is asked of the network: it reads what the every-minute jobs
-already keep (Internet samples, the Wi-Fi history, Shield, profiles, updates) and puts it in order.
+already keep (Internet samples, the Wi-Fi history, watched devices, Shield, profiles, updates) and puts it in order.
 
     Copyright (c) 2026 Ox1d3x3 — BSD 2-Clause (see LICENSE)
 """
@@ -20,6 +20,7 @@ import profiles  # noqa: E402
 import shield as sh  # noqa: E402
 import trafficmap as tm  # noqa: E402
 import update  # noqa: E402
+import watch  # noqa: E402
 import wifilog  # noqa: E402
 
 DAYS_MAX = 30
@@ -93,6 +94,26 @@ def from_wifi(root, start, now):
     return ev, lanes
 
 
+def from_watch(cfg, start, now):
+    """the devices you keep watch on: each has a line of its own"""
+    ev, lanes, devs = [], [], watch.load()['devs']
+    for m in cfg['watched']:
+        k = devs.get(m)
+        if not isinstance(k, dict):
+            k = {}
+        name = profiles.name_of(cfg, m) or str(k.get('ip') or m)
+        outs = [[int(o[0]), int(num(o[1]))] for o in (k.get('outs') if isinstance(k.get('outs'), list) else [])
+                if isinstance(o, list) and len(o) == 2 and num(o[0]) > 0]
+        x = lane('device', m, name, outs, num(k.get('since')) or now, start, now)
+        if not num(k.get('ok')):
+            x.update(up=None, new=True)         # nothing seen of it since it is watched
+        if m in cfg['blocked']:
+            x.update(blocked=True)
+        ev += [{'t': a, 'end': b, 'kind': 'gone', 'mac': m, 'name': name} for a, b in outs]
+        lanes.append(x)
+    return ev, lanes
+
+
 def from_devices(cfg, st):
     """a device's first time here; the first day only learned who lives here"""
     learned = num(st.get('learned'))
@@ -149,7 +170,8 @@ def collect(days, now=None):
             missing.append(name)
             print('activity, %s: %s: %s' % (name, type(e).__name__, e), file=sys.stderr)
             return None
-    for name, work in (('internet', lambda: from_internet(start, now)), ('wifi', lambda: from_wifi(root, start, now))):
+    for name, work in (('internet', lambda: from_internet(start, now)), ('wifi', lambda: from_wifi(root, start, now)),
+                       ('watch', lambda: from_watch(cfg, start, now))):
         got = part(name, work)
         if got:
             ev += got[0]

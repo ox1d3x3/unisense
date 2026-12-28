@@ -25,6 +25,7 @@
  #}
 
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/networkmap.css') }}">
+<link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/alerts.css') }}">
 
 <div id="usn" class="usn"
      data-t-devices="{{ lang._('Devices') }}"
@@ -65,4 +66,6 @@
 <script src="{{ cache_safe('/ui/js/unisense/speedgraph.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/accesspoints.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/limits.js') }}"></script>
+<script src="{{ cache_safe('/ui/js/unisense/qr.js') }}"></script>
+<script src="{{ cache_safe('/ui/js/unisense/alerts.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/networkmap.js') }}"></script>

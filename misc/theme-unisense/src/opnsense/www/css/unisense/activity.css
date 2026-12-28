@@ -86,7 +86,8 @@
 .uac-facts dd { margin: 0; color: var(--utm-heading); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
 .uac-facts dd small { margin-left: 8px; color: var(--utm-text-3); font-size: 12px; font-weight: 400; }
 .uac-tell p { margin: 0; padding: 12px 20px 12px; color: var(--utm-text-2); font-size: 13px; }
-.uac-tell .btn { margin: 0 20px 18px; }
+.uac-tell .btn { margin: 0 0 18px 20px; }
+.uac-tell .btn + .btn { margin-left: 8px; }
 @container (max-width: 700px) {
   .uac-lanes ul { padding: 8px 16px 12px; }
   .uac-lane, .uac-ticks { grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; }

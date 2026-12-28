@@ -27,7 +27,10 @@
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/trafficmap.css') }}">
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/shield.css') }}">
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/activity.css') }}">
+<link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/alerts.css') }}">
 
 <div id="uac" class="utm ush uac"><div class="utm-loading"><i class="fa fa-spinner fa-pulse fa-fw"></i></div></div>
 
+<script src="{{ cache_safe('/ui/js/unisense/qr.js') }}"></script>
+<script src="{{ cache_safe('/ui/js/unisense/alerts.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/activity.js') }}"></script>

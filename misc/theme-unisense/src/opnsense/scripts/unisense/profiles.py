@@ -56,6 +56,8 @@ ARP = os.environ.get('UNISENSE_ARP', '/usr/sbin/arp')
 NDP = os.environ.get('UNISENSE_NDP', '/usr/sbin/ndp')
 PRIVACY_PHP = os.environ.get('UNISENSE_PRIVACY_PHP', '/usr/local/opnsense/scripts/unisense/setup_privacy.php')
 ACCESSPOINTS_PY = os.environ.get('UNISENSE_ACCESSPOINTS_PY', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'accesspoints.py'))
+WATCH_PY = os.environ.get('UNISENSE_WATCH_PY', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'watch.py'))
+WATCH_FILE = os.path.join(os.environ.get('UNISENSE_DB', tm.DB_DIR), 'watch.json')
 PRIVACY_PY = os.environ.get('UNISENSE_PRIVACY_PY', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'privacy.py'))
 TABLE = 'unisense_paused'
 BLOCK_TABLE = 'unisense_blocked'
@@ -64,7 +66,7 @@ KEEP_IPS = 24 * 3600         # an address stays with its device this long after 
 NEW_MAX = 50                 # new devices listed at most
 QUEUE_MAX = 20               # lines waiting for the next message, per kind
 EVERY = 3600                 # at most one message per kind per hour
-SOON = {'wifi': 300}         # but "is back" an hour late is no news
+SOON = {'wifi': 300, 'watch': 300}      # but "is back" an hour late is no news
 WEEKLY_HOUR = 8              # the weekly report goes out at 08:00 on the chosen day
 WEEKDAYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
 RETRY = 900                  # a failed DNS policy update is tried again after this long
@@ -153,6 +155,7 @@ def settings(root=None):
         'profiles': profiles,
         'quarantine': mac_list(t(node, 'quarantine')),
         'blocked': mac_list(t(node, 'blocked')),
+        'watched': mac_list(t(node, 'watched')),
         'newdevices': t(node, 'newdevices', '1') != '0',
         'ntfy_url': t(node, 'ntfy_url'), 'ntfy_token': t(node, 'ntfy_token'),
         'smtp': {'host': t(node, 'smtp_host'), 'port': int(t(node, 'smtp_port', '587') or 587),
@@ -482,6 +485,7 @@ TITLES = {
     'test': 'UniSense test message',
     'weekly': 'UniSense weekly report',
     'wifi': 'Wi-Fi access point',
+    'watch': 'Keep watch',
 }
 
 
@@ -672,21 +676,23 @@ def weekly(cfg, ts, mode='tick'):
 
 
 # ---------------------------------------------------------------- commands
-def access_points():
-    """the Wi-Fi history, and who stays off the Wi-Fi: in a process of its own, so that an access point
-    that is slow or off never holds up a pause or a bedtime"""
+def aside(tool, what):
+    """another tool's every-minute work, in a process of its own: an access point or a device that is
+    slow or off never holds up a pause or a bedtime"""
     try:
-        subprocess.Popen([sys.executable, ACCESSPOINTS_PY, 'tick'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        subprocess.Popen([sys.executable, tool, 'tick'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
     except OSError as e:
-        log('access points: %s' % e)
+        log('%s: %s' % (what, e))
 
 
 def tick(cfg=None, ts=None):
     ts = now() if ts is None else ts
     cfg = settings() if cfg is None else cfg
     if cfg.get('aps'):
-        access_points()
+        aside(ACCESSPOINTS_PY, 'access points')      # the Wi-Fi history, and who stays off the Wi-Fi
+    if cfg.get('watched') or os.path.exists(WATCH_FILE):
+        aside(WATCH_PY, 'keep watch')
     # Shield's firewall-log reader, every minute (it otherwise runs with the 15-minute list
     # refresh): new blocks and alerts are counted, and notified, within a minute
     try:

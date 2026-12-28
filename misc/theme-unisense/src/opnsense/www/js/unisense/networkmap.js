@@ -275,6 +275,8 @@
         failed: false,
         updated: null,
         blocked: {},        // mac -> true: blocked completely (Profiles model, "blocked")
+        watched: null,      // mac -> true: keep watch (Profiles model, "watched"); null: not known
+        watching: {},       // mac -> being saved
         canBlock: false,    // the block API answered (privilege, UniSense 1.10+)
         self: null,         // the MAC of the device this page runs on: never offered for blocking
         pending: {},        // mac -> true (on) / false (off) while a block or allow is being saved
@@ -570,6 +572,7 @@
                     }
                 });
                 S.blocked = blocked;
+                takeWatched(res[8]);
                 S.self = normMac(res[8].self) || null;
                 S.canBlock = true;
             }
@@ -896,7 +899,7 @@
     }
 
     function matches(d) {
-        if (!S.showOffline && !d.online && !S.blocked[d.mac]) {
+        if (!S.showOffline && !d.online && !S.blocked[d.mac] && !(S.watched && S.watched[d.mac])) {
             return false;
         }
         if (S.filter === 'blocked') {
@@ -1557,9 +1560,10 @@
         if (w && w.now) {
             meta = (w.signal ? AP.bars(w.signal, sigText(w)) : '') + [esc(AP.band(w.band)), meta].filter(Boolean).join(' · ');
         }
+        var kept = !!(S.watched && S.watched[d.mac]), missing = kept && !d.online && !blocked;
         var tw = sameName(d);
         var twin = tw.length ? t('twinSame', 'Same name as') + ' ' + tw.map(label).join(', ') : '';
-        return '<div class="usn-tile' + (d.online ? '' : ' is-offline') + (blocked ? ' is-blocked' : '') +
+        return '<div class="usn-tile' + (d.online ? '' : ' is-offline') + (blocked ? ' is-blocked' : '') + (missing ? ' is-missing' : '') +
             (d.mac in S.pending ? ' is-pending' : '') + (S.selected === d.mac ? ' is-selected' : '') + animClass(d.mac) +
             '" data-mac="' + esc(d.mac) + '" data-usn-up="' + esc(up || '') + '"' + (pos ? ' style="' + pos + '"' : '') +
             ' role="button" tabindex="0" aria-haspopup="dialog"' +
@@ -1571,6 +1575,8 @@
             (d.online && !blocked ? '<span class="usn-ripple" aria-hidden="true"></span>' : '') +
             '<span class="usn-dot' + (d.online && !blocked ? ' is-on' : '') + '"></span></span>' +
             (blocked ? '<span class="usn-blocked-tag"><i class="fa fa-lock" aria-hidden="true"></i>' + esc(t('blocked', 'Blocked')) + '</span>' : '') +
+            (missing ? '<span class="usn-blocked-tag"><i class="fa fa-binoculars" aria-hidden="true"></i>' + esc(t('offline', 'Offline')) + '</span>' :
+                kept ? '<i class="fa fa-binoculars usn-twin-mark" role="img" aria-label="' + esc(t('watchOn', 'You keep watch on it')) + '" title="' + esc(t('watchOn', 'You keep watch on it')) + '"></i>' : '') +
             (twin ? '<i class="fa fa-clone usn-twin-mark" role="img" aria-label="' + esc(twin) + '" title="' + esc(twin) + '"></i>' : '') +
             '</span>' +
             '<span class="usn-tile-meta">' + (blocked ? esc(d.ips[0] || d.mac) : (meta || esc(d.mac))) + '</span></span>' +
@@ -3530,7 +3536,51 @@
                     esc(t('viaNetwork', 'Directly to') + ' ' + (net ? net.name : t('network', 'the network')))],
                 [t('port', 'Firewall port'), portText(mac)],
                 [t('throughThis', 'Through this'), (S.kids[mac] || []).length ? String(countUnder(mac)) + ' ' + esc(t('devices', 'devices').toLowerCase()) : '&mdash;']
-            ])) + twinsRow(d) + forgetCard(d);
+            ])) + twinsRow(d) + watchCard(d) + forgetCard(d);
+    }
+
+    /* ------------------------------------------------ keep watch: tell me when it goes offline */
+    function takeWatched(r) {
+        if (!r || !Array.isArray(r.watched)) {
+            return;
+        }
+        var w = {};
+        r.watched.forEach(function (m) { w[normMac(m)] = true; });
+        /* a switch still being saved wins over what the server knew a moment ago */
+        Object.keys(S.watching).forEach(function (m) { w[m] = S.watching[m]; });
+        S.watched = w;
+        S.tells = r.tells === undefined ? S.tells : !!r.tells;
+    }
+
+    function watchCard(d) {
+        var mac = d.mac, on = S.watched && !!S.watched[mac];
+        if (!S.watched || !window.UniSenseAlerts || (S.aps || []).some(function (a) { return normMac(a.mac) === mac; })) {
+            return '';                          // an access point is watched already (Lobby: Wi-Fi)
+        }
+        return '<section class="usn-p-card" data-usn="watch"><h4><i class="fa fa-binoculars"></i> ' + esc(t('watch', 'Keep watch')) + '</h4>' +
+            '<label class="usn-watch"><input type="checkbox" data-usn-watch="' + esc(mac) + '"' + (on ? ' checked' : '') + (mac in S.watching ? ' disabled' : '') + '> <span>' +
+            esc(t('watchTell', 'Tell me when it goes offline')) + '</span></label><p class="usn-hint">' +
+            esc(on && S.blocked[mac] ? t('watchBlocked', 'It is blocked, so UniSense can\'t tell whether it is there.') :
+                on ? t('watchHow', 'Looked at every minute. After three minutes away you hear about it, and when it is back.') : t('watchFor', 'For things that should always be there, like a camera or a printer.')) +
+            '</p>' + (on && S.tells === false ? '<button type="button" class="btn btn-default btn-sm" data-usn-act="phone"><i class="fa fa-mobile-screen"></i> ' + esc(t('phoneAlerts', 'Set up phone alerts')) + '</button>' : '') + '</section>';
+    }
+
+    function toggleWatch(mac, on) {
+        S.watching[mac] = on;
+        S.watched[mac] = on;
+        renderAll();
+        renderPanel(true);
+        postJson('/api/unisense/profiles/watch', { mac: mac, on: on ? '1' : '0' }).then(function (res) {
+            delete S.watching[mac];
+            if (res && res.result === 'saved') {
+                takeWatched(res.settings);
+            } else {
+                S.watched[mac] = !on;
+                toast((res && (res.error || res.errorMessage)) || t('saveError', 'Could not save. Try again.'), 'error');
+            }
+            renderAll();
+            renderPanel(true);
+        });
     }
 
     /* ------------------------------------------------ the same name on two devices
@@ -3603,6 +3653,9 @@
         if (S.blocked[mac]) {
             return html + '<p class="usn-hint">' + esc(t('forgetBlocked', 'It is blocked, so it stays on the map. Allow it first if it is gone for good.')) + '</p></section>';
         }
+        if (S.watched && S.watched[mac]) {
+            return html + '<p class="usn-hint">' + esc(t('forgetWatched', 'You keep watch on it. Switch that off first if it is gone for good.')) + '</p></section>';
+        }
         if (S.forgetAsk === mac) {
             return html + '<p>' + esc(t('forgetAsk', 'Remove') + ' ' + label(d) + ' ' + t('forgetAsk2', 'from the map?') + ' ' +
                 (named ? t('forgetNamed', 'Its name and icon go too.') + ' ' : '') +
@@ -3618,6 +3671,7 @@
 
     var FORGET_REASONS = {
         blocked: 'It is blocked, so it stays on the map. Allow it first.',
+        watched: 'You keep watch on it. Switch that off first.',
         quarantine: 'It is quarantined after a new-device alert. Release or block it in Shield first.',
         profile: 'It is in a profile. Take it out of the profile in Shield first.'
     };
@@ -4048,6 +4102,11 @@
                     openAps();
                 } else if (act === 'block') {
                     toggleBlock(S.selected);
+                } else if (act === 'phone') {
+                    window.UniSenseAlerts.phone(function () {
+                        S.tells = true;
+                        renderPanel(true);
+                    });
                 } else if (act === 'limit') {
                     var who = S.selected;
                     window.UniSenseLimits.open('device', who, label(S.devices[who] || { mac: who }), function () { renderPanel(true); });
@@ -4065,6 +4124,11 @@
                 } else if (act === 'forget-yes') {
                     forgetDevice(S.selected);
                 }
+            }
+        });
+        p.addEventListener('change', function (e) {
+            if (e.target.hasAttribute && e.target.hasAttribute('data-usn-watch')) {
+                toggleWatch(e.target.getAttribute('data-usn-watch'), e.target.checked);
             }
         });
         p.addEventListener('input', function (e) {

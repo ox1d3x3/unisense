@@ -384,7 +384,7 @@ def update_api(name, body):
     return st
 
 
-ACTIVITY = {'state': 'back', 'calls': 0, 'fail': False}
+ACTIVITY = {'state': 'back', 'calls': 0, 'fail': False, 'watch': ''}      # watch: '', 'here' or 'gone' (a camera and a printer)
 
 
 def activity(days):
@@ -405,7 +405,9 @@ def activity(days):
           {'t': now - 4 * D, 'kind': 'list-back', 'name': 'CINS Army'}, {'t': now - 4 * D - 6 * H, 'kind': 'list-error', 'name': 'CINS Army'},
           {'t': now - 5 * D, 'kind': 'request', 'name': 'Sam', 'status': 'approved'},
           {'t': now - 12 * D, 'end': now - 12 * D + 60, 'kind': 'internet'}] if A['state'] != 'quiet' else []
-    ev = [e for e in ev if (e.get('end', e['t']) or now) >= start]
+    cam = [{'t': now - 2400, 'end': 0, 'kind': 'gone', 'mac': 'ec:71:db:00:00:02', 'name': 'Front door camera'}] if A['watch'] == 'gone' else []
+    cam += [{'t': now - D - H, 'end': now - D - H + 900, 'kind': 'gone', 'mac': 'ec:71:db:00:00:02', 'name': 'Front door camera'}] if A['watch'] else []
+    ev = [e for e in sorted(ev + cam, key=lambda e: -e['t']) if (e.get('end', e['t']) or now) >= start]
     out = lambda k: [[e['t'], e['end']] for e in reversed(ev) if e['kind'] == k]
     boots = [[e['t'] - e['off'], e['t']] for e in ev if e['kind'] == 'boot']
 
@@ -413,7 +415,8 @@ def activity(days):
         lost = sum((b or now) - x for x, b in outs)
         return {'kind': kind, 'id': kind, 'name': name, 'since': since, 'outs': outs, 'up': round(100 - 100 * lost / (now - max(since, start)), 2), 'down': outs[-1][0] if outs and not outs[-1][1] else 0}
     return {'ok': True, 'now': now, 'days': days, 'events': ev, 'more': 0, 'missing': [], 'channels': [],
-            'lanes': [lane('internet', '', out('internet'), now - 40 * D), lane('firewall', '', boots, now - 40 * D), lane('ap', 'Upstairs', out('ap'), now - 6 * D)],
+            'lanes': [lane('internet', '', out('internet'), now - 40 * D), lane('firewall', '', boots, now - 40 * D), lane('ap', 'Upstairs', out('ap'), now - 6 * D)] +
+            ([lane('device', 'Front door camera', out('gone'), now - 3 * D), dict(lane('device', 'Office printer', [], now - 60), up=None, new=True)] if A['watch'] else []),
             'blocked': {time.strftime('%Y-%m-%d', time.localtime(now - i * D)): 6100 + i * 137 for i in range(days)} if A['state'] != 'quiet' else {}}
 
 
@@ -1404,6 +1407,7 @@ class Handler(SimpleHTTPRequestHandler):
                       'services': ['tiktok', 'roblox'], 'svc_hours': True, 'svc_from': '21:00', 'svc_to': '07:00'}],
         'quarantine': [],
         'blocked': ['ec:71:db:00:00:02'],
+        'watched': [],
         'self': 'a4:83:e7:11:22:33',
         'notify': {'newdevices': True, 'ntfy_url': 'https://ntfy.sh/x1wall-demo', 'ntfy_token': False, 'smtp_host': '',
                    'smtp_port': '587', 'smtp_security': 'starttls', 'smtp_user': '', 'smtp_pass': False, 'smtp_from': '',
@@ -1411,6 +1415,10 @@ class Handler(SimpleHTTPRequestHandler):
         'new': [{'mac': 'de:ad:be:ef:00:42', 'ips': ['192.168.1.88'], 't': int(time.time()) - 420},
                 {'mac': '7c:2e:0d:de:ad:01', 'ips': ['192.168.1.42'], 't': int(time.time()) - 3600}],
     }
+
+    PR_DEVICES = [('ec:71:db:00:00:02', 'Front door camera', '', '192.168.40.21', 30), ('a4:83:e7:11:22:33', 'Mahabub laptop', 'mbp', '192.168.1.20', 5),
+                  ('00:11:32:aa:bb:cc', '', 'nas', '192.168.1.10', 20), ('7c:2e:0d:de:ad:01', '', '', '192.168.1.42', 90000),
+                  ('de:ad:be:ef:00:42', '', '', '192.168.1.88', 10)]
 
     def pr_status(self):
         pr = self.PR
@@ -1426,7 +1434,7 @@ class Handler(SimpleHTTPRequestHandler):
                 'learned': True, 'channels': ['ntfy'] if pr['notify']['ntfy_url'] else []}
 
     def pr_settings(self):
-        return {k: self.PR[k] for k in ('profiles', 'quarantine', 'blocked', 'notify')}
+        return {k: self.PR[k] for k in ('profiles', 'quarantine', 'blocked', 'watched', 'notify')}
 
     def profiles_api(self, action):
         pr = self.PR
@@ -1435,7 +1443,11 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'settings': self.pr_settings(), 'status': self.pr_status(), 'provider': self.PV['provider'], 'wifi': bool(self.APS['aps']),
                                'services': [{'id': i, 'name': n, 'group': g} for i, n, g in self.PV_SERVICES]})
         if parts[0] == 'blocked':
-            return self._json({'blocked': pr['blocked'], 'self': pr['self']})
+            return self._json({'blocked': pr['blocked'], 'watched': pr['watched'], 'tells': bool(pr['notify']['ntfy_url']), 'self': pr['self']})
+        if parts[0] == 'watched':
+            now = int(time.time())
+            return self._json({'ok': True, 'watched': pr['watched'], 'tells': bool(pr['notify']['ntfy_url']), 'most': 20, 'devices': [
+                {'mac': m, 'name': n, 'host': h, 'ip': i, 'last': now - ago, 'blocked': m in pr['blocked']} for m, n, h, i, ago in self.PR_DEVICES]})
         if self.command != 'POST':
             return self._json({'result': 'failed', 'error': 'POST required'})
         b = self.sh_body()
@@ -1470,6 +1482,16 @@ class Handler(SimpleHTTPRequestHandler):
             time.sleep(float(os.environ.get('MOCK_BLOCK_DELAY', '0.6')))
             pr['blocked'] = [m for m in pr['blocked'] if m != mac] + ([mac] if on else [])
             return self._json({'result': 'saved', 'settings': self.pr_settings()})
+        if parts[0] == 'watch':
+            time.sleep(float(os.environ.get('MOCK_BLOCK_DELAY', '0.6')) / 2)
+            if isinstance(b.get('macs'), list):
+                new = list(b['macs'])
+            else:
+                new = [m for m in pr['watched'] if m != b.get('mac')] + ([b['mac']] if str(b.get('on')) == '1' else [])
+            if len(new) > 20:
+                return self._json({'result': 'failed', 'error': 'Up to 20 devices can be watched.'})
+            pr['watched'] = new
+            return self._json({'result': 'saved', 'settings': self.pr_settings()})
         if parts[0] == 'ack':
             mac = str(b.get('mac', ''))
             pr['new'] = [] if mac == 'all' else [n for n in pr['new'] if n['mac'] != mac]
@@ -1481,6 +1503,9 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'result': 'saved', 'settings': self.pr_settings()})
         if parts[0] == 'notify':
             n = b.get('notify') or {}
+            Handler.PR_NOTIFY = n
+            if n.get('clear_ntfy_token'):
+                pr['notify']['ntfy_token'] = False
             for k, v in n.items():
                 if k in ('ntfy_token', 'smtp_pass'):
                     if v:

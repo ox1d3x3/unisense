@@ -49,6 +49,7 @@ class ProfilesController extends ApiControllerBase
         'smtp_user', 'smtp_pass', 'smtp_from', 'smtp_to', 'ev_alerts', 'ev_requests', 'ev_devices', 'ev_weekly', 'weekly_day'];
     const NOTIFY_SWITCHES = ['newdevices', 'ev_alerts', 'ev_requests', 'ev_devices', 'ev_weekly'];
     const SECRETS = ['ntfy_token', 'smtp_pass'];
+    const WATCH_MAX = 20;       /* one ping each a minute (watch.py: MOST) */
 
     private function runJson($action, $timeout = 60)
     {
@@ -111,7 +112,7 @@ class ProfilesController extends ApiControllerBase
             $notify[$f] = $notify[$f] === '1';
         }
         return ['profiles' => $profiles, 'quarantine' => self::macs((string)$mdl->quarantine),
-            'blocked' => self::macs((string)$mdl->blocked), 'notify' => $notify];
+            'blocked' => self::macs((string)$mdl->blocked), 'watched' => self::macs((string)$mdl->watched), 'notify' => $notify];
     }
 
     /**
@@ -316,11 +317,63 @@ class ProfilesController extends ApiControllerBase
         return null;
     }
 
-    /** GET: the blocked devices, and which device you are on (it cannot be blocked) */
+    /** is there a way to send a message (ntfy or email)? */
+    private static function tells($mdl)
+    {
+        return (string)$mdl->ntfy_url !== '' || ((string)$mdl->smtp_host !== '' && (string)$mdl->smtp_to !== '');
+    }
+
+    /** GET: the blocked and the watched devices, and which device you are on (it cannot be blocked) */
     public function blockedAction()
     {
         $mdl = new Profiles();
-        return ['blocked' => self::macs((string)$mdl->blocked), 'self' => $this->requesterMac()];
+        return ['blocked' => self::macs((string)$mdl->blocked), 'watched' => self::macs((string)$mdl->watched),
+            'tells' => self::tells($mdl), 'self' => $this->requesterMac()];
+    }
+
+    /** GET: the watched devices, and all there are to choose from */
+    public function watchedAction()
+    {
+        $mdl = new Profiles();
+        $st = $this->runJson('unisense profiles status', 30);
+        $blocked = self::macs((string)$mdl->blocked);
+        $devices = [];
+        foreach (is_array($st['devices'] ?? null) ? $st['devices'] : [] as $mac => $d) {
+            $v4 = array_values(array_filter($d['ips'] ?? [], function ($i) {
+                return strpos((string)$i, ':') === false;
+            }));
+            $devices[] = ['mac' => $mac, 'name' => (string)($d['name'] ?? ''), 'host' => (string)($d['host'] ?? ''),
+                'ip' => (string)($v4[0] ?? ''), 'last' => (int)($d['last'] ?? 0), 'blocked' => in_array($mac, $blocked, true)];
+        }
+        return ['ok' => !empty($st['ok']), 'watched' => self::macs((string)$mdl->watched), 'tells' => self::tells($mdl),
+            'most' => self::WATCH_MAX, 'devices' => $devices];
+    }
+
+    /** POST {mac, on}: keep watch on one device or no longer; or {macs: []}: on exactly these */
+    public function watchAction()
+    {
+        $macs = $this->request->isPost() ? $this->input('macs') : null;
+        $mac = $macs === null ? $this->postedMac() : null;
+        if ($macs === null && $mac === null) {
+            return ['result' => 'failed', 'error' => 'POST a MAC address'];
+        }
+        $on = $this->request->getPost('on') ?? json_decode($this->request->getRawBody(), true)['on'] ?? '1';
+        $on = !empty($on) && $on !== 'false';
+        return $this->change(function ($mdl) use ($macs, $mac, $on) {
+            if ($macs !== null) {
+                $list = self::macs($macs);
+            } else {
+                $list = array_diff(self::macs((string)$mdl->watched), [$mac]);
+                if ($on) {
+                    $list[] = $mac;
+                }
+            }
+            if (count($list) > self::WATCH_MAX) {
+                return ['result' => 'failed', 'error' => sprintf('Up to %d devices can be watched.', self::WATCH_MAX)];
+            }
+            $mdl->watched = implode(',', $list);
+            return null;
+        }, 'UniSense: devices to keep watch on');
     }
 
     /** POST {mac, on}: block a device completely (on 1: nothing through the firewall, either way) or allow it */

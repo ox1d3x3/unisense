@@ -217,7 +217,7 @@ $rev = function () { clearstatcache(); return count(glob('/conf/backup/config-*.
 $p = new \OPNsense\Unisense\Profiles();
 $n = $p->profiles->profile->Add();
 $n->setNodes(['name' => 'Kids', 'devices' => 'aa:bb:cc:dd:ee:41']);
-$p->setNodes(['quarantine' => 'aa:bb:cc:dd:ee:42', 'blocked' => 'aa:bb:cc:dd:ee:43']);
+$p->setNodes(['quarantine' => 'aa:bb:cc:dd:ee:42', 'blocked' => 'aa:bb:cc:dd:ee:43', 'watched' => 'aa:bb:cc:dd:ee:44']);
 $p->serializeToConfig();
 \OPNsense\Core\Config::getInstance()->save();
 $r0 = $rev();
@@ -226,7 +226,7 @@ echo 'forget ', $r['result'], ' ', $r['label']['name'] ?? '-', ' ', $r['label'][
 echo 'label gone ', strpos(file_get_contents('/conf/config.xml'), 'Kitchen speaker') === false ? 'yes' : 'no', "\n";
 $r = $call('forget', 'aa:bb:cc:dd:ee:77');
 echo 'unnamed ', $r['result'], ' ', json_encode($r['label']), ' ', implode(',', array_keys($call('forgottenList'))), "\n";
-foreach (['aa:bb:cc:dd:ee:41', 'aa:bb:cc:dd:ee:42', 'aa:bb:cc:dd:ee:43'] as $m) {
+foreach (['aa:bb:cc:dd:ee:41', 'aa:bb:cc:dd:ee:42', 'aa:bb:cc:dd:ee:43', 'aa:bb:cc:dd:ee:44'] as $m) {
     $r = $call('forget', $m);
     echo 'guard ', $r['result'], ' ', $r['reason'] ?? '', "\n";
 }
@@ -262,7 +262,7 @@ PHP
 out="$(cd /usr/local/opnsense/mvc && "$PHP" "$S/forget.php" 2>&1)" || true
 t "forget: the named device's label is removed and it is listed as forgotten, in one save" 'printf "%s\n" "$out" | grep -qx "forget saved Kitchen speaker aa:bb:cc:dd:ee:09 aa:bb:cc:dd:ee:04 revs+1" && printf "%s\n" "$out" | grep -qx "label gone yes"' show
 t "forget: a device without a name (an old lease) is just listed" 'printf "%s\n" "$out" | grep -qxE "unnamed saved null (aa:bb:cc:dd:ee:04,aa:bb:cc:dd:ee:77|aa:bb:cc:dd:ee:77,aa:bb:cc:dd:ee:04)"' show
-t "forget: refused for a device in a profile, quarantined or blocked" '[ "$(printf "%s\n" "$out" | grep -c "^guard failed \(profile\|quarantine\|blocked\)$")" = 3 ]' show
+t "forget: refused for a device in a profile, quarantined, blocked or watched" '[ "$(printf "%s\n" "$out" | grep -c "^guard failed \(profile\|quarantine\|blocked\|watched\)$")" = 4 ]' show
 t "forget: anything but a MAC address is refused" 'printf "%s\n" "$out" | grep -qx "bad failed"' show
 t "Undo: the label comes back as it was and the device is no longer forgotten, in one save" 'printf "%s\n" "$out" | grep -qx "undo saved aa:bb:cc:dd:ee:77 revs+1" && printf "%s\n" "$out" | grep -qx "label back yes"' show
 t "comes back online: removed from the list; asking twice is harmless" 'printf "%s\n" "$out" | grep -qx "back saved 0" && printf "%s\n" "$out" | grep -qx "again saved"' show
@@ -947,6 +947,32 @@ $r = $change->invoke($c, function ($m) {
 }, 't');
 $p = end($r['settings']['profiles']);
 echo 'svc ', $r['result'], ' ', implode(',', $p['services']), ' ', json_encode($p['svc_hours']), ' ', $p['svc_from'], '-', $p['svc_to'], ' ', count($c->getAction()['services']), "\n";
+// keep watch: one device, a list, and what is refused
+$req = function ($method, $post = []) use ($c) {
+    $_SERVER['REQUEST_METHOD'] = $method;
+    $_POST = $post;
+    $c->request = new \OPNsense\Mvc\Request();
+    $c->response = new \OPNsense\Mvc\Response();
+};
+$watch = function ($post, $method = 'POST') use ($req, $c) {
+    $req($method, $post);
+    $r = $c->watchAction();
+    return isset($r['settings']) ? $r['settings']['watched'] : ($r['error'] ?? $r['validations']);
+};
+$many = array_map(function ($i) { return sprintf('aa:aa:aa:aa:ab:%02x', $i); }, range(1, 21));
+$watch(['macs' => []]);
+echo 'watch ', json_encode([$watch(['mac' => 'AA:AA:AA:AA:AA:05', 'on' => '1']), $watch(['mac' => 'aa:aa:aa:aa:aa:06']), $watch(['mac' => 'aa:aa:aa:aa:aa:05', 'on' => '0']),
+    $watch(['mac' => 'nope']), $watch(['mac' => 'aa:aa:aa:aa:aa:07'], 'GET'), $watch(['macs' => $many]), count($watch(['macs' => array_slice($many, 1)])), $watch(['mac' => 'aa:aa:aa:aa:aa:07']),
+    $watch(['macs' => ['aa:aa:aa:aa:aa:03', 'rm -rf /', '<b>']])]), "\n";
+$req('GET');
+$b = $c->blockedAction();
+$w = $c->watchedAction();
+echo 'watched ', json_encode([$b['watched'], $b['tells'], $w['watched'], $w['most'], is_array($w['devices'])]), "\n";
+$set = function ($fields) use ($req, $c) { $req('POST', ['notify' => $fields]); return $c->notifyAction()['result']; };
+$set(['ntfy_url' => 'https://push.example.net/a', 'ntfy_token' => 'tk_old_server']);
+$had = strpos(file_get_contents('/conf/config.xml'), 'tk_old_server') !== false;
+echo 'phone ', json_encode([$had, $set(['ntfy_url' => 'https://ntfy.sh/unisense-abcd-efgh-jkmn-pqrs', 'clear_ntfy_token' => 1]), strpos(file_get_contents('/conf/config.xml'), 'tk_old_server')]), "\n";
+$set(['ntfy_url' => 'https://ntfy.sh/unisense-test']);
 PHP
 sh_ delrule pause-out >/dev/null
 sh_ delrule block-to >/dev/null
@@ -956,6 +982,9 @@ t "profile saved through the controller" '[ "$(printf "%s\n" "$out" | sed -n 1p)
 t "the paused and blocked device rules are put back when missing, and the firewall reloaded" '"$PHP" "$SETUPSHIELD" 2>&1 | grep -q "\"pause-out\":{" && "$PHP" "$SETUPSHIELD" 2>&1 | grep -q "\"block-to\":{" && grep -q "^filter reload" "$S/configd.log"' show
 t "the tick runs in the background after a save" 'grep -q "unisense profiles tick" "$S/configd.log"' show
 t "a profile's blocked services and hours saved; the catalogue offered" 'printf "%s\n" "$out" | grep -q "^svc saved tiktok,youtube true 21:00-07:00 15$"' show
+t "keep watch: a device, a list, twenty at most; nonsense and GET refused" 'printf "%s\n" "$out" | grep -qxF "watch [[\"aa:aa:aa:aa:aa:05\"],[\"aa:aa:aa:aa:aa:05\",\"aa:aa:aa:aa:aa:06\"],[\"aa:aa:aa:aa:aa:06\"],\"POST a MAC address\",\"POST a MAC address\",\"Up to 20 devices can be watched.\",20,\"Up to 20 devices can be watched.\",[\"aa:aa:aa:aa:aa:03\"]]"' show
+t "…and the map and the list to choose from know it" 'printf "%s\n" "$out" | grep -qxF "watched [[\"aa:aa:aa:aa:aa:03\"],true,[\"aa:aa:aa:aa:aa:03\"],20,true]"' show
+t "a new topic on ntfy.sh: the token of the server before is gone" 'printf "%s\n" "$out" | grep -qxF "phone [true,\"saved\",false]"' show
 t "email password saved, never sent back" '[ "$(printf "%s\n" "$out" | sed -n 2p)" = "saved true https://ntfy.sh/unisense-test" ] && grep -q "<smtp_pass>secret1</smtp_pass>" /conf/config.xml' show
 t "weekly report: switch and day saved" 'printf "%s\n" "$out" | grep -qx "weekly saved false fri" && grep -q "<weekly_day>fri</weekly_day>" /conf/config.xml' show
 t "weekly report: an unknown day refused" 'printf "%s\n" "$out" | grep -qx "weekly failed profiles.weekly_day"' show

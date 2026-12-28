@@ -4,7 +4,7 @@ name: On a real FreeBSD
 on:
   push:
     branches: [main, 'lab/**']
-    paths: ['tests/freebsd/**', '.github/workflows/freebsd.yml', 'misc/theme-unisense/src/etc/**', '**/Limits.*', '**/limits.py', '**/unisense/plugin.inc', '**/blockpage.py', '**/internet.py']
+    paths: ['tests/freebsd/**', '.github/workflows/freebsd.yml', 'misc/theme-unisense/src/etc/**', '**/Limits.*', '**/limits.py', '**/unisense/plugin.inc', '**/blockpage.py', '**/internet.py', '**/watch.py']
   workflow_dispatch:
 
 permissions:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   limits:
-    name: Speed limits, block page (FreeBSD ${{ matrix.release }})
+    name: Speed limits, block page, keep watch (FreeBSD ${{ matrix.release }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -31,6 +31,7 @@ jobs:
             set -e
             sh tests/freebsd/blockpage.sh
             sh tests/freebsd/limits.sh
+            sh tests/freebsd/watch.sh
             # the boot time as internet.py takes it, without a program for it every minute
             cd misc/theme-unisense/src/opnsense/scripts/unisense
             python3 -B -c "import internet, time; a, b = internet.booted(time.time()), internet.boot_time(); print('boot', a, b); assert abs(a - b) < 5"

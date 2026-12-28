@@ -1,0 +1,65 @@
+/*
+ * UniSense for OPNsense — the dialogs for phone alerts and keep watch (alerts.js)
+ * (c) ox1d3x3 — BSD 2-Clause License
+ */
+.ual {
+  --ual-text: var(--us-text-2, #50565e);
+  --ual-dim: var(--us-text-3, #808893);
+  --ual-head: var(--us-heading, #14161a);
+  --ual-line: var(--us-line, #e3e6e9);
+  --ual-soft: var(--us-surface-2, #f7f8f9);
+  --ual-accent: var(--us-accent, #006fff);
+}
+.ual .modal-dialog { max-width: 560px; }
+.ual .modal-title .fa { margin-right: 6px; color: var(--ual-accent); }
+.ual .modal-body { color: var(--ual-text); font-size: 13.5px; line-height: 1.5; }
+.ual p { margin: 0 0 10px; }
+.ual p b { color: var(--ual-head); font-weight: 600; }
+.ual-wait { padding: 40px 0; text-align: center; }
+.ual-now { color: var(--us-ok-text, #1a8d3e); font-weight: 600; }
+
+.ual-steps { margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.ual-steps > li { position: relative; padding: 0 0 18px 40px; counter-increment: step; }
+.ual-steps > li::before { content: counter(step); position: absolute; top: -2px; left: 0; width: 26px; height: 26px; border-radius: 50%; background: var(--us-accent-soft, rgba(0, 111, 255, .12)); color: var(--ual-accent); font-size: 13px; font-weight: 700; line-height: 26px; text-align: center; }
+.ual-steps > li:not(:last-child)::after { content: ''; position: absolute; top: 30px; bottom: 6px; left: 12.5px; width: 1px; background: var(--ual-line); }
+.ual-steps > li > b { display: block; margin-bottom: 8px; color: var(--ual-head); font-size: 14px; font-weight: 600; }
+.ual-apps { display: flex; flex-wrap: wrap; gap: 8px; }
+.ual-apps a { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border: 1px solid var(--ual-line); border-radius: 999px; color: var(--ual-head); font-size: 13px; text-decoration: none; }
+.ual-apps a:hover, .ual-apps a:focus-visible { border-color: var(--ual-accent); color: var(--ual-accent); }
+.ual-add { display: flex; gap: 18px; }
+.ual-add > div { flex: 1 1 0; min-width: 0; }
+.ual-qr { flex: none; width: 160px; }
+.ual-qr svg { display: block; width: 100%; height: auto; border-radius: 10px; }
+.ual-open { font-weight: 600; }
+.ual-topic { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ual code { padding: 3px 7px; border-radius: 6px; background: var(--ual-soft); color: var(--ual-head); font-size: 12.5px; overflow-wrap: anywhere; user-select: all; }
+.ual-msg { margin: 0 !important; }
+.ual-msg span { display: block; color: var(--ual-text); font-weight: 400; }
+.ual-msg.is-ok { color: var(--us-ok-text, #1a8d3e); font-weight: 600; }
+.ual-msg.is-error { color: var(--us-crit-text, #d1262a); }
+.ual-note { margin: 0 !important; color: var(--ual-dim); font-size: 12.5px; }
+.ual-link { padding: 0; border: 0; background: none; color: var(--ual-accent); text-align: left; text-decoration: underline; }
+.ual-link.is-sure { color: var(--us-crit-text, #d1262a); }
+
+.ual-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.ual-bar .form-control { flex: 1 1 auto; width: auto; max-width: none; }
+.ual-count { flex: none; color: var(--ual-dim); font-variant-numeric: tabular-nums; }
+.ual-count.is-error { color: var(--us-crit-text, #d1262a); font-weight: 600; }
+.ual-list { max-height: min(46vh, 380px); margin: 0 -8px 12px; padding: 0; overflow-y: auto; list-style: none; }
+.ual-list label { display: flex; align-items: center; gap: 12px; margin: 0; padding: 7px 8px; border-radius: 8px; font-weight: 400; cursor: pointer; }
+.ual-list label:hover { background: var(--ual-soft); }
+.ual-list input { flex: none; margin: 0; }
+.ual-list span { min-width: 0; }
+.ual-list b { display: block; overflow: hidden; color: var(--ual-head); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.ual-list small { display: block; color: var(--ual-dim); font-size: 12px; }
+
+@media (max-width: 520px) {
+  .ual-add { flex-direction: column; gap: 12px; }
+  .ual-steps > li { padding-left: 36px; }
+}
+/* on the phone itself: the link first, the code is for another phone */
+@media (pointer: coarse) {
+  .ual-add { flex-direction: column-reverse; gap: 12px; }
+  .ual-qr { width: 130px; }
+  .ual-open { display: table; margin-top: 6px; padding: 8px 14px; border-radius: 8px; background: var(--ual-accent); color: #fff !important; text-decoration: none; }
+}
