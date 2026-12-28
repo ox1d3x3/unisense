@@ -8,7 +8,7 @@ fails=0
 ok() { echo "  ok    $1"; }
 bad() { echo "  FAIL  $1  ($2)"; fails=$((fails + 1)); }
 echo "Keep watch, FreeBSD $(freebsd-version)"
-kldload -n pf if_epair ipfw 2> /dev/null
+kldload -n pf if_epair
 W=/tmp/watch; rm -rf "$W"; mkdir -p "$W"
 export UNISENSE_DB="$W" UNISENSE_CONFIG_XML="$W/config.xml" UNISENSE_CONFIG="$W/config.xml" UNISENSE_PROFILES_DIR="$W/profiles" \
 	UNISENSE_SHIELD_DIR="$W/shield" UNISENSE_AP_DIR="$W/ap" PYTHONDONTWRITEBYTECODE=1

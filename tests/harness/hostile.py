@@ -46,6 +46,7 @@ def main():
     real = H._json
     # not the list of cards and the news of opnsense.org: OPNsense's own texts, no name from the network is in them
     H._json = lambda self, obj, code=200: real(self, obj if 'core/dashboard/' in self.path else spoil(obj), code)
+    server.ACTIVITY['watch'] = 'gone'
     server.serve(a.core, HERE / 'site/pages', a.port)
     fails = []
 
@@ -71,6 +72,13 @@ def main():
                 check(not r['twice'], f'{where}: nothing is written twice as &amp;', r['twice'])
                 if not tab or tab == 'overview':
                     check(r['shown'] >= least, f'{where}: and such names are shown as they are ({r["shown"]})')
+            # the dialogs for phone alerts and keep watch, and a watched device's lines
+            for what in ('phone', 'watch') if page == 'activity' else ():
+                pg.evaluate(f"document.querySelectorAll('.ual').forEach(e => jQuery(e).modal('hide')); UniSenseAlerts.{what}()")
+                pg.wait_for_selector('.ual-steps' if what == 'phone' else '.ual-list li')
+                pg.wait_for_timeout(700)
+                r = pg.evaluate(SEEN)
+                check(not r['ran'] and not r['img'] and not r['twice'], f'{what} dialog: names are shown as they are, once', r)
             check(not errs, f'{page}: no script errors', errs[:3])
         b.close()
     print(len(fails), 'failure(s)')

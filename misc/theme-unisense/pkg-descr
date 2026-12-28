@@ -19,7 +19,8 @@ IP-to-country data (DB-IP Lite, iptoasn.com) is stored on the firewall and
 refreshed daily.
 
 Lobby: Activity shows what happened: outages, restarts, new devices, alerts,
-Wi-Fi changes and updates on one timeline.
+Wi-Fi changes and updates on one timeline. It keeps watch on the devices
+you choose (cameras, a server) and tells your phone when one goes offline.
 
 Lobby: Shield blocks countries and known-bad addresses (free threat lists
 refreshed every 15 minutes) with pf tables and floating rules, alerts when
@@ -37,6 +38,14 @@ or email.
 
 Plugin Changelog
 ================
+
+1.56.0
+
+* Phone alerts in a minute: scan a QR code with the free ntfy app and send
+  a test (Shield, Settings, Notifications; also on the Activity page)
+* Keep watch: choose up to 20 devices that should always be there; a message
+  when one goes offline and when it is back, and a line each in Activity
+* The Network Map marks watched devices and keeps them when they are offline
 
 1.55.0
 
