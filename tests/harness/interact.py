@@ -2479,6 +2479,94 @@ def main():
             check(not errs, 'no console errors: ' + '; '.join(errs))
             ctx.close()
 
+        # ---- keep watch (Network Map, Activity) and phone alerts by QR code
+        import server as _srv
+        PR = _srv.Handler.PR
+        old_url, old_watched = PR['notify']['ntfy_url'], list(PR['watched'])
+        PR['notify'].update(ntfy_url='', ntfy_token=True); PR['watched'] = []
+        ctx = b.new_context(viewport={'width': 1500, 'height': 1000}); pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/networkmap.html'); nas = '.usn-tile[data-mac="00:11:32:aa:bb:cc"]'
+        pg.wait_for_selector(nas, timeout=15000); pg.wait_for_timeout(1500)
+        pg.click(nas + ' .usn-tile-text'); pg.wait_for_selector('[data-usn-watch]')
+        check(not pg.is_checked('[data-usn-watch]'), 'device panel: keep watch, off')
+        pg.click('.usn-watch span'); pg.wait_for_timeout(1500)
+        check(PR['watched'] == ['00:11:32:aa:bb:cc'] and pg.is_checked('[data-usn-watch]') and pg.is_enabled('[data-usn-watch]') and pg.locator(nas + ' .fa-binoculars').count() == 1,
+              f"switched on: saved, and marked on the map {PR['watched']}")
+        check('Set up phone alerts' in pg.inner_text('.usn-panel [data-usn="watch"]'), 'no way to send a message yet: it offers one')
+        pg.click('[data-usn-act="phone"]'); pg.wait_for_selector('.ual-qr svg')
+        topic = pg.inner_text('.ual-topic code'); link = pg.get_attribute('.ual-open', 'href')
+        check(re.match(r'^unisense(-[a-z2-9]{4}){4}$', topic) and link == f'ntfy://ntfy.sh/{topic}?display=UniSense', f'phone alerts: a secret topic and the link for the app {link}')
+        check(not PR['notify']['ntfy_url'], 'nothing is saved by looking')
+        pg.click('.ual [data-a="test"]'); pg.wait_for_selector('.ual-msg.is-ok', timeout=8000)
+        check(PR['notify']['ntfy_url'] == 'https://ntfy.sh/' + topic and _srv.Handler.PR_NOTIFY == {'ntfy_url': 'https://ntfy.sh/' + topic, 'clear_ntfy_token': 1},
+              'the test saves the address, and a token of another server goes', _srv.Handler.PR_NOTIFY)
+        pg.click('.ual .modal-footer [data-dismiss="modal"]'); pg.wait_for_selector('.ual', state='detached')
+        check('Set up phone alerts' not in pg.inner_text('.usn-panel [data-usn="watch"]'), 'and the panel no longer offers it')
+        pg.route('**/api/unisense/profiles/watch', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'result': 'failed', 'error': 'Up to 20 devices can be watched.'})))
+        pg.click('.usn-watch span'); pg.wait_for_selector('.usn-toast.is-on.is-error')
+        check(pg.is_checked('[data-usn-watch]') and 'Up to 20' in pg.inner_text('.usn-toast'), 'a save that fails puts the switch back and says why')
+        pg.unroute('**/api/unisense/profiles/watch')
+        # offline: it stays on the map, marked, also when offline devices are hidden; it can not be forgotten
+        PR['watched'] = ['3c:5a:b4:77:88:99', '00:11:32:aa:bb:cc']
+        off = pg.evaluate("(document.querySelector('.usn-tile.is-offline:not(.is-blocked)') || {getAttribute: () => ''}).getAttribute('data-mac')")
+        check(bool(off), 'the map has an offline device')
+        PR['watched'] = [off]
+        pg.evaluate("localStorage.setItem('unisense.netmap', JSON.stringify({showOffline: false}))")
+        pg.reload(); pg.wait_for_selector(nas); pg.wait_for_timeout(1500)
+        t = f'.usn-tile[data-mac="{off}"]'
+        check(pg.locator(t + '.is-missing').count() == 1 and 'Offline' in pg.inner_text(t) and pg.locator('.usn-tile.is-offline:not(.is-blocked)').count() == 1, 'offline ones hidden: the watched one stays, marked')
+        pg.click(t + ' .usn-tile-text'); pg.wait_for_selector('[data-usn="forget"]')
+        check(pg.locator('[data-usn-act="forget"]').count() == 0 and 'You keep watch on it' in pg.inner_text('[data-usn="forget"]'), 'and is not forgotten while it is watched')
+        pg.evaluate("localStorage.removeItem('unisense.netmap')")
+        check(not errs, 'keep watch on the map: no console errors: ' + '; '.join(errs)); ctx.close()
+        # choosing them all at once, on Activity
+        ctx = b.new_context(viewport={'width': 1500, 'height': 1100}); pg = ctx.new_page(); errs = []; watch(pg, errs)
+        PR['watched'] = []; _srv.ACTIVITY.update(state='quiet', watch='gone')
+        pg.goto(f'{base}/activity.html'); pg.wait_for_selector('.uac-lane', timeout=15000)
+        lanes = [' '.join(x.split()) for x in pg.locator('.uac-lane').all_inner_texts()]
+        check(any('Front door camera' in x and 'Offline for 40 min' in x for x in lanes) and any('Office printer' in x and 'Not seen yet' in x for x in lanes) and 'Front door camera is down' in pg.inner_text('.uac-state'),
+              f'Activity: a line for each watched device {lanes}')
+        check('Front door camera is offline for 40 min' in ' '.join(pg.locator('.uac-ev').first.inner_text().split()).replace(' You keep watch on it.', ''), 'and its outages among what happened', pg.locator('.uac-ev').first.inner_text())
+        pg.click('[data-uac-open="watch"]'); pg.wait_for_selector('.ual-list li')
+        first = [x.split('\n')[0] for x in pg.locator('.ual-list li').all_inner_texts()]
+        check(first[:2] == ['Front door camera', 'nas'] and len(first) == 5, f'the list: cameras and servers first {first}')
+        pg.check('.ual-list li >> nth=0 >> input'); pg.check('.ual-list li >> nth=1 >> input'); pg.fill('.ual [data-a="find"]', 'laptop')
+        check(pg.locator('.ual-list li:visible').count() == 1 and pg.inner_text('.ual [data-a="count"]') == '2 of 20', 'finding one keeps the others chosen')
+        pg.click('.ual [data-a="save"]'); pg.wait_for_selector('.ual', state='detached', timeout=8000)
+        check(sorted(PR['watched']) == ['00:11:32:aa:bb:cc', 'ec:71:db:00:00:02'], f"saved together {PR['watched']}")
+        check(not errs, 'keep watch on Activity: no console errors: ' + '; '.join(errs)); ctx.close()
+        _srv.ACTIVITY.update(state='back', watch='')
+        # Shield, Settings: the open form is not overwritten, and does not take the new address away again
+        ctx = b.new_context(viewport={'width': 1500, 'height': 1100}); pg = ctx.new_page(); errs = []; watch(pg, errs)
+        PR['notify'].update(ntfy_url='', smtp_host='')
+        pg.goto(f'{base}/shield.html#settings'); pg.wait_for_selector('#upr-notify .utm-card-head', timeout=15000)
+        pg.click('#upr-notify .utm-card-head'); pg.fill('[data-upr-n="smtp_host"]', 'mail.example.com')
+        pg.click('[data-upr="nphone"]'); pg.wait_for_selector('.ual-qr svg'); topic = pg.inner_text('.ual-topic code')
+        pg.click('.ual [data-a="test"]'); pg.wait_for_selector('.ual-msg.is-ok', timeout=8000)
+        pg.click('.ual .modal-footer [data-dismiss="modal"]'); pg.wait_for_selector('.ual', state='detached')
+        check(pg.input_value('[data-upr-n="ntfy_url"]').endswith(topic) and pg.input_value('[data-upr-n="smtp_host"]') == 'mail.example.com' and 'ntfy' in pg.inner_text('#upr-notify .ush-sec-sum'),
+              'Notifications: the new address is in the form, what was being typed stays')
+        pg.click('[data-upr="nsave"]'); pg.wait_for_timeout(1200)
+        check(PR['notify']['ntfy_url'].endswith(topic) and PR['notify']['smtp_host'] == 'mail.example.com', 'saving the form keeps it')
+        # an address that is already there: another phone gets the same one; a new one is asked twice
+        pg.reload(); pg.wait_for_selector('#upr-notify .utm-card-head'); pg.click('#upr-notify .utm-card-head')
+        pg.click('[data-upr="nphone"]'); pg.wait_for_selector('.ual-now')
+        check(pg.inner_text('.ual-topic code') == topic, 'another phone: the same topic')
+        pg.click('.ual [data-a="renew"]')
+        check(pg.inner_text('.ual-topic code') == topic and 'nothing any more' in pg.inner_text('.ual [data-a="renew"]'), 'a new one: it says what that means first')
+        pg.click('.ual [data-a="renew"]')
+        check(pg.inner_text('.ual-topic code') != topic and PR['notify']['ntfy_url'].endswith(topic), 'and nothing changes before the test')
+        check(not errs, 'phone alerts in Shield: no console errors: ' + '; '.join(errs)); ctx.close()
+        PR['notify']['ntfy_url'] = 'http://push.home:8080/alerts'
+        for w in (390, 768):
+            ctx = b.new_context(viewport={'width': w, 'height': 844}); pg = ctx.new_page()
+            pg.goto(f'{base}/activity.html'); pg.wait_for_selector('.uac-lane', timeout=15000)
+            pg.evaluate('UniSenseAlerts.phone()'); pg.wait_for_selector('.ual-qr svg'); pg.wait_for_timeout(400)
+            check(pg.evaluate('document.documentElement.scrollWidth') <= w and pg.evaluate("(() => { const m = document.querySelector('.ual .modal-content'); return m.scrollWidth <= m.clientWidth; })()"), f'phone alerts: nothing runs off the screen at {w}px')
+            if w == 390:
+                check(pg.get_attribute('.ual-open', 'href') == 'ntfy://push.home:8080/alerts?display=UniSense&secure=false' and 'http://push.home:8080' in pg.inner_text('.ual-add'), 'your own server: its link and address')
+            ctx.close()
+        PR['notify'].update(ntfy_url=old_url, ntfy_token=False, smtp_host=''); PR['watched'] = old_watched
         # ---- Activity: what happened, and the dashboard's line about it
         import server as _srv
         A = _srv.ACTIVITY

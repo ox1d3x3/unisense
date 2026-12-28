@@ -788,19 +788,19 @@ export default class UnisenseInternet extends BaseWidget {
             seen = Number(localStorage.getItem('unisense-activity-seen')) || 0;
         } catch (e) { /* private window */ }
         const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const gone = (e) => e.kind === 'internet' || e.kind === 'ap';
+        const gone = (e) => e.kind === 'internet' || e.kind === 'ap' || e.kind === 'gone';
         const news = (d.events || []).filter((e) => (gone(e) && (!e.end || e.end > seen)) || (e.kind === 'boot' && e.t > seen) || (e.kind === 'update' && !e.ok && e.t > seen));
         const e = news.find((x) => gone(x) && !x.end) || news[0];
         if (!e) {
             line.prop('hidden', true);
             return;
         }
-        const name = e.kind === 'ap' ? e.name || T('anAp', 'An access point') : 'Internet';
+        const name = e.kind === 'ap' ? e.name || T('anAp', 'An access point') : e.kind === 'gone' ? e.name || e.mac : 'Internet';
         const text = e.kind === 'boot' ? T('wasBooted', 'The firewall was restarted') : e.kind === 'update' ? T('updateFailed', 'Update failed') :
-            e.end ? `${name}: ${T('wasDown', 'was down for')} ${S.fmtDur(e.end - e.t)}` : `${name}: ${T('isDown', 'not answering for')} ${S.fmtDur(d.now - e.t)}`;
+            e.end ? `${name}: ${e.kind === 'gone' ? T('wasOffline', 'was offline for') : T('wasDown', 'was down for')} ${S.fmtDur(e.end - e.t)}` : `${name}: ${e.kind === 'gone' ? T('isOffline', 'offline for') : T('isDown', 'not answering for')} ${S.fmtDur(d.now - e.t)}`;
         const more = news.length > 1 ? ` · +${news.length - 1}` : '';
         line.toggleClass('is-crit', gone(e) && !e.end).prop('hidden', false);
-        line.find('.fa').first().attr('class', `fa ${e.kind === 'ap' ? 'fa-wifi' : e.kind === 'internet' ? 'fa-globe' : e.kind === 'boot' ? 'fa-power-off' : 'fa-circle-up'}`);
+        line.find('.fa').first().attr('class', `fa ${e.kind === 'ap' ? 'fa-wifi' : e.kind === 'gone' ? 'fa-binoculars' : e.kind === 'internet' ? 'fa-globe' : e.kind === 'boot' ? 'fa-power-off' : 'fa-circle-up'}`);
         line.find('span').text(text);
         line.find('small').text((gone(e) && e.end ? `${clock(e.t)} – ${clock(e.end)}` : clock(e.t)) + more);
     }

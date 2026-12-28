@@ -61,15 +61,20 @@
         return d ? d + ' d' + (h % 24 ? ' ' + h % 24 + ' h' : '') : h ? h + ' h' + (m % 60 ? ' ' + m % 60 + ' min' : '') : m + ' min';
     }
 
+    function away(e) {
+        return e.kind === 'internet' || e.kind === 'ap' || e.kind === 'gone';
+    }
+
     function off(e) {
         return (e.end || S.d.now) - e.t;
     }
 
-    var LANES = { internet: ['fa-globe', 'Internet'], firewall: ['fa-shield-halved', 'Firewall'], ap: ['fa-wifi', ''] };
+    var LANES = { internet: ['fa-globe', 'Internet'], firewall: ['fa-shield-halved', 'Firewall'], ap: ['fa-wifi', ''], device: ['fa-binoculars', ''] };
     /* kind: [filter, icon, colour, what happened, a line below it] */
     var KINDS = {
         internet: function (e) { return ['net', 'fa-globe', 'crit', e.end ? 'The Internet was down' : 'The Internet is down', '']; },
         ap: function (e) { return ['net', 'fa-wifi', 'crit', b(e.name) + (e.end ? ' was off the network' : ' is not answering'), e.end ? '' : 'Is it plugged in? UniSense looks again every minute.']; },
+        gone: function (e) { return ['net', 'fa-binoculars', 'crit', b(e.name || e.mac) + (e.end ? ' was offline' : ' is offline'), e.end ? '' : 'You keep watch on it.']; },
         boot: function (e) { return ['sys', 'fa-power-off', 'warn', 'The firewall was restarted', 'It was away for about ' + esc(long(e.off)) + '.']; },
         'new': function (e) { return ['dev', 'fa-laptop', 'accent', b(e.name || e.mac) + ' joined your network for the first time', esc([e.ip, e.name ? e.mac : ''].filter(Boolean).join(' · '))]; },
         alert: function (e) {
@@ -115,7 +120,8 @@
         var x = function (t) { return Math.max(0, Math.min(100, 100 * (t - from) / span)); };
         var a = x(l.since), n = l.outs.length, lost = l.outs.reduce(function (s, o) { return s + ((o[1] || S.d.now) - Math.max(o[0], from)); }, 0);
         var word = l.kind === 'firewall' ? [n ? plural(n, 'restart', 'restarts') : 'No restart', 'ok'] :
-            l.down ? ['Down for ' + long(S.d.now - l.down), 'crit'] : [n ? plural(n, 'outage', 'outages') + ', ' + long(lost) : 'No outage', n ? 'warn' : 'ok'];
+            l.blocked ? ['Blocked', 'none'] : l['new'] ? ['Not seen yet', 'none'] :
+            l.down ? [(l.kind === 'device' ? 'Offline for ' : 'Down for ') + long(S.d.now - l.down), 'crit'] : [n ? plural(n, 'outage', 'outages') + ', ' + long(lost) : 'No outage', n ? 'warn' : 'ok'];
         return '<li class="uac-lane"><span class="uac-lane-name"><i class="fa fa-fw ' + LANES[l.kind][0] + '" aria-hidden="true"></i><b title="' + esc(laneName(l)) + '">' + esc(laneName(l)) + '</b></span>' +
             '<span class="uac-bar" role="img" aria-label="' + esc(laneName(l) + ': ' + word[0]) + '"><span class="uac-up" style="left:' + a.toFixed(2) + '%"></span>' +
             l.outs.map(function (o) {
@@ -146,7 +152,7 @@
         if (!k || (S.show !== 'all' && k[0] !== S.show)) {
             return '';
         }
-        var gone = e.kind === 'internet' || e.kind === 'ap';
+        var gone = away(e);
         var time = gone && e.end ? clock(e.t) + ' – ' + (dayKey(e.t) === dayKey(e.end) ? clock(e.end) : when(e.end)) : clock(e.t);
         return '<li class="uac-ev is-' + k[2] + '"><span class="uac-ico"><i class="fa ' + k[1] + '" aria-hidden="true"></i></span><span class="uac-what"><span>' + k[3] + '</span>' + (k[4] ? '<small>' + k[4] + '</small>' : '') + '</span>' +
             (gone ? '<span class="uac-long">' + (e.end ? '' : 'for ') + esc(long(off(e))) + '</span>' : '') + '<time>' + esc(time) + '</time></li>';
@@ -176,18 +182,24 @@
 
     function facts() {
         var ev = S.d.events, count = function (k) { return ev.filter(function (e) { return e.kind === k; }).length; };
-        var lost = ev.filter(function (e) { return e.kind === 'internet' || e.kind === 'ap'; });
+        var lost = ev.filter(away);
         var blocked = Object.keys(S.d.blocked).reduce(function (n, d) { return n + S.d.blocked[d]; }, 0);
         var longest = lost.slice().sort(function (x, y) { return off(y) - off(x); })[0];
         var rows = [['Outages', lost.length.toLocaleString(), longest ? 'longest ' + long(off(longest)) : 'none'], ['New devices', count('new').toLocaleString(), ''],
             ['Security alerts', count('alert').toLocaleString(), ''], ['Blocked from the Internet', blocked.toLocaleString(), '']];
+        var kept = S.d.lanes.filter(function (l) { return l.kind === 'device'; }).length;
         return '<div class="utm-card uac-facts"><div class="utm-card-head"><b><i class="fa fa-list-check"></i> In short</b></div><dl>' + rows.map(function (r) {
             return '<div><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + (r[2] ? '<small>' + esc(r[2]) + '</small>' : '') + '</dd></div>';
         }).join('') + '</dl></div>' +
             '<div class="utm-card uac-tell"><div class="utm-card-head"><b><i class="fa fa-bell"></i> On your phone</b></div><p>' + (S.d.channels.length ?
-                'Alerts, new devices and access points that go away are sent by ' + esc(S.d.channels.join(' and ')) + '.' :
-                'This page only helps when you look at it. With ntfy or email, UniSense tells you when an access point goes away, a new device joins or a device tries a known-bad address.') +
-            '</p><a class="btn btn-default btn-sm" href="/ui/unisense/shield#settings">' + (S.d.channels.length ? 'Change what is sent' : 'Set it up') + '</a></div>';
+                'Alerts, new devices, and access points or watched devices that go away are sent by ' + esc(S.d.channels.join(' and ')) + '.' :
+                'This page only helps when you look at it. UniSense can tell your phone when something goes away, a new device joins or one tries a known-bad address.') +
+            '</p>' + (S.d.channels.length ? '<a class="btn btn-default btn-sm" href="/ui/unisense/shield#settings">Change what is sent</a>' :
+                '<button type="button" class="btn btn-primary btn-sm" data-uac-open="phone"><i class="fa fa-qrcode"></i> Set it up</button><a class="btn btn-default btn-sm" href="/ui/unisense/shield#settings">By email</a>') + '</div>' +
+            '<div class="utm-card uac-tell"><div class="utm-card-head"><b><i class="fa fa-binoculars"></i> Keep watch</b></div><p>' + (kept ?
+                'On ' + esc(plural(kept, 'device', 'devices')) + ', every minute. Each has its own line above.' :
+                'A camera, a server or a printer that should always be there: choose it, and you see and hear when it goes offline.') +
+            '</p><button type="button" class="btn btn-default btn-sm" data-uac-open="watch">' + (kept ? 'Change' : 'Choose devices') + '</button></div>';
     }
 
     function part(name, html) {
@@ -241,6 +253,11 @@
     }
 
     root.addEventListener('click', function (e) {
+        var o = e.target.closest('[data-uac-open]');
+        if (o) {
+            window.UniSenseAlerts[o.getAttribute('data-uac-open')](load);
+            return;
+        }
         var x = e.target.closest('[data-uac-days], [data-uac-show]');
         if (!x) {
             return;

@@ -606,7 +606,7 @@
         notifyBox.innerHTML = '<div class="utm-card ush-card ush-sec upr-notify">' +
             '<div class="utm-card-head" role="button" tabindex="0" aria-expanded="false"><b><i class="fa fa-bell"></i> Notifications</b>' +
             '<span class="ush-sec-sum">' + (ch.length ? esc(ch.join(' + ')) : 'off') + '</span><i class="fa fa-chevron-down ush-sec-chev" aria-hidden="true"></i></div>' +
-            '<p class="ush-help">Get a message on your phone or by email. At most one message per kind each hour; more are grouped. The weekly report goes out once on its day.</p>' +
+            '<p class="ush-help">Get a message on your phone or by email. At most one message per kind each hour; more are grouped. That something went offline, or is back, comes within minutes. The weekly report goes out once on its day.</p>' +
             '<div class="upr-ev">' + sw('ev_alerts', 'A device tried to reach a known-bad address') + sw('ev_requests', 'Someone asked to unblock a website') +
             sw('ev_devices', 'A new device joined') + sw('newdevices', 'Watch for new devices (Overview card)') + '</div>' +
             '<div class="upr-weekly">' + sw('ev_weekly', 'Weekly report') +
@@ -617,7 +617,10 @@
             '<span class="upr-weekly-btns"><button type="button" class="btn btn-default btn-xs" data-upr="npreview"><i class="fa fa-eye"></i> Preview</button>' +
             '<button type="button" class="btn btn-default btn-xs" data-upr="nreport"><i class="fa fa-paper-plane"></i> Send it now</button></span></div>' +
             '<pre class="upr-report" data-upr="nreport-text" hidden></pre>' +
-            '<h4 class="upr-h">ntfy <small class="utm-muted">push to your phone with the free ntfy app</small></h4>' +
+            '<h4 class="upr-h">Your phone <small class="utm-muted">with the free ntfy app</small></h4>' +
+            '<div class="ush-row upr-phone"><button type="button" class="btn btn-' + (n.ntfy_url ? 'default' : 'primary') + ' btn-sm" data-upr="nphone"><i class="fa fa-mobile-screen"></i> ' +
+            (n.ntfy_url ? 'Add another phone' : 'Set it up with a QR code') + '</button>' +
+            '<button type="button" class="btn btn-default btn-sm" data-upr="nwatch"><i class="fa fa-binoculars"></i> Keep watch on devices</button></div>' +
             '<div class="upr-grid">' + field('ntfy_url', 'Topic address', 'url', 'https://ntfy.sh/your-secret-topic') + field('ntfy_token', 'Access token (optional)', 'password', 'tk_…') + '</div>' +
             '<h4 class="upr-h">Email</h4>' +
             '<div class="upr-grid">' + field('smtp_host', 'Mail server', 'text', 'smtp.gmail.com') + field('smtp_port', 'Port', 'number', '587') +
@@ -642,7 +645,19 @@
                 head.setAttribute('aria-expanded', open ? 'true' : 'false');
                 return;
             }
-            if (e.target.closest('[data-upr="nsave"]')) {
+            if (e.target.closest('[data-upr="nwatch"]')) {
+                window.UniSenseAlerts.watch();
+            } else if (e.target.closest('[data-upr="nphone"]')) {
+                window.UniSenseAlerts.phone(function (r) {
+                    /* the form may be open with changes not saved yet: only what the dialog saved is put into it */
+                    var ch = S.data.status.channels || [];
+                    S.data.settings = r.settings;
+                    S.data.status.channels = ch.indexOf('ntfy') === -1 ? ch.concat('ntfy').sort() : ch;
+                    notifyBox.querySelector('[data-upr-n="ntfy_url"]').value = r.settings.notify.ntfy_url;
+                    notifyBox.querySelector('[data-upr-n="ntfy_token"]').placeholder = 'tk_…';
+                    notifyBox.querySelector('.ush-sec-sum').textContent = S.data.status.channels.join(' + ');
+                });
+            } else if (e.target.closest('[data-upr="nsave"]')) {
                 var body = {};
                 notifyBox.querySelectorAll('[data-upr-n]').forEach(function (el) {
                     var k = el.getAttribute('data-upr-n');

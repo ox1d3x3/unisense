@@ -109,6 +109,8 @@
             <wasBooted>The firewall was restarted</wasBooted>
             <wasDown>was down for</wasDown>
             <isDown>not answering for</isDown>
+            <isOffline>offline for</isOffline>
+            <wasOffline>was offline for</wasOffline>
             <firewall>Firewall</firewall>
             <states>connections</states>
             <newps>new / s</newps>

@@ -29,6 +29,7 @@
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/shield.css') }}">
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/privacy.css') }}">
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/profiles.css') }}">
+<link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/alerts.css') }}">
 
 <div id="ush-top" class="utm ush ush-top"></div>
 
@@ -138,5 +139,7 @@
 <script src="{{ cache_safe('/ui/js/unisense/chart.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/shield.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/privacy.js') }}"></script>
+<script src="{{ cache_safe('/ui/js/unisense/qr.js') }}"></script>
+<script src="{{ cache_safe('/ui/js/unisense/alerts.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/profiles.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/requests.js') }}"></script>

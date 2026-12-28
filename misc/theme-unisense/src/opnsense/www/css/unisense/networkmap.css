@@ -1404,3 +1404,8 @@
 .usn-limit input[hidden] { display: none; }
 .usn-limit-warn { color: var(--usn-warn-text); }
 .usn-limits .usn-dialog-msg { color: var(--usn-crit-text); }
+
+/* keep watch (1.56) */
+.usn-watch { display: flex; align-items: center; gap: 9px; margin: 0 0 6px; color: var(--usn-heading); font-weight: 600; cursor: pointer; }
+.usn-watch input { flex: none; margin: 0; }
+.usn-tile.is-missing { opacity: 1; border-color: color-mix(in srgb, var(--usn-crit-text) 45%, var(--usn-line-2)); }
