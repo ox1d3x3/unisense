@@ -113,6 +113,7 @@ t('job: verified, runs the release installer for that version, keeps the selecte
   ok and calls[-1][2:] == ['install', '--version', '1.19.0', '--no-activate', '--yes'] and up.load()['last']['ok'] is True, calls)
 setv('1.18.1')
 ok = up.cmd_apply('1.19.0', get=get_with(GOOD + '  install.sh'), run=lambda a: 3)
+t('each update is kept for the Activity page', [(x['version'], x['ok']) for x in up.load()['history']] == [('1.19.0', False), ('1.19.0', True), ('1.19.0', False)], up.load().get('history'))
 t('job: installer error is reported', not ok and '(3)' in up.load()['last']['error'])
 ok = up.cmd_apply('1.19.0', get=get_with(GOOD + '  install.sh'), run=lambda a: 0)
 t('job: finished but the version did not change is a failure', not ok and '1.18.1 is installed' in up.load()['last']['error'])

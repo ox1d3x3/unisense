@@ -2478,6 +2478,42 @@ def main():
             pg.screenshot(path=str(out / f'interact-tablet-{w}.png'))
             check(not errs, 'no console errors: ' + '; '.join(errs))
             ctx.close()
+
+        # ---- Activity: what happened, and the dashboard's line about it
+        import server as _srv
+        A = _srv.ACTIVITY
+        ctx = b.new_context(viewport={'width': 1500, 'height': 1100}); pg = ctx.new_page(); errs = []; watch(pg, errs)
+        A['state'] = 'back'
+        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi-lately:not([hidden])', timeout=20000)
+        line = ' '.join(pg.inner_text('.usi-lately').split())
+        check('Upstairs: was down for 2 h 22' in line and '+' not in line, f'the dashboard says that an access point was away {line}')
+        pg.goto(f'{base}/activity.html'); pg.wait_for_selector('.uac-lane', timeout=15000)
+        what = pg.evaluate("[...document.querySelectorAll('.uac-ev')].map(x => x.innerText.replace(/\\s+/g, ' '))")
+        check(len(what) == 10 and 'Upstairs was off the network 2 h 22 min' in what[0] and 'UniSense was updated to 1.54.1' in what[1], f'Activity: what happened, newest first {what[:2]}')
+        check(pg.locator('.uac-lane').count() == 3 and 'Everything is up' in pg.inner_text('.uac-state') and pg.locator('.uac-out').count() == 3, 'Activity: a line each for the Internet, the firewall and the access point')
+        pg.locator('.uac-out').last.hover(); pg.wait_for_timeout(150)
+        check('Down for 2 h 22 min' in pg.locator('.uac-out').last.inner_text(), 'pointing at an outage says how long')
+        pg.click('[data-uac-show="sec"]')
+        check(pg.locator('.uac-ev').count() == 4 and 'known-bad' in pg.inner_text('.uac-ev >> nth=0'), f"only security {pg.locator('.uac-ev').count()}")
+        pg.click('[data-uac-show="all"]'); pg.click('[data-uac-days="30"]'); pg.wait_for_function("document.querySelectorAll('.uac-ev').length === 11", timeout=8000)
+        check(True, '30 days back')
+        pg.click('[data-uac-days="1"]'); pg.wait_for_function("document.querySelectorAll('.uac-ev').length === 1", timeout=8000)
+        A['state'] = 'gone'; pg.click('[data-uac-days="7"]'); pg.wait_for_selector('.uac-state.is-crit', timeout=8000)
+        check('Upstairs is down' in pg.inner_text('.uac-state') and 'for 5 h' in pg.inner_text('.uac-ev >> nth=0'), 'still away: said at the top, with the time so far')
+        A['state'] = 'quiet'; pg.click('[data-uac-days="1"]'); pg.wait_for_selector('.uac-calm', timeout=8000)
+        check('All quiet' in pg.inner_text('.uac-calm'), 'nothing happened: said so')
+        A['fail'] = True; pg.click('[data-uac-days="7"]'); pg.wait_for_selector('.utm-banner.is-error', timeout=8000)
+        check(pg.locator('.uac-lane').count() == 3, 'the firewall does not answer: what was known stays'); A['fail'] = False
+        A['state'] = 'back'; pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi .usi-hours .uch-col', timeout=20000); pg.wait_for_timeout(2500)
+        check(pg.locator('.usi-lately:not([hidden])').count() == 0, 'the dashboard stops saying it once the page was seen')
+        A['state'] = 'gone'; pg.reload(); pg.wait_for_selector('.usi-lately.is-crit:not([hidden])', timeout=20000)
+        check('not answering for' in pg.inner_text('.usi-lately'), 'but not while it is still away')
+        A['state'] = 'back'
+        check(not errs, 'Activity: no console errors: ' + '; '.join(errs)); ctx.close()
+        for w in (390, 768):
+            ctx = b.new_context(viewport={'width': w, 'height': 900}); pg = ctx.new_page()
+            pg.goto(f'{base}/activity.html'); pg.wait_for_selector('.uac-lane', timeout=15000); pg.wait_for_timeout(400)
+            check(pg.evaluate('document.documentElement.scrollWidth') <= w, f'Activity: nothing runs off the screen at {w}px'); ctx.close()
         b.close()
     httpd.shutdown()
     print(f'\n{len(failures)} failure(s)')

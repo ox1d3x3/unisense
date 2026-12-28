@@ -62,6 +62,7 @@ def main():
         'networkmap': dict(view='OPNsense/Unisense/networkmap', url='/ui/unisense/networkmap',
                            title='Lobby: Network Map', vars={}),
         'wifi': dict(view='OPNsense/Unisense/wifi', url='/ui/unisense/wifi', title='Lobby: Wi-Fi', vars={}),
+        'activity': dict(view='OPNsense/Unisense/activity', url='/ui/unisense/activity', title='Lobby: Activity', vars={}),
         'trafficmap': dict(view='OPNsense/Unisense/trafficmap', url='/ui/unisense/trafficmap',
                            title='Lobby: Traffic Map', vars={}),
         'shield': dict(view='OPNsense/Unisense/shield', url='/ui/unisense/shield',

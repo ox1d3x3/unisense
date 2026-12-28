@@ -251,6 +251,8 @@ def cmd_apply(version, get=fetch, run=subprocess.call):
     st = load()
     last.update({'version': v, 'ok': ok, 'error': error, 'done': int(time.time())})
     st['last'] = last
+    past = st.get('history')
+    st['history'] = (past if isinstance(past, list) else [])[-19:] + [dict(last)]        # for the Activity page
     save(st)
     return ok
 

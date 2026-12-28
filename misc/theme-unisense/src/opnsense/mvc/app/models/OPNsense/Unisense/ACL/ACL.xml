@@ -34,6 +34,13 @@
             <pattern>api/unisense/update/*</pattern>
         </patterns>
     </page-unisense-update>
+    <page-unisense-activity>
+        <name>Lobby: Activity</name>
+        <patterns>
+            <pattern>ui/unisense/activity*</pattern>
+            <pattern>api/unisense/activity/*</pattern>
+        </patterns>
+    </page-unisense-activity>
     <page-unisense-trafficmap>
         <name>Lobby: Traffic Map</name>
         <patterns>

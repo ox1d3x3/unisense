@@ -55,7 +55,7 @@ def main():
 
     with sync_playwright() as p:
         b = p.chromium.launch()
-        for page, tabs, least in (('dashboard', [], 5), ('networkmap', [], 3), ('trafficmap', [], 3), ('shield', ['overview', 'privacy', 'profiles', 'requests', 'settings'], 3), ('devlogs', [], 0)):
+        for page, tabs, least in (('dashboard', [], 5), ('networkmap', [], 3), ('trafficmap', [], 3), ('activity', [], 5), ('shield', ['overview', 'privacy', 'profiles', 'requests', 'settings'], 3), ('devlogs', [], 0)):
             pg = b.new_context(viewport={'width': 1500, 'height': 1000}).new_page()
             errs = []
             pg.on('pageerror', lambda e, errs=errs: errs.append(str(e)))

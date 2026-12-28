@@ -541,7 +541,7 @@ do_install() {
 	else
 		ok "UniSense updated: $old -> $new"
 	fi
-	ok "Pages added: Lobby > Network Map, Lobby > Traffic Map, Lobby > Shield"
+	[ -n "$old" ] || ok "Pages added under Lobby: Network Map, Wi-Fi, Traffic Map, Shield, Activity"
 
 	if [ "$ACTIVATE" -eq 1 ]; then
 		if [ "$(current_theme)" = "unisense" ]; then
@@ -549,7 +549,7 @@ do_install() {
 		elif set_theme unisense; then
 			ok "GUI theme switched to UniSense"
 		fi
-	else
+	elif [ "$(current_theme)" != "unisense" ]; then
 		say "   Select it in System > Settings > General > Theme when you are ready."
 	fi
 	say ""

@@ -296,6 +296,10 @@ while True:
         r = subprocess.run([sys.executable, sys.argv[3].replace('devlog.py', 'accesspoints.py')] + shlex.split(cmd)[2:], capture_output=True, timeout=60,
                            env=dict(os.environ, UNISENSE_DB=sys.argv[2], UNISENSE_AP_DIR=sys.argv[2] + '/ap', UNISENSE_CONFIG_XML='/conf/config.xml'))
         c.sendall(r.stdout + b'\0\0\0')
+    elif cmd.startswith('unisense activity '):
+        r = subprocess.run([sys.executable, sys.argv[3].replace('devlog.py', 'activity.py')] + shlex.split(cmd)[2:], capture_output=True, timeout=60,
+                           env=dict(os.environ, UNISENSE_DB=sys.argv[2], UNISENSE_AP_DIR=sys.argv[2] + '/ap', UNISENSE_CONFIG_XML='/conf/config.xml'))
+        c.sendall(r.stdout + b'\0\0\0')
     elif cmd.startswith('unisense wifi '):
         w = shlex.split(cmd)[2:]
         r = subprocess.run([sys.executable, sys.argv[3].replace('devlog.py', 'wifilog.py' if w[0] in ('history', 'load', 'log') else 'wifi.py')] + w, capture_output=True, timeout=60,
@@ -1365,6 +1369,24 @@ t "disconnect: POST only, a known one only" 'ap "del-get \"failed\"" && ap "del-
 t "no key on configd's command line, where the log would keep it" '! grep -q "aaaaaaaaaaaaaaaa" "$S/configd.log" && grep -q "^unisense accesspoints test" "$S/configd.log"' show
 t "no PHP warnings" '! grep -qiE "warning|notice|deprecated|fatal" "$S/ap.out"' show
 kill "$AP_PID" 2>/dev/null || true
+
+echo "Activity (real controller, activity.py for real)"
+cat > "$S/activity.php" <<'EOF'
+<?php
+require_once('script/load_phalcon.php');
+$c = new \OPNsense\Unisense\Api\ActivityController();
+foreach (['7', '30', '99', '0', '7; id', '-1', 'x'] as $d) {
+    $r = $c->listAction($d);
+    echo $d, ' ', json_encode([$r['ok'] ?? null, $r['days'] ?? null, array_column($r['lanes'] ?? [], 'kind')]), "\n";
+}
+EOF
+out="$(cd /usr/local/opnsense/mvc && "$PHP" "$S/activity.php" 2>&1)" || true
+t "7 and 30 days, never more, and nothing but a number reaches the firewall" '[ "$(printf "%s\n" "$out" | grep -c "\[true,\(7\|30\|1\),\[\"internet\",\"firewall\"")" = 7 ] && ! grep -q "unisense activity.*id" "$S/configd.log" && grep -qE "^unisense activity list .?30" "$S/configd.log"' show
+t "seeing it needs its own privilege, which opens nothing else" 'python3 -c "
+import sys, xml.etree.ElementTree as E
+r = E.parse(sys.argv[1]).getroot()
+who = {p.tag for p in r for x in p.iter(\"pattern\") if \"activity\" in x.text}
+sys.exit(who != {\"page-unisense-activity\"} or len(r.find(\"page-unisense-activity/patterns\")) != 2)" misc/theme-unisense/src/opnsense/mvc/app/models/OPNsense/Unisense/ACL/ACL.xml'
 
 echo "Wi-Fi page (real controller and models, wifi.py for real, a fake access point)"
 python3 - "$S/wf" <<'PY' &

@@ -384,6 +384,39 @@ def update_api(name, body):
     return st
 
 
+ACTIVITY = {'state': 'back', 'calls': 0, 'fail': False}
+
+
+def activity(days):
+    """activity.py's answer: an access point that was away for 2 h 22 min (tests: 'gone' = still away, 'quiet' = nothing at all)"""
+    now, A = int(time.time()), ACTIVITY
+    A['calls'] += 1
+    if A['fail']:
+        return {'ok': False, 'error': 'no answer from configd'}
+    start = now - days * 86400
+    H, D = 3600, 86400
+    a = now - 5 * H
+    ev = [{'t': a, 'end': 0 if A['state'] == 'gone' else a + 8520, 'kind': 'ap', 'name': 'Upstairs'},
+          {'t': now - D - 2 * H, 'kind': 'update', 'version': '1.54.1', 'from': '1.54.0', 'ok': True, 'error': ''},
+          {'t': now - D - 3 * H, 'kind': 'new', 'mac': '3c:5a:b4:77:88:99', 'name': 'Pixel-8', 'ip': '192.168.1.61'},
+          {'t': now - 2 * D, 'kind': 'alert', 'name': 'driveway-cam (192.168.20.15)', 'remote': '1.10.16.9', 'org': 'CHINANET', 'cc': 'CN', 'source': 'Spamhaus DROP'},
+          {'t': now - 2 * D - 4 * H, 'end': now - 2 * D - 4 * H + 340, 'kind': 'internet'}, {'t': now - 3 * D, 'kind': 'boot', 'off': 95},
+          {'t': now - 3 * D - H, 'kind': 'wifi', 'what': 'changed', 'name': 'Upstairs', 'a': ''},
+          {'t': now - 4 * D, 'kind': 'list-back', 'name': 'CINS Army'}, {'t': now - 4 * D - 6 * H, 'kind': 'list-error', 'name': 'CINS Army'},
+          {'t': now - 5 * D, 'kind': 'request', 'name': 'Sam', 'status': 'approved'},
+          {'t': now - 12 * D, 'end': now - 12 * D + 60, 'kind': 'internet'}] if A['state'] != 'quiet' else []
+    ev = [e for e in ev if (e.get('end', e['t']) or now) >= start]
+    out = lambda k: [[e['t'], e['end']] for e in reversed(ev) if e['kind'] == k]
+    boots = [[e['t'] - e['off'], e['t']] for e in ev if e['kind'] == 'boot']
+
+    def lane(kind, name, outs, since):
+        lost = sum((b or now) - x for x, b in outs)
+        return {'kind': kind, 'id': kind, 'name': name, 'since': since, 'outs': outs, 'up': round(100 - 100 * lost / (now - max(since, start)), 2), 'down': outs[-1][0] if outs and not outs[-1][1] else 0}
+    return {'ok': True, 'now': now, 'days': days, 'events': ev, 'more': 0, 'missing': [], 'channels': [],
+            'lanes': [lane('internet', '', out('internet'), now - 40 * D), lane('firewall', '', boots, now - 40 * D), lane('ap', 'Upstairs', out('ap'), now - 6 * D)],
+            'blocked': {time.strftime('%Y-%m-%d', time.localtime(now - i * D)): 6100 + i * 137 for i in range(days)} if A['state'] != 'quiet' else {}}
+
+
 T_START = time.time()
 WAN_CTR = {'t': None, 'rx': 0.0, 'tx': 0.0}
 
@@ -584,6 +617,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(device_usage())
         if path.startswith('/api/unisense/networkmap/'):
             return self.labels_api(path[len('/api/unisense/networkmap/'):])
+        if path.startswith('/api/unisense/activity/list'):
+            return self._json(activity(int(path.rsplit('/', 1)[1])))
         if path == '/api/unisense/internet/status':
             return self._json(internet_status())
         if path.startswith('/api/unisense/devlog/download/'):

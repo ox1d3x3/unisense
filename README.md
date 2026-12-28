@@ -157,6 +157,12 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - **Cables you can follow**: each device plugged straight into the firewall gets its cable from its own socket (ETH0, ETH1…), in a lane of its own and a colour of its own; click any cable to change its colour, the port it is in, or to **Disconnect** it (the cable is cut on the map) and **Reconnect** it
 - **Block or allow any device with one click**: the lock on its card (or in its panel) cuts it off completely, with a short animation; *Undo* is right there
 
+**Activity** (Lobby → Activity)
+- One timeline of what happened on your network: when the Internet or an access point was away and for how long, restarts of the firewall, devices that joined for the first time, security alerts, block lists that failed, Wi-Fi changes and updates
+- A slim line for each thing that has to be up (Internet, firewall, each access point), over 24 hours, 7 or 30 days
+- The dashboard card says so in one line when something important happened, until you have looked
+- Nothing to set up, and nothing new runs: it reads what UniSense already keeps
+
 **Traffic Map** (Lobby → Traffic Map)
 - World map of where your traffic goes right now: countries shaded by traffic, arcs from your firewall with streaks of light (download towards you, upload away); speeds glide and arcs fade in and out between refreshes
 - Live download/upload sparklines; the table updates in place and rows slide to their new rank
@@ -371,6 +377,21 @@ The **overview** shows all of it at once: the networks with who is on them and w
 **Times** follow this firewall's clock. A network you switch by hand stays that way until its next switching time. The other networks stay on the air while one switches. Only on a radar channel, where the network is the only one on its radio, does it take about a minute to come on.
 
 **What it needs:** OpenWrt 23.05, 24.10 or 25.12 with UniWRT 2.3 (or the connect script), and HTTPS on the access point. With UniWRT 2.2 everything but the guest Wi-Fi works; health, ports, lights and log need 2.4, the smart-home Wi-Fi 2.6, backup and updates 2.7, changing a network that still allows WPA 2.8, roaming help 2.9. **Where things are kept:** the settings and Wi-Fi passwords stay on the access point; a password is read only when you press *Show* or *Share*, or use a network in a new place. A backup has them too: it goes straight to your browser, and UniSense keeps no copy. The page has a privilege of its own, *Lobby: Wi-Fi*.
+
+## Activity
+
+**Lobby → Activity** answers "what happened while I was away?".
+
+<p align="center"><img src="docs/screenshots/activity-dark.png" alt="Activity: the Internet, the firewall and an access point over a week, and a timeline of what happened" width="760"></p>
+
+- **The lines at the top** show the Internet, the firewall and each connected access point. Red is an outage, amber a restart; point at a mark for its times. The percentage counts from the day UniSense began to watch.
+- **What happened** lists it by day, newest first. *Connections*, *Devices*, *Security* and *System* narrow it down.
+- **How exact it is:** UniSense looks once a minute, so times are right to about a minute, and an outage shorter than that can be missed. An access point counts as away after three minutes.
+- **How long it goes back:** 30 days. Outages of the Internet and restarts are kept from UniSense 1.55 on; before that, only the last 24 hours are known.
+- **What it leaves out:** phones that come and go on the Wi-Fi (*Lobby → Wi-Fi → Activity* has those), and which website someone asked to open (that is in Shield's Requests).
+- **On your phone:** the page helps when you look at it. Set up ntfy or email in *Shield → Settings* to be told.
+
+Access is a separate privilege, **Lobby: Activity**. The dashboard's line needs it too, and stays away without it.
 
 ## Traffic Map
 

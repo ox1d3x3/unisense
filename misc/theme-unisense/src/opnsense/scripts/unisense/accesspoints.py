@@ -67,6 +67,7 @@ NAMES_BYTES = 60000         # its web server takes 64 KB
 KEEP_CABLE = 30 * 60        # a quiet device drops out of a switch's table after a few minutes
 BAN = 300                   # seconds; renewed every minute
 MAX_BANS = 256
+AWAY = 100                  # the every-minute run asked them this short a time ago
 DOWN = 150                  # an access point is reported after the third minute without an answer
 NOBODY = '0' * 32
 UUID = re.compile(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
@@ -457,6 +458,23 @@ def locked(lock):
             time.sleep(0.05)
 
 
+def to_ask(aps, state, only, force, minute):
+    """which ones to ask now. One that has been away for minutes is left to the every-minute run: a page
+    that asked it too would only wait for it, and shows what is known at once instead"""
+    if only:
+        return [a for a in aps if a['id'] == only]
+    if force or minute:
+        return aps
+    now, age = time.time(), time.time() - state['t']
+    if 0 <= age < FRESH and all(state['aps'].get(a['id'], {}).get('ident') == ident(a) for a in aps):
+        return []
+
+    def away(a):
+        k = state['aps'].get(a['id'], {})
+        return k.get('ident') == ident(a) and k.get('error') and k.get('down') and now - num(k['down']) >= DOWN and 0 <= age < AWAY
+    return [a for a in aps if not away(a)]
+
+
 def run(only=None, force=False, minute=False):
     """minute: the every-minute run, which also keeps blocked devices off and writes the history"""
     root = sh.config_root()
@@ -464,6 +482,10 @@ def run(only=None, force=False, minute=False):
     if not aps:                                 # nothing connected: nothing to do, nothing to write
         return {'ok': True, 't': int(time.time()), 'aps': [], 'wifi': {}, 'cable': {}}
     os.makedirs(DIR, mode=0o700, exist_ok=True)
+    if not (only or force or minute):           # nobody to ask: no need to wait for another run either
+        state = load()
+        if not to_ask(aps, state, only, force, minute):
+            return answer(state, aps)
     with open(os.path.join(DIR, 'lock'), 'w') as lock:
         mine = locked(lock)
         state = load()
@@ -471,8 +493,7 @@ def run(only=None, force=False, minute=False):
         state['aps'] = {i: k for i, k in state['aps'].items() if i in ids}
         if not mine:
             return answer(state, aps)
-        ask = [a for a in aps if a['id'] == only] if only else aps if force or minute or not 0 <= time.time() - state['t'] < FRESH or \
-            any(state['aps'].get(a['id'], {}).get('ident') != ident(a) for a in aps) else []
+        ask = to_ask(aps, state, only, force, minute)
         if ask:
             before = {i: k.get('error') for i, k in state['aps'].items()}
             ask_all(ask, state, names_for(root), force, wanted_bans(root) if minute else None)
@@ -532,10 +553,10 @@ def down(state, aps, root):
             since = k.setdefault('down', int(now))
             if now - num(since) >= DOWN and not k.get('told') and k.get('ok_at'):
                 k['told'] = True
-                lines.append(('ap-off', a['id'], '%s has not answered since %s.' % (name, time.strftime('%H:%M', time.localtime(num(since))))))
+                lines.append(('ap-off', a['id'], str(int(num(since))), '%s has not answered since %s.' % (name, time.strftime('%H:%M', time.localtime(num(since))))))
         elif k.get('ok_at'):
             if k.pop('told', None):
-                lines.append(('ap-on', a['id'], '%s is back.' % name))
+                lines.append(('ap-on', a['id'], '', '%s is back.' % name))
             k.pop('down', None)
     return lines
 
@@ -543,13 +564,13 @@ def down(state, aps, root):
 def notify(root, lines):
     import profiles
     import wifilog
-    for kind, ap, _ in lines:
-        wifilog.event(kind, ap=ap)
+    for kind, ap, since, _ in lines:
+        wifilog.event(kind, ap=ap, a=since)
     if not profiles.settings(root)['events'].get('wifi'):
         return
     with profiles.Locked():
         st = profiles.load_state()
-        profiles.queue(st, 'wifi', [x for _, _, x in lines])
+        profiles.queue(st, 'wifi', [x[-1] for x in lines])
         profiles.save_state(st)
 
 

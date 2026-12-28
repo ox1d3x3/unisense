@@ -64,6 +64,7 @@ KEEP_IPS = 24 * 3600         # an address stays with its device this long after 
 NEW_MAX = 50                 # new devices listed at most
 QUEUE_MAX = 20               # lines waiting for the next message, per kind
 EVERY = 3600                 # at most one message per kind per hour
+SOON = {'wifi': 300}         # but "is back" an hour late is no news
 WEEKLY_HOUR = 8              # the weekly report goes out at 08:00 on the chosen day
 WEEKDAYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
 RETRY = 900                  # a failed DNS policy update is tried again after this long
@@ -571,7 +572,7 @@ def flush_queue(cfg, ts):
             if not channels(cfg):
                 st['queue'][kind] = []          # nowhere to send it: never keep it
                 continue
-            if not lines or ts - sent.get(kind, 0) < EVERY:
+            if not lines or ts - sent.get(kind, 0) < SOON.get(kind, EVERY):
                 continue
             st['queue'][kind] = []
             due[kind] = lines

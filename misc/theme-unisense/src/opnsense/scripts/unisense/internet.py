@@ -41,6 +41,7 @@ PF_STATS = '/usr/local/opnsense/scripts/filter/pfstatistics.py'
 RRD_DIR = os.environ.get('UNISENSE_RRD', '/var/db/rrd')
 RRDTOOL = '/usr/local/bin/rrdtool'
 KEEP = 24 * 3600 + 120
+KEEP_OUTS = 60 * 86400         # outages and restarts of the firewall, for the Activity page
 GAP = 150                      # seconds between samples that still count as one stretch
 
 
@@ -246,7 +247,47 @@ def delta(now, before):
     return now - before if now >= before else now
 
 
-def add_sample(d, now, dev, ctr, gw, blocked, states, members=None, ports_checked=True):
+def outages(rows):
+    """down samples next to each other; a gap between samples is not an outage"""
+    res, cur = [], None
+    for r in rows:
+        if r[5] == 2:
+            if cur and r[0] - cur['to'] <= GAP:
+                cur['to'] = r[0]
+            else:
+                cur = {'from': r[0] - (r[8] if len(r) > 8 else 60), 'to': r[0]}
+                res.append(cur)
+        else:
+            cur = None
+    return res
+
+
+def booted(now):
+    """when the firewall started, without starting a program for it every minute"""
+    for name in ('CLOCK_UPTIME', 'CLOCK_BOOTTIME'):
+        if hasattr(time, name):
+            return now - time.clock_gettime(getattr(time, name))
+    return None
+
+
+def remember(d, now, state, secs, last, boot):
+    """outages, and restarts with the time the firewall was off: kept longer than the samples"""
+    if not isinstance(d.get('outs'), list) or not isinstance(d.get('boots'), list):
+        d['outs'] = [[int(o['from']), int(o['to'])] for o in outages(d['m'][:-1])]
+        d['outs_since'], d['boots'] = int(d['m'][0][0]), []
+    d['outs'] = [o for o in d['outs'] if isinstance(o, list) and len(o) == 2 and num(o[1]) is not None and o[1] > now - KEEP_OUTS][-200:]
+    d['boots'] = [o for o in d['boots'] if isinstance(o, list) and len(o) == 2 and num(o[1]) is not None and o[1] > now - KEEP_OUTS][-200:]
+    if state == 2:
+        row = d['m'][-2] if len(d['m']) > 1 else None
+        if row and row[5] == 2 and now - row[0] <= GAP and d['outs']:
+            d['outs'][-1][1] = int(now)
+        else:
+            d['outs'].append([int(now - secs), int(now)])
+    if last and boot and last < boot < now:
+        d['boots'].append([int(last), int(boot)])
+
+
+def add_sample(d, now, dev, ctr, gw, blocked, states, members=None, ports_checked=True, boot=None):
     """one sample into the store; returns the store"""
     prev = d.get('prev') or {}
     rows = d.get('m') or []
@@ -262,6 +303,7 @@ def add_sample(d, now, dev, ctr, gw, blocked, states, members=None, ports_checke
                  state, blk, states, int(secs), num(gw.get('stddev')) if gw else None])
     rows = [r for r in rows if r[0] > now - KEEP]
     d['m'] = rows
+    remember(d, now, state, secs, prev.get('t'), boot)
     d['prev'] = {'t': int(now), 'dev': dev, 'rx': ctr[0] if ctr else None, 'tx': ctr[1] if ctr else None, 'blk': blocked}
     tot = d.get('total')
     if not isinstance(tot, dict):
@@ -373,7 +415,8 @@ def cmd_sample():
         if not isinstance(d.get('total'), dict):
             seed_total(d, wan_key(dev)[0], time.time())
         blocked = pf_blocked(stats)
-        add_sample(d, time.time(), dev, counters(dev), gw, blocked, cur, *bridges(blocked))
+        now = time.time()
+        add_sample(d, now, dev, counters(dev), gw, blocked, cur, *bridges(blocked), boot=booted(now))
         save(d)
 
 
@@ -409,17 +452,7 @@ def summarise(d, now, live=None):
     delays = [r[3] for r in rows if r[3] is not None and r[5] != 2]
     losses = [r[4] for r in rows if r[4] is not None]
     lossy = [r for r in rows if (r[4] or 0) > 0]
-    # outages: down samples next to each other; a gap between samples is not an outage
-    outages, cur = [], None
-    for r in rows:
-        if r[5] == 2:
-            if cur and r[0] - cur['to'] <= GAP:
-                cur['to'] = r[0]
-            else:
-                cur = {'from': r[0] - (r[8] if len(r) > 8 else 60), 'to': r[0]}
-                outages.append(cur)
-        else:
-            cur = None
+    outs = outages(rows)
     hours = []
     start = int(now // 3600 * 3600) - 23 * 3600
     for h in range(24):
@@ -436,7 +469,7 @@ def summarise(d, now, live=None):
         'loss_avg': round(sum(losses) / len(losses), 2) if losses else None,
         'loss_max': max(losses) if losses else None,
         'loss_minutes': len(lossy),
-        'outages': outages[-10:], 'outage_secs': sum(o['to'] - o['from'] for o in outages),
+        'outages': outs[-10:], 'outage_secs': sum(o['to'] - o['from'] for o in outs),
         'blocked': sum((r[6] or 0) for r in rows),
         'states_max': max((r[7] for r in rows if r[7] is not None), default=None),
         'hours': hours,

@@ -470,6 +470,7 @@ export default class UnisenseInternet extends BaseWidget {
                 <span class="usi-hero-main"><b class="usi-grade">…</b><small class="usi-hero-sub"></small></span>
                 <span class="usi-hero-since"></span>
             </a>
+            <a class="usi-lately" href="/ui/unisense/activity" data-usi="lately" hidden><i class="fa" aria-hidden="true"></i><span></span><small></small><i class="fa fa-arrow-right" aria-hidden="true"></i></a>
             <div class="usi-live">
                 <div class="usi-rate is-dl"><small><i class="fa fa-arrow-down" aria-hidden="true"></i> ${T('down', 'Download')}</small><b data-usi="rx">–</b></div>
                 <div class="usi-rate is-ul"><small><i class="fa fa-arrow-up" aria-hidden="true"></i> ${T('up', 'Upload')}</small><b data-usi="tx">–</b></div>
@@ -768,12 +769,51 @@ export default class UnisenseInternet extends BaseWidget {
         return safe(v);
     }
 
+    /* one line when something important happened in the last day, until the Activity page was opened */
+    async latelyTick(root) {
+        if (Date.now() - (this.latelyAt || 0) < 55000) {
+            return;
+        }
+        this.latelyAt = Date.now();
+        const T = (k, f) => this.t(k, f);
+        const S = window.UniSenseSpeed;
+        const line = root.find('[data-usi="lately"]');
+        const d = await this.get('/api/unisense/activity/list/1');
+        if (!d || !d.ok || !S) {
+            line.prop('hidden', true);          // no privilege for that page, or an older firewall part: say nothing
+            return;
+        }
+        let seen = 0;
+        try {
+            seen = Number(localStorage.getItem('unisense-activity-seen')) || 0;
+        } catch (e) { /* private window */ }
+        const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const gone = (e) => e.kind === 'internet' || e.kind === 'ap';
+        const news = (d.events || []).filter((e) => (gone(e) && (!e.end || e.end > seen)) || (e.kind === 'boot' && e.t > seen) || (e.kind === 'update' && !e.ok && e.t > seen));
+        const e = news.find((x) => gone(x) && !x.end) || news[0];
+        if (!e) {
+            line.prop('hidden', true);
+            return;
+        }
+        const name = e.kind === 'ap' ? e.name || T('anAp', 'An access point') : 'Internet';
+        const text = e.kind === 'boot' ? T('wasBooted', 'The firewall was restarted') : e.kind === 'update' ? T('updateFailed', 'Update failed') :
+            e.end ? `${name}: ${T('wasDown', 'was down for')} ${S.fmtDur(e.end - e.t)}` : `${name}: ${T('isDown', 'not answering for')} ${S.fmtDur(d.now - e.t)}`;
+        const more = news.length > 1 ? ` · +${news.length - 1}` : '';
+        line.toggleClass('is-crit', gone(e) && !e.end).prop('hidden', false);
+        line.find('.fa').first().attr('class', `fa ${e.kind === 'ap' ? 'fa-wifi' : e.kind === 'internet' ? 'fa-globe' : e.kind === 'boot' ? 'fa-power-off' : 'fa-circle-up'}`);
+        line.find('span').text(text);
+        line.find('small').text((gone(e) && e.end ? `${clock(e.t)} – ${clock(e.end)}` : clock(e.t)) + more);
+    }
+
     async extrasTick() {
         const root = $(`#usi-${this.id}`);
         if (!root.length) {
             return;
         }
         const jobs = [];
+        if (this.has('internet')) {
+            jobs.push(this.latelyTick(root));
+        }
         if (this.has('info')) {
             jobs.push(this.infoTick(root));
         }

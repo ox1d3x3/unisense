@@ -105,6 +105,10 @@
             <day>Last 24 hours</day>
             <ok>OK</ok>
             <downKey>Down</downKey>
+            <anAp>An access point</anAp>
+            <wasBooted>The firewall was restarted</wasBooted>
+            <wasDown>was down for</wasDown>
+            <isDown>not answering for</isDown>
             <firewall>Firewall</firewall>
             <states>connections</states>
             <newps>new / s</newps>
