@@ -39,6 +39,11 @@ or email.
 Plugin Changelog
 ================
 
+1.56.1
+
+* Phone alerts: what to do when a phone's camera shows the code as text only
+* Dev logs stay small while a watched device does not answer
+
 1.56.0
 
 * Phone alerts in a minute: scan a QR code with the free ntfy app and send

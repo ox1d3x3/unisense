@@ -118,8 +118,8 @@
                     return '<a href="' + x[2] + '" target="_blank" rel="noopener noreferrer"><i class="fa ' + (x[0] === 'fa-box-open' ? 'fa-solid ' : 'fa-brands ') + x[0] + '" aria-hidden="true"></i>' + x[1] + '</a>';
                 }).join('') + '</span></li>' +
                 '<li><b>Add this firewall in the app</b>' + (a ? '<div class="ual-add">' + (code ? '<span class="ual-qr">' + code + '</span>' : '') +
-                    '<div><p><b>Android</b> Scan the code with the camera, or on the phone itself: <a class="ual-open" href="' + esc(a.link) + '">open it in ntfy</a></p>' +
-                    '<p><b>iPhone</b> The app can\'t scan. Tap <b>+</b> and enter this topic' + (a.own ? ', with <b>Use another server</b> <code>' + esc(a.server) + '</code>' : '') + ':</p>' +
+                    '<div><p><b>Android</b> Scan the code with the camera and open the link. On the phone itself: <a class="ual-open" href="' + esc(a.link) + '">open it in ntfy</a></p>' +
+                    '<p><b>iPhone</b>, or if the camera only shows text: tap <b>+</b> in the app and enter this topic' + (a.own ? ', with <b>Use another server</b> <code>' + esc(a.server) + '</code>' : '') + ':</p>' +
                     '<p class="ual-topic"><code>' + esc(a.topic) + '</code><button type="button" class="btn btn-default btn-xs" data-a="copy"><i class="fa fa-copy"></i> Copy</button></p>' +
                     (token ? '<p>Your server asks for a sign-in: use the same one in the app.</p>' : '') + '</div></div>' :
                     '<p>In the app, subscribe to <code>' + esc(url) + '</code>.</p>') + '</li>' +

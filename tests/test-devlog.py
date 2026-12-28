@@ -103,6 +103,8 @@ if __name__ == '__main__':
         sys.stderr.write('demo: list download failed, keeping the old copy\n')
     if 'badexec' in sys.argv:
         subprocess.call(['false'])
+    if 'noanswer' in sys.argv:
+        subprocess.call([sys.argv[-1], '-n', '-c', '1', '192.0.2.1'])
     if mode == 'crash':
         raise ValueError('boom at the end')
     if 'fail' in sys.argv:
@@ -261,6 +263,15 @@ run('tick', 'badexec')
 new = records()[n:]
 t('a routine job whose command failed keeps everything (the command and its exit code)',
   any(x['kind'] == 'exec' and x['run'] == 'false' and x['rc'] == 1 for x in new) and 'start' in [x['kind'] for x in new], new)
+
+n = len(records())
+silent = os.path.join(DB, 'ping')
+with open(silent, 'w') as f:
+    f.write('#!/bin/sh\nexit 2\n')
+os.chmod(silent, 0o755)
+run('tick', 'noanswer', silent)
+new = records()[n:]
+t('a ping without an answer is no failed command: one line', [x['kind'] for x in new] == ['end'], new)
 
 # ---- the real tools carry the hook
 print('the UniSense tools')

@@ -186,7 +186,7 @@ def event(kind, **fields):
     if kind in ERROR_KINDS:
         _ctx['interesting'] = True
         _errs.append(rec)
-    elif kind in ('say', 'net', 'mail') or (kind == 'exec' and (rec.get('error') or rec.get('rc') not in (0, None))):
+    elif kind in ('say', 'net', 'mail') or (kind == 'exec' and (rec.get('error') or rec.get('rc') not in (0, None)) and not no_answer(rec)):
         # a warning, a failed command, or anything that went out to the Internet (an update check,
         # a list download, a notification): keep the whole run, even a quick poll
         _ctx['interesting'] = True
@@ -196,6 +196,11 @@ def event(kind, **fields):
         return
     if len(_buf) >= FLUSH_EVENTS or time.time() - _last_flush > FLUSH_SECS:
         flush()
+
+
+def no_answer(rec):
+    """a ping that nobody answered is an answer too (keep watch, every minute), not a failed command"""
+    return not rec.get('error') and rec.get('rc') in (1, 2) and re.match(r'(\S*/)?ping ', str(rec.get('run'))) is not None
 
 
 class span:
