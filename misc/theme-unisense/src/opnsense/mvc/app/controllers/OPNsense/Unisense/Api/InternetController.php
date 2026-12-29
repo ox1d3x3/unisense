@@ -38,13 +38,24 @@ use OPNsense\Core\Backend;
  */
 class InternetController extends ApiControllerBase
 {
-    public function statusAction()
+    private function answer($raw)
     {
-        $raw = trim((new Backend())->configdRun('unisense internet status', false, 30));
+        $raw = trim((string)$raw);
         $out = json_decode($raw, true);
         if (!is_array($out)) {
             return ['ok' => false, 'error' => $raw === '' ? 'no answer from configd (try: service configd restart)' : 'unexpected answer from configd'];
         }
         return $out;
+    }
+
+    public function statusAction()
+    {
+        return $this->answer((new Backend())->configdRun('unisense internet status', false, 30));
+    }
+
+    /** the ping of the last 24 hours, with a busy line and with a quiet one */
+    public function pingAction()
+    {
+        return $this->answer((new Backend())->configdRun('unisense internet ping', false, 30));
     }
 }

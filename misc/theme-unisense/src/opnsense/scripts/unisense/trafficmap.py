@@ -24,7 +24,6 @@
 
     Copyright (c) 2026 Ox1d3x3 — BSD 2-Clause (see LICENSE)
 """
-import gzip
 import fcntl
 import hashlib
 import ipaddress
@@ -32,13 +31,11 @@ import json
 import mmap
 import os
 import re
-import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 
 DB_DIR = os.environ.get('UNISENSE_DB_DIR', '/var/db/unisense')
 CACHE_FILE = os.environ.get('UNISENSE_FLOW_CACHE', '/tmp/unisense-trafficmap.json')
@@ -100,6 +97,8 @@ def download(url, dest):
         if r.returncode != 0:
             raise IOError((r.stderr or 'fetch failed').strip())
     else:
+        import shutil               # libraries that only a refresh needs are loaded there: the rest runs every few seconds
+        import urllib.request
         req = urllib.request.Request(url, headers={'User-Agent': 'UniSense-OPNsense'})
         with urllib.request.urlopen(req, timeout=120) as resp, open(dest, 'wb') as f:
             shutil.copyfileobj(resp, f)
@@ -138,6 +137,7 @@ def compile_asn(src_gz):
     names = {}
     blob = []
     offset = 0
+    import gzip
     with gzip.open(src_gz, 'rt', encoding='utf-8', errors='replace') as f:
         for line in f:
             parts = line.rstrip('\n').split('\t')
@@ -177,6 +177,7 @@ def compile_asn(src_gz):
 def compile_geo(src_gz):
     """dbip-country-lite CSV (start,end,cc) -> geo4.bin, geo6.bin"""
     v4, v6 = [], []
+    import gzip
     with gzip.open(src_gz, 'rt', encoding='utf-8', errors='replace') as f:
         for line in f:
             parts = line.strip().split(',')
@@ -250,6 +251,7 @@ def cmd_update(force=False):
         meta['errors'] = errors
         write_atomic(os.path.join(DB_DIR, 'meta.json'), json.dumps(meta))
     finally:
+        import shutil
         shutil.rmtree(work, ignore_errors=True)
     for e in errors:
         log(e)

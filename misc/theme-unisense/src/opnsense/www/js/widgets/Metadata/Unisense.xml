@@ -99,6 +99,7 @@
             <data>Data, 24 h</data>
             <peak>Peak</peak>
             <latency>Latency</latency>
+            <pingBusy>%s ms while the line is busy</pingBusy>
             <loss>Packet loss</loss>
             <outages>Outages, 24 h</outages>
             <uptime>Uptime</uptime>

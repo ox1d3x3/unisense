@@ -36,14 +36,9 @@ import ipaddress
 import json
 import os
 import re
-import smtplib
-import ssl
 import subprocess
 import sys
 import time
-import urllib.request
-from email.message import EmailMessage
-from email.utils import formatdate, make_msgid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import trafficmap as tm  # noqa: E402
@@ -502,11 +497,16 @@ def send_ntfy(cfg, title, body):
         if r.returncode != 0:
             raise IOError((r.stderr.decode('utf-8', 'replace') or 'could not reach ntfy').strip()[:200])
         return
+    import urllib.request
     req = urllib.request.Request(cfg['ntfy_url'], data=body.encode(), headers=headers, method='POST')
     urllib.request.urlopen(req, timeout=20).close()
 
 
 def send_email(cfg, title, body):
+    import smtplib                  # only when there is mail to send: this tool runs every minute
+    import ssl
+    from email.message import EmailMessage
+    from email.utils import formatdate, make_msgid
     s = cfg['smtp']
     msg = EmailMessage()
     msg['Subject'] = '[%s] %s' % (cfg['hostname'], title)

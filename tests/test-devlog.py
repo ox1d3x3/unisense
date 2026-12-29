@@ -665,5 +665,28 @@ off_ms = (time.perf_counter() - t0) * 1000
 t('recording adds little to a quick run', on_ms - off_ms < 150, '%.0f ms on, %.0f ms off' % (on_ms, off_ms))
 
 shutil.rmtree(TMP, ignore_errors=True)
+print('libraries for going online: loaded only then, and still recorded')
+SCRIPTS = os.path.dirname(os.path.abspath(devlog.__file__)) if 'devlog' in globals() and hasattr(devlog, '__file__') else str(ROOT / 'misc/theme-unisense/src/opnsense/scripts/unisense')
+for name in ('trafficmap', 'shield', 'profiles', 'privacy', 'accesspoints', 'limits', 'internet'):
+    r = subprocess.run([sys.executable, '-B', '-c', "import sys; sys.path.insert(0, %r); import %s; print(sorted({'urllib.request', 'http.client', 'smtplib'} & set(sys.modules)))" % (SCRIPTS, name)],
+                       capture_output=True, text=True)
+    t('%s starts without them' % name, r.stdout.strip() == '[]', r.stdout + r.stderr[-300:])
+r = subprocess.run([sys.executable, '-B', '-c', """
+import sys
+sys.path.insert(0, %r)
+import devlog
+got = []
+devlog.event = lambda k, **a: got.append(k)
+devlog._hook_later()
+assert 'urllib.request' not in sys.modules
+import urllib.request, smtplib
+try:
+    urllib.request.urlopen('http://127.0.0.1:9/x', timeout=1)
+except OSError:
+    pass
+print(got, getattr(smtplib.SMTP.send_message, '_unisense_devlog', False))
+""" % SCRIPTS], capture_output=True, text=True)
+t('a tool that loads them later is recorded all the same', r.stdout.strip() == "['net-error'] True", r.stdout + r.stderr[-300:])
+
 print(f'\n{PASS} passed, {FAIL} failed')
 sys.exit(1 if FAIL else 0)

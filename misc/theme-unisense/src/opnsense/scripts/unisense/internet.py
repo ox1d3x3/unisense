@@ -4,6 +4,7 @@
 
     internet.py sample    cron, every minute: one sample of the Internet connection
     internet.py status    JSON for the dashboard card and the Network Map strip
+    internet.py ping      JSON: the ping of the last 24 hours, with a busy line and with a quiet one
 
     A sample is what happened in the last minute on the interface of the default
     route (for PPPoE that is pppoe0): bytes down and up (from its counters), the
@@ -441,6 +442,87 @@ def grade(state, delay, loss, jitter=None):
     return 'excellent'
 
 
+# ------------------------------------------------- the ping while the line is busy
+# A line whose modem or provider queues too much answers slowly as soon as somebody downloads
+# or uploads: games feel it as lag. Every minute's sample already holds the gateway's average
+# latency and the bytes of that same minute, so nothing has to be measured or loaded for it.
+BUSY = (5e6, 1e6)               # bits/s down and up: with less than this a minute is never called busy
+ENOUGH = 3                      # busy minutes before anything is said about them
+STEADY, SOME = 10, 30           # ms more than on a quiet line
+
+
+def median(v):
+    v = sorted(v)
+    return v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2
+
+
+def minutes(rows):
+    """[time, latency, loss, bits/s down, bits/s up] of the minutes in which the gateway answered"""
+    out = []
+    for r in rows:
+        secs = r[8] if len(r) > 8 else 60
+        if r[5] != 2 and r[3] is not None and secs >= 20:
+            out.append([r[0], r[3], r[4] or 0, r[1] * 8 / secs, r[2] * 8 / secs])
+    return out
+
+
+def under_load(rows):
+    """how the latency of busy minutes compares with the quiet ones'"""
+    m = minutes(rows)
+    out = {'verdict': 'soon', 'minutes': len(m), 'quiet': None, 'busy': []}
+    if len(m) < 60:
+        return out
+    top = [sorted(r[i] for r in m)[-ENOUGH] for i in (3, 4)]        # not the one highest minute: it may be a slip
+    top = [max(top[i], BUSY[i]) for i in (0, 1)]
+    share = lambda r: max(r[3] / top[0], r[4] / top[1])
+    quiet = [r for r in m if share(r) < 0.1]
+    if len(quiet) < 15:
+        quiet = sorted(m, key=share)[:max(15, len(m) // 5)]
+    base = median([r[1] for r in quiet])
+    jumps = [r for r in quiet if r[1] > base + max(20, base)]
+    out['quiet'] = {'n': len(quiet), 'ms': round(base, 1), 'jumps': len(jumps),
+                    'worst': [max(jumps, key=lambda r: r[1])[i] for i in (0, 1)] if jumps else None}
+    full = lambda r, i: r[3 + i] >= max(top[i] / 2, BUSY[i])
+    kinds = {'down': [], 'up': [], 'both': []}
+    for r in m:
+        d, u = full(r, 0), full(r, 1)
+        if d or u:
+            kinds['both' if d and u else 'down' if d else 'up'].append(r)
+    for kind, got in kinds.items():
+        if len(got) >= ENOUGH:
+            ms = median([r[1] for r in got])
+            out['busy'].append({'kind': kind, 'n': len(got), 'ms': round(ms, 1), 'more': round(max(0, ms - base), 1),
+                                'max': max(r[1] for r in got), 'loss': round(sum(r[2] for r in got) / len(got), 1),
+                                'down': int(median([r[3] for r in got])), 'up': int(median([r[4] for r in got]))})
+    more = max((b['more'] for b in out['busy']), default=None)
+    out['verdict'] = 'idle' if more is None else 'steady' if more < STEADY else 'some' if more < SOME else 'lots'
+    return out
+
+
+def day_of_ping(rows, now, step=900):
+    """[start, typical latency, highest, loss, bits/s down, bits/s up] for each quarter of an hour"""
+    first = int(now // step * step) - 95 * step
+    slots = [[] for _ in range(96)]
+    for r in minutes(rows):
+        i = int((r[0] - 1 - first) // step)             # a sample stands for the minute before it
+        if 0 <= i < 96:
+            slots[i].append(r)
+    return [[first + i * step] + ([round(median([r[1] for r in s]), 1), max(r[1] for r in s), max(r[2] for r in s),
+                                   int(sum(r[3] for r in s) / len(s)), int(sum(r[4] for r in s) / len(s))] if s else [None] * 5)
+            for i, s in enumerate(slots)]
+
+
+def cmd_ping():
+    now = time.time()
+    dev, gw_addr = default_route()
+    gw = pick_gateway(run_json(['/usr/local/bin/php', GW_STATUS]), gw_addr, dev)
+    rows = [r for r in (load().get('m') or []) if r[0] > now - 86400]
+    out = dict({'ok': True, 'now': int(now)}, **under_load(rows))
+    out['slots'] = day_of_ping(rows, now)
+    out['wan'] = {'name': wan_key(dev)[1], 'gateway': gw.get('name') if gw else '', 'monitored': monitored(gw)}
+    json.dump(out, sys.stdout, separators=(',', ':'))
+
+
 def summarise(d, now, live=None):
     rows = [r for r in (d.get('m') or []) if r[0] > now - 86400]
     out = {'ok': True, 'now': int(now), 'since': d.get('since'), 'samples': len(rows), 'collecting': len(rows) < 5}
@@ -474,6 +556,9 @@ def summarise(d, now, live=None):
         'states_max': max((r[7] for r in rows if r[7] is not None), default=None),
         'hours': hours,
     }
+    ping = under_load(rows)
+    out['day']['busy'] = {'verdict': ping['verdict'], 'quiet': (ping['quiet'] or {}).get('ms'),
+                          'ms': max((b['ms'] for b in ping['busy']), default=None)}
     last = rows[-1] if rows else None
     if live:
         st, delay, loss, jitter = live['state'], live['delay'], live['loss'], live.get('jitter')
@@ -530,6 +615,8 @@ if __name__ == '__main__':
         cmd_sample()
     elif cmd == 'status':
         cmd_status()
+    elif cmd == 'ping':
+        cmd_ping()
     else:
-        print('usage: internet.py sample|status', file=sys.stderr)
+        print('usage: internet.py sample|status|ping', file=sys.stderr)
         sys.exit(2)

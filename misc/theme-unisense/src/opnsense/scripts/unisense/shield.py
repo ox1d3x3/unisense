@@ -56,11 +56,9 @@ import re
 import secrets
 import socket
 import stat
-import ssl
 import subprocess
 import sys
 import time
-import urllib.request
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -595,6 +593,8 @@ def fetch_text(url, headers=None, timeout=60):
         if r.returncode != 0:
             raise IOError((r.stderr.decode('utf-8', 'replace') or 'download failed').strip()[:200])
         return r.stdout.decode('utf-8', 'replace')
+    import ssl                      # only here: most runs never go online
+    import urllib.request
     req = urllib.request.Request(url, headers=dict({'User-Agent': 'UniSense-OPNsense'}, **(headers or {})))
     ctx = None
     for ca in ('/usr/local/etc/ssl/cert.pem', '/etc/ssl/cert.pem', '/usr/local/share/certs/ca-root-nss.crt'):

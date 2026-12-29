@@ -173,6 +173,44 @@ t('no history yet: collecting, no health claimed', empty['collecting'] and empty
 old = {'m': [[T0 - 90000, 5, 5, 1, 0, 0, 0, 1, 60, 0]], 'since': T0 - 90000}
 t('older than 24 h: left out', inet.summarise(old, T0)['day']['rx'] == 0)
 t('the store keeps 24 h', all(r[0] > T0 + 4420 - inet.KEEP for r in inet.add_sample(old, T0 + 4420, 'pppoe0', None, gw, None, None)['m']))
+
+print('ping while the line is busy')
+
+
+def day(busy, quiet=8.0, n=600, start=T0):
+    """n quiet minutes with now and then a busy one: busy = {minute: (down Mbit/s, up Mbit/s, latency)}"""
+    return [[start + i * 60, int(busy.get(i, (0.2, 0.05))[0] * 1e6 / 8 * 60), int(busy.get(i, (0.2, 0.05))[1] * 1e6 / 8 * 60),
+             busy[i][2] if i in busy else quiet + i % 3, 0, 0, 0, 1, 60, 1.0] for i in range(n)]
+
+
+u = inet.under_load(day({i: (3, 18, 95 + i % 5) for i in range(100, 110)} | {i: (90, 1, 12) for i in range(200, 220)}))
+by = {b['kind']: b for b in u['busy']}
+t('an upload that fills the line, and the ping goes up: lots', u['verdict'] == 'lots' and by['up']['ms'] == 97 and by['up']['n'] == 10, u)
+t('... compared with a quiet line', u['quiet']['ms'] == 9 and by['up']['more'] == 88)
+t('... downloads told apart from it', by['down']['more'] == 3 and by['down']['down'] == 90e6 and 'both' not in by)
+t('a line that stays quick is steady', inet.under_load(day({i: (90, 9, 11) for i in range(100, 140)}))['verdict'] == 'steady')
+t('a little slower: some', inet.under_load(day({i: (90, 1, 27) for i in range(100, 140)}))['verdict'] == 'some')
+t('two busy minutes say nothing yet', inet.under_load(day({100: (90, 9, 300), 101: (90, 9, 300)}))['verdict'] == 'idle')
+t('a line that was never used: idle', inet.under_load(day({}))['verdict'] == 'idle')
+t('under an hour of samples: soon', inet.under_load(day({}, n=59))['verdict'] == 'soon' and inet.under_load([])['verdict'] == 'soon')
+j = inet.under_load(day({i: (0.2, 0.05, 140) for i in (50, 51, 300)}))
+t('jumps while nobody uses the line are counted on their own', j['quiet']['jumps'] == 3 and j['quiet']['worst'][1] == 140 and j['verdict'] == 'idle', j)
+always = inet.under_load(day({i: (60 + i % 40, 5, 9 + (i % 40) / 4) for i in range(600)}))
+t('a line that is always in use is compared with its least busy minutes', always['quiet']['n'] >= 100 and always['verdict'] == 'steady', always)
+down = day({})
+down[5][5], down[6][3] = 2, None
+t('minutes without an answer are left out', inet.under_load(down)['minutes'] == 598)
+t('samples from before jitter was kept are read too', inet.under_load([r[:9] for r in day({i: (90, 1, 60) for i in range(9)})])['verdict'] == 'lots')
+sl = inet.day_of_ping(day({30: (0.2, 0.05, 77)}, n=90, start=T0), T0 + 90 * 60)
+t('a day in quarters of an hour, the empty ones without a value', len(sl) == 96 and sl[0][1:] == [None] * 5 and max(x[2] or 0 for x in sl) == 77)
+t('... each sample in the quarter its minute belongs to', sum(1 for x in sl if x[1] is not None) in (6, 7) and all(b[0] - a[0] == 900 for a, b in zip(sl, sl[1:])))
+b = inet.summarise({'m': day({i: (3, 18, 95) for i in range(100, 110)}, start=T0 - 36000)}, T0)['day']['busy']
+t('the short answer goes with the status', b == {'verdict': 'lots', 'quiet': 9.0, 'ms': 95}, b)
+import time as _time  # noqa: E402
+big, c0 = day({i: (90, 1, 27) for i in range(100, 340)}, n=1440), _time.perf_counter()
+inet.under_load(big)
+t('a full day takes no time (%.0f ms)' % ((_time.perf_counter() - c0) * 1000), _time.perf_counter() - c0 < 0.1)
+
 inet.save(d, os.path.join(TMP, 'x.json'))
 t('saved and read back', inet.load(os.path.join(TMP, 'x.json'))['m'] == json.loads(json.dumps(d['m'])))
 t('a broken store reads as empty', (open(os.path.join(TMP, 'bad.json'), 'w').write('{nope') and inet.load(os.path.join(TMP, 'bad.json')) == {}))

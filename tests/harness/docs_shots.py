@@ -159,6 +159,9 @@ def main():
              clip={'x': 280, 'y': 505, 'width': 690, 'height': 248})
         Handler.APS.update(aps=[], wifi={})
         shot(b, 'networkmap-light', 'networkmap', 'light', wait=7000)
+        server.INTERNET['ping'] = 'lots'
+        shot(b, 'ping-dark', 'networkmap#ping', 'dark', size=(1000, 1120), wait=5000, clip={'x': 200, 'y': 82, 'width': 600, 'height': 982})
+        server.INTERNET['ping'] = None
         server.ACTIVITY['watch'] = 'here'
         shot(b, 'activity-dark', 'activity', 'dark', size=(1440, 1000), wait=2500)
         server.ACTIVITY['watch'] = ''

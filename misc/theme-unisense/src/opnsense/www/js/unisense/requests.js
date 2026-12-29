@@ -71,10 +71,9 @@
         return v;
     }
 
+    /* one request, also when another tab of this page wants the same just now (press.js) */
     function fetchJson(url) {
-        return fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } }).then(function (r) {
-            return r.ok ? r.json().then(plain).catch(function () { return null; }) : null;
-        }).catch(function () { return null; }).then(window.UniSenseSettled);
+        return window.UniSenseAsk(url, 60000).then(plain).then(window.UniSenseSettled);
     }
 
     function post(url, body) {

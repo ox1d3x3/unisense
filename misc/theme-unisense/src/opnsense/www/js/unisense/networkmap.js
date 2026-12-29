@@ -232,8 +232,17 @@
         });
     }
 
+    /* when names, positions and the forgotten list were read, and when this page last changed something */
+    var FRESH = { slow: 0, changed: 0 };
+
     function postJson(url, payload) {
-        return new Promise(function (resolve) {
+        return new Promise(function (ready) {
+            /* something changed: the next refresh asks for everything, names and positions too */
+            var resolve = function (v) {
+                FRESH.slow = 0;
+                FRESH.changed = Date.now();
+                ready(v);
+            };
             $.ajax({
                 url: url,
                 type: 'POST',
@@ -353,7 +362,13 @@
     }
 
     /* --------------------------------------------------------------- load */
-    function load() {
+    /* names, positions and the forgotten list change by hand, mostly on this page, which knows it
+       at once: after a change here, or every 150 s to notice another browser. The rest each time. */
+    var SLOW = 150000;
+
+    function load(all) {
+        var now = Date.now(), slow = all || !FRESH.slow || now - FRESH.slow > SLOW;
+        var ask = function (url) { return slow ? fetchJson(url) : Promise.resolve(null); };
         return Promise.all([
             fetchJson('/api/interfaces/overview/interfaces_info'),
             fetchJson('/api/routes/gateway/status'),
@@ -361,14 +376,17 @@
             hasMenu('/ui/kea/') ? fetchJson('/api/kea/leases4/search') : Promise.resolve(null),
             hasMenu('/ui/dnsmasq/') ? fetchJson('/api/dnsmasq/leases/search') : Promise.resolve(null),
             hasMenu('/ui/dhcpv4/leases') ? fetchJson('/api/dhcpv4/leases/search_lease') : Promise.resolve(null),
-            fetchJson('/api/unisense/networkmap/search_device'),
+            ask('/api/unisense/networkmap/search_device'),
             S.system ? Promise.resolve(S.system) : fetchJson('/api/diagnostics/system/system_information'),
             fetchJson('/api/unisense/profiles/blocked'),
             fetchJson('/api/unisense/networkmap/ports'),
             fetchJson('/api/unisense/networkmap/usage', 30000),
-            fetchJson('/api/unisense/networkmap/forgotten' + ((S.loads = (S.loads || 0) + 1) % 10 === 1 ? '?seen=1' : '')),
-            fetchJson('/api/unisense/networkmap/layout')
+            ask('/api/unisense/networkmap/forgotten' + (slow && (S.loads = (S.loads || 0) + 1) % 2 ? '?seen=1' : '')),
+            ask('/api/unisense/networkmap/layout')
         ]).then(function (res) {
+            if (slow && res[6] && !(FRESH.changed >= now)) {
+                FRESH.slow = now;
+            }
             if (res[12] && typeof res[12].nat === 'boolean') {
                 S.ownNat = res[12].nat;
             }
@@ -1281,7 +1299,7 @@
      * The top of the map: how the Internet is doing (the same grade as the dashboard's
      * Internet card), the live speed with a small moving graph, and the day: data, peak,
      * uptime and last reboot, connections, blocked, outages. From /api/unisense/internet/
-     * status (every 30 s) and the core's interface counters (every 2 s, speedgraph.js).
+     * status (every 30 s) and the core's interface counters (every second, speedgraph.js).
      * Without that API (an older install, no privilege) the old Gateways and Traffic
      * tiles stay.
      */
@@ -1301,7 +1319,7 @@
             fact('today', 'fa-cloud-arrow-down', t('data24', 'Data, 24 h'), '/ui/diagnostics/systemhealth') +
             fact('alltime', 'fa-database', t('allTime', 'All time'), '/ui/diagnostics/systemhealth') +
             fact('peak', 'fa-bolt', t('peak', 'Peak'), '/ui/diagnostics/systemhealth') +
-            fact('latency', 'fa-stopwatch', t('latency', 'Latency'), '/ui/routing/configuration') +
+            fact('latency', 'fa-stopwatch', t('latency', 'Latency'), '#ping') +
             fact('uptime', 'fa-power-off', t('uptime', 'Uptime'), '/ui/core/dashboard') +
             fact('states', 'fa-arrow-right-arrow-left', t('connections', 'Connections'), '/ui/diagnostics/firewall/states') +
             fact('blocked', 'fa-shield-halved', t('blocked24', 'Blocked, 24 h'), '/ui/diagnostics/firewall/log') +
@@ -1309,7 +1327,7 @@
             '</div></section>';
     }
 
-    var inet = { graph: null, stop: null, key: '', shown: {}, timer: null };
+    var inet = { graph: null, stop: null, key: '', timer: null };
 
     function inetStart() {
         var U = window.UniSenseSpeed;
@@ -1345,7 +1363,7 @@
                         inetTween('rx', rx);
                         inetTween('tx', tx);
                         el.classList.add('is-live');
-                    });
+                    }, inet.graph);
                 }
             });
         };
@@ -1359,27 +1377,10 @@
     }
 
     function inetTween(k, to) {
-        var U = window.UniSenseSpeed;
         var b = root.querySelector('[data-usn-i="' + k + '"]');
-        if (!b || !U) {
-            return;
+        if (b) {
+            window.UniSenseSpeed.glide(b, to);
         }
-        var from = inet.shown[k] || 0;
-        inet.shown[k] = to;
-        if (reduceMotion() || document.hidden) {
-            b.textContent = U.fmtBits(to);
-            return;
-        }
-        var t0 = performance.now();
-        var step = function (now) {
-            var u = Math.min(1, (now - t0) / 700);
-            var e = 1 - Math.pow(1 - u, 3);
-            b.textContent = U.fmtBits(from + (to - from) * e);
-            if (u < 1 && inet.shown[k] === to) {
-                requestAnimationFrame(step);
-            }
-        };
-        requestAnimationFrame(step);
     }
 
     function inetPaint(d) {
@@ -1437,8 +1438,10 @@
             setFact('alltime', '–', t('allTimeSoon', 'Starts with the next sample'));
         }
         var dly = day.delay_avg;
+        var full = day.busy || {}, slow = full.verdict === 'lots' || full.verdict === 'some';
         setFact('latency', dly !== null && dly !== undefined ? dly + ' ms' : '–',
-            dly !== null && dly !== undefined ? t('avg24', 'Average, last 24 hours') : (wan.monitored === false ? t('turnOnMonitor', 'Turn on gateway monitoring') : ''));
+            (dly !== null && dly !== undefined ? t('avg24', 'Average, last 24 hours') : (wan.monitored === false ? t('turnOnMonitor', 'Turn on gateway monitoring') : '')) +
+            (slow ? ' · ' + t('pingBusy', '%s ms while the line is busy').replace('%s', Math.round(full.ms)) : ''), full.verdict === 'lots' ? 'is-warn' : '');
         var pk = day.peak_rx || {};
         setFact('peak', U.fmtBits(pk.bps), pk.t ? t('peakAt', 'Busiest minute') + ': ' + new Date(pk.t * 1000).toLocaleString() : '');
         setFact('uptime', sys.uptime ? U.fmtDur(sys.uptime) : '–', sys.boot ? t('lastReboot', 'Last reboot') + ': ' + new Date(sys.boot * 1000).toLocaleString() : '');
@@ -4475,7 +4478,7 @@
             btn.classList.add('fa-spin');
         }
         var aps = loadAps();
-        load().catch(function () {
+        load(manual).catch(function () {
             S.failed = !S.loaded;
         }).then(function () {
             placeAps();
@@ -4533,5 +4536,5 @@
     }
 
     /* exposed for tests */
-    window.UniSenseNetworkMap = { guessIcon: guessIcon, inSubnet: inSubnet, state: S, sameName: sameName, privateMac: privateMac };
+    window.UniSenseNetworkMap = { guessIcon: guessIcon, inSubnet: inSubnet, state: S, fresh: FRESH, sameName: sameName, privateMac: privateMac };
 })();

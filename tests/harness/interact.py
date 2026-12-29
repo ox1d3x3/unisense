@@ -270,7 +270,7 @@ def main():
         pg = ctx.new_page(); errs = []; watch(pg, errs)
         pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi .usi-hours .uch-col', timeout=15000)
         pg.wait_for_function("document.querySelector('.usi .usi-live.is-on')", timeout=12000)
-        check(pg.evaluate("window.UniSenseSpeed.v") == 2 and not errs, f'an old graph script in the browser cache: the card loads the current one {errs}')
+        check(pg.evaluate("window.UniSenseSpeed.v") == 3 and not errs, f'an old graph script in the browser cache: the card loads the current one {errs}')
         ctx.close()
 
         # ---------------------------------------- UniSense Dashboard, batch 2
@@ -2690,6 +2690,79 @@ def main():
             ctx = b.new_context(viewport={'width': w, 'height': 900}); pg = ctx.new_page()
             pg.goto(f'{base}/activity.html'); pg.wait_for_selector('.uac-lane', timeout=15000); pg.wait_for_timeout(400)
             check(pg.evaluate('document.documentElement.scrollWidth') <= w, f'Activity: nothing runs off the screen at {w}px'); ctx.close()
+
+        # ---- the ping while the line is busy
+        import server
+        I = server.INTERNET
+        ctx = b.new_context(viewport={'width': 1500, 'height': 1000}); pg = ctx.new_page(); errs = []; watch(pg, errs)
+        I['ping'] = 'lots'
+        pg.goto(f'{base}/dashboard.html'); pg.wait_for_function("/busy/.test((document.querySelector('.usi [data-usi=latency] span') || {}).textContent || '')", timeout=20000)
+        tile = pg.locator('.usi [data-usi=latency]')
+        check(' ms while the line is busy' in tile.text_content() and 'is-warn' in tile.get_attribute('class') and tile.get_attribute('href').endswith('networkmap#ping'),
+              f'the dashboard says that the ping jumps while the line is busy {tile.text_content()}')
+        pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-fact.is-warn[data-usn-i=latency]', timeout=20000)
+        pg.click('[data-usn-i=latency]'); pg.wait_for_selector('.upg-top.is-bad', timeout=10000)
+        rows = pg.evaluate("[...document.querySelectorAll('.upg-rows li')].map(x => x.innerText.replace(/\\s+/g, ' '))")
+        check(rows[0].startswith('Quiet line') and 'While uploading' in rows[-1] and '18.0 Mb/s' in rows[-1] and '+8' in rows[-1], f'the ping of a quiet and of a busy line {rows}')
+        check(pg.locator('.upg .uch').count() == 2 and pg.locator('.upg-help a[href*="docs.opnsense.org"]').count() == 1 and pg.locator('.upg a[href="/ui/trafficshaper"]').count() == 1, 'with the day as two charts, and what helps')
+        left = pg.evaluate("[...document.querySelectorAll('.upg .uch-plot')].map(x => Math.round(x.getBoundingClientRect().left))")
+        check(left[0] == left[1], f'both charts share one clock {left}')
+        pg.wait_for_timeout(500); pg.click('.upg .modal-footer .btn-default'); pg.wait_for_selector('.upg', state='detached', timeout=8000)
+        check('#' not in pg.url, 'closing it leaves the address clean')
+        for state, says in (('steady', 'stays steady'), ('some', 'rises a little'), ('idle', 'on a quiet line'), ('soon', 'Still collecting')):
+            I['ping'] = state
+            pg.click('[data-usn-i=latency]'); pg.wait_for_selector('.upg-foot', timeout=10000)
+            check(says in pg.inner_text('.upg-top') and (pg.locator('.upg-help').count() == 1) == (state == 'some'), f'ping, {state}: {says}', pg.inner_text('.upg-top'))
+            pg.wait_for_timeout(500); pg.click('.upg .modal-footer .btn-default'); pg.wait_for_selector('.upg', state='detached', timeout=8000)
+        I['ping'] = 'lots'
+        check(not errs, 'ping: no console errors: ' + '; '.join(errs)); ctx.close()
+        for w in (390, 768):
+            ctx = b.new_context(viewport={'width': w, 'height': 900}); pg = ctx.new_page()
+            pg.goto(f'{base}/networkmap.html#ping'); pg.wait_for_selector('.upg-foot', timeout=20000); pg.wait_for_timeout(400)
+            check(pg.evaluate("(m => m.scrollWidth <= m.clientWidth)(document.querySelector('.upg .modal-body'))"), f'the ping dialog fits a screen of {w}px'); ctx.close()
+        I['ping'] = None
+
+        # ---- what the pages ask and draw while nothing happens: counted, not timed
+        ctx = b.new_context(viewport={'width': 1500, 'height': 1000}); pg = ctx.new_page(); errs = []; watch(pg, errs); asked = []
+        pg.on('request', lambda r: asked.append(r.url.split('/api/')[1].split('?')[0]) if '/api/' in r.url else None)
+        pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-inet.is-live', timeout=20000); pg.wait_for_timeout(1500)
+        asked.clear(); pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); pg.wait_for_timeout(2000)
+        slow = {'unisense/networkmap/search_device', 'unisense/networkmap/layout', 'unisense/networkmap/forgotten'}
+        check('diagnostics/interface/get_arp' in asked and not slow & set(asked), f'the map asks again who is there, and not for what was typed in {sorted(set(asked))}')
+        pg.evaluate('UniSenseNetworkMap.fresh.slow -= 151000'); asked.clear(); pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); pg.wait_for_timeout(2000)
+        check(slow <= set(asked), 'after a while it asks for that too')
+        was = pg.evaluate('UniSenseNetworkMap.fresh.slow'); pg.locator('[data-mac="f0:2f:74:44:55:66"]').dispatch_event('click')
+        pg.wait_for_selector('.usn-panel.is-open', timeout=8000); pg.wait_for_timeout(350); pg.click('[data-usn-tab="settings"]'); pg.wait_for_timeout(200)
+        pg.fill('#usn-name', 'NAS'); pg.click('.usn-panel.is-open [data-usn-act="save"]'); pg.wait_for_function('UniSenseNetworkMap.fresh.slow === 0', timeout=8000)
+        asked.clear(); pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); pg.wait_for_timeout(2000)
+        check(was > 0 and slow <= set(asked), 'and right after something was saved here')
+        asked.clear(); n = pg.evaluate("Promise.all([1, 2, 3].map(() => UniSenseSpeed.counters(0))).then(x => x.filter(y => y && y.interfaces).length)")
+        check(n == 3 and asked.count('diagnostics/traffic/interface') <= 2, f'three who want the counters: one question {n} {asked}')
+        drawn = pg.evaluate("""() => new Promise(done => {
+            const c = document.createElement('canvas'); c.style.cssText = 'position:fixed;top:0;left:0;width:300px;height:40px;z-index:99'; document.body.appendChild(c);
+            const g = new UniSenseSpeed.Graph(c, { labels: false, window: 60000 }), real = g.draw; let n = 0;
+            for (let i = 75; i >= 0; i--) { g.push(Date.now() - i * 1000, 4e6 + (i % 7) * 2e5, 1e6); }
+            setTimeout(() => { g.draw = function () { n++; return real.apply(this, arguments); };
+                setTimeout(() => { const still = n; c.dispatchEvent(new PointerEvent('pointermove', { clientX: 50, clientY: 10 }));
+                    const now = !!g.raf && !g.timer; g.destroy(); c.remove(); done([still / 3, now]); }, 3000); }, 2500);
+        })""")
+        check(2 <= drawn[0] <= 14, f'a graph that moves 5 px a second is drawn about ten times a second, not sixty ({drawn[0]:.1f})')
+        check(drawn[1], '... and at once under the pointer')
+        young = pg.evaluate("""() => new Promise(done => {
+            const c = document.createElement('canvas'); c.style.cssText = 'position:fixed;top:0;left:0;width:115px;height:40px;z-index:99'; document.body.appendChild(c);
+            const g = new UniSenseSpeed.Graph(c, { labels: false, window: 60000 }), real = g.draw; let n = 0;
+            const t0 = Date.now(); for (let i = 20; i >= 0; i--) { g.push(t0 - i * 1000, 4e6, 1e6); }
+            const more = setInterval(() => g.push(Date.now(), 4e6, 1e6), 1000);
+            setTimeout(() => { g.draw = function () { n++; return real.apply(this, arguments); }; setTimeout(() => { clearInterval(more); g.destroy(); c.remove(); done(n / 4); }, 4000); }, 2000);
+        })""")
+        check(young <= 22, f'a graph that has just begun does not run at full rate either ({young:.1f})')
+        asked.clear(); pg.goto(f'{base}/shield.html'); pg.wait_for_selector('.ush-stat, .utm-stat', timeout=20000); pg.wait_for_timeout(2500)
+        check(all(asked.count(x) == 1 for x in ('diagnostics/interface/get_arp', 'unisense/networkmap/search_device', 'unisense/shield/get')), f'Shield\'s tabs ask once for the same answer {sorted(asked)}')
+        asked.clear(); pg.evaluate("""() => { const u = '/api/unisense/shield/hits'; const a = UniSenseAsk(u), b = UniSenseAsk(u); jQuery.ajax({ url: '/api/unisense/shield/ack', type: 'POST', global: false }); return Promise.all([a, b, UniSenseAsk(u)]).then(() => 1); }""")
+        check(asked.count('unisense/shield/hits') == 2, f'whoever asks after a change never gets an answer from before it {asked}')
+        asked.clear(); pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi .usi-hours .uch-col', timeout=20000); pg.wait_for_timeout(1500)
+        check(asked.count('unisense/shield/status') == 1 and asked.count('unisense/profiles/get') == 1, f"the dashboard's cards ask once {[x for x in asked if 'unisense' in x]}")
+        check(not errs, 'counting: no console errors: ' + '; '.join(errs)); ctx.close()
         b.close()
     httpd.shutdown()
     print(f'\n{len(failures)} failure(s)')

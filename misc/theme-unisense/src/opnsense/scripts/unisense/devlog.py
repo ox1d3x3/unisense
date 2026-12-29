@@ -83,7 +83,7 @@ ERRORS_KEEP = 200
 FLUSH_EVENTS = 50
 FLUSH_SECS = 10
 QUIET = {'status', 'flows', 'conns', 'history', 'hits', 'alerts', 'get', 'usage', 'devices', 'list', 'device', 'check',
-         'log', 'summary', 'clients', 'seen', 'rates', 'load'}
+         'log', 'summary', 'clients', 'seen', 'rates', 'load', 'ping'}
 QUIET_SLOW = 1.5                 # a quiet poll slower than this is kept
 ROUTINE = {'sample', 'tick'}     # the every-minute jobs: a fine, quick run keeps one line (its timing)
 ROUTINE_SLOW = 3.0
@@ -521,6 +521,40 @@ def _hook_smtp():
     smtplib.SMTP.send_message = send_message
 
 
+HOOKS = {'urllib.request': _hook_urllib, 'smtplib': _hook_smtp}
+
+
+class _Later:
+    """the tools load these two only when they go online: hooked as soon as that happens,
+    and a tool that never goes online loads nothing more"""
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        if name not in HOOKS:
+            return None
+        for finder in sys.meta_path:
+            spec = None if finder is _Later else finder.find_spec(name, path, target)
+            if spec and spec.loader:
+                run = spec.loader.exec_module
+
+                def exec_module(module):
+                    run(module)
+                    try:
+                        HOOKS[name]()
+                    except Exception:  # noqa: BLE001
+                        pass            # not recorded then; the tool itself must not notice
+                spec.loader.exec_module = exec_module
+                return spec
+        return None
+
+
+def _hook_later():
+    for name, hook in HOOKS.items():
+        if name in sys.modules:
+            hook()
+    if _Later not in sys.meta_path:
+        sys.meta_path.insert(0, _Later)
+
+
 _prof = None
 _real_exit = sys.exit
 
@@ -651,11 +685,7 @@ def watch(src, argv=None):
     _ctx['cpu0'] = os.times()
     try:
         _hook_subprocess()
-        # only what the tool itself loaded: a tool that never goes online loads nothing more
-        if 'urllib.request' in sys.modules:
-            _hook_urllib()
-        if 'smtplib' in sys.modules:
-            _hook_smtp()
+        _hook_later()
         _ctx['err'] = _Tee(sys.stderr, on_line=_say)
         sys.stderr = _ctx['err']
         _ctx['out'] = _Tee(sys.stdout, keep=4096)

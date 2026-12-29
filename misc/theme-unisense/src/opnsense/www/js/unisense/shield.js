@@ -131,23 +131,9 @@
         return v;
     }
 
+    /* one request, also when another tab of this page wants the same just now (press.js) */
     function fetchJson(url, timeoutMs) {
-        var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, timeoutMs || 30000) : null;
-        return fetch(url, {
-            credentials: 'same-origin',
-            headers: { 'Accept': 'application/json' },
-            signal: ctrl ? ctrl.signal : undefined
-        }).then(function (r) {
-            return r.ok ? r.json().then(plain).catch(function () { return null; }) : null;
-        }).catch(function () {
-            return null;
-        }).then(function (v) {
-            if (timer) {
-                clearTimeout(timer);
-            }
-            return v;
-        }).then(window.UniSenseSettled);
+        return window.UniSenseAsk(url, timeoutMs || 30000).then(plain).then(window.UniSenseSettled);
     }
 
     /* POST through jQuery so OPNsense's CSRF header is added */

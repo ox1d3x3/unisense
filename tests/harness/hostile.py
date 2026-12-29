@@ -14,7 +14,7 @@ import server
 
 HERE = Path(__file__).resolve().parent
 BAD = ' R&D <img src=x onerror="window.pwned=1">"\''
-KEYS = {'name', 'descr', 'description', 'hostname', 'host', 'manufacturer', 'label', 'org', 'model', 'ssid', 'title', 'client_name', 'agh_user', 'error', 'intf_description', 'line', 'text',
+KEYS = {'gateway', 'name', 'descr', 'description', 'hostname', 'host', 'manufacturer', 'label', 'org', 'model', 'ssid', 'title', 'client_name', 'agh_user', 'error', 'intf_description', 'line', 'text',
         'os', 'version_text', 'reason', 'list', 'country_name', 'message'}
 MAPS = {'names', 'labels'}
 SEEN = '''() => {
@@ -80,6 +80,15 @@ def main():
                 pg.wait_for_timeout(700)
                 r = pg.evaluate(SEEN)
                 check(not r['ran'] and not r['img'] and not r['twice'], f'{what} dialog: names are shown as they are, once', r)
+            # the ping dialog names the gateway when its monitoring is off
+            if page == 'networkmap':
+                server.INTERNET['ping'] = 'off'
+                pg.evaluate("document.querySelectorAll('.modal').forEach(e => jQuery(e).modal('hide')); UniSensePing.open()")
+                pg.wait_for_selector('.upg-top')
+                pg.wait_for_timeout(500)
+                r = pg.evaluate(SEEN)
+                check('<img' in pg.inner_text('.upg-top') and not r['ran'] and not r['img'] and not r['twice'], 'ping dialog: names are shown as they are, once', [r, pg.inner_text('.upg-top')])
+                server.INTERNET['ping'] = None
             check(not errs, f'{page}: no script errors', errs[:3])
         b.close()
     print(len(fails), 'failure(s)')

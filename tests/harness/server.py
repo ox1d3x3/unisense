@@ -238,7 +238,7 @@ def _internet_mod():
 INTERNET = {'store': None}
 
 
-def internet_status():
+def internet_status(ping=False):
     """a day of samples like a real line: busy evenings, a short outage at 03:00, some loss"""
     inet = _internet_mod()
     now = int(time.time())
@@ -258,7 +258,25 @@ def internet_status():
                 state, loss, delay = 1, round(r.uniform(2, 9), 1), round(r.uniform(30, 90), 1)
             rows.append([t, rx, tx, delay, loss, state, r.randint(20, 400), r.randint(400, 2600), 60, round(r.uniform(0.3, 2.0), 1)])
         INTERNET['store'] = {'m': rows, 'since': rows[0][0]}
+    if ping:
+        P = INTERNET.get('ping') or 'lots'
+        rows = []
+        for r in INTERNET['store']['m']:                   # backups go up at night and in the evening: the ping rises with them
+            hr, mi, r = time.localtime(r[0]).tm_hour, r[0] // 60 % 60, list(r)
+            if r[3] is not None and hr in (2, 19, 21) and mi < 25:
+                r[2] = int(18e6 / 8 * 60)
+                r[1] = int(2e6 / 8 * 60)
+                r[3] = {'lots': 88.0, 'steady': 9.0, 'some': 24.0}.get(P, 88.0) + mi % 7
+            rows.append(r)
+        rows = {'soon': rows[-20:], 'off': [r[:3] + [None, None] + r[5:] for r in rows], 'idle': [[r[0], 9000, 900] + r[3:] for r in rows]}.get(P, rows)
+        out = dict({'ok': True, 'now': now}, **inet.under_load(rows))
+        out['slots'] = inet.day_of_ping(rows, now)
+        out['wan'] = {'name': 'WAN', 'gateway': 'WAN_DHCP', 'monitored': P != 'off'}
+        return out
     out = inet.summarise(INTERNET['store'], now, {'state': 0, 'delay': 6.1, 'loss': 0.0, 'jitter': 0.8})
+    if INTERNET.get('ping'):
+        p = internet_status(True)
+        out['day']['busy'] = {'verdict': p['verdict'], 'quiet': (p['quiet'] or {}).get('ms'), 'ms': max((x['ms'] for x in p['busy']), default=None)}
     out['wan'] = {'dev': 'igc0', 'if': 'wan', 'name': 'WAN', 'gateway': 'WAN_DHCP', 'address': '100.64.12.1'}
     out['firewall'] = {'states': 1834, 'limit': 1000000, 'new_per_s': 12.4, 'blocked_24h': out['day']['blocked'],
                        'pf_since': 'Enabled for 12 days 06:41:12'}
@@ -622,6 +640,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.labels_api(path[len('/api/unisense/networkmap/'):])
         if path.startswith('/api/unisense/activity/list'):
             return self._json(activity(int(path.rsplit('/', 1)[1])))
+        if path == '/api/unisense/internet/ping':
+            return self._json(internet_status(True))
         if path == '/api/unisense/internet/status':
             return self._json(internet_status())
         if path.startswith('/api/unisense/devlog/download/'):

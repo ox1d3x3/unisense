@@ -32,19 +32,15 @@
 import copy
 import fcntl
 import hashlib
-import http.client
 import json
 import os
 import re
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
 
 import hostnames
 import shield as sh
-import tlspin
 import trafficmap as tm
 
 DIR = os.environ.get('UNISENSE_AP_DIR', '/var/db/unisense/accesspoints')
@@ -122,6 +118,11 @@ class AP:
             kept['ident'] = ident(cfg)
 
     def _call(self, sid, obj, method, args, timeout=None):
+        import http.client                  # only to ask an access point: every minute's tools read this file too
+        import urllib.error
+        import urllib.request
+
+        import tlspin
         body = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'call', 'params': [sid, obj, method, args]}, ensure_ascii=False).encode()
         req = urllib.request.Request(self.cfg['url'], data=body, headers={'Content-Type': 'application/json'}, method='POST')
         try:

@@ -49,16 +49,9 @@
         return v;
     }
 
-    function fetchJson(url, ms) {
-        var ctl = window.AbortController ? new AbortController() : null;
-        var timer = ctl ? setTimeout(function () { ctl.abort(); }, ms || 30000) : null;
-        return fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' }, signal: ctl ? ctl.signal : undefined })
-            .then(function (r) {
-                return r.ok ? r.json().then(plain).catch(function () { return null; }) : null;
-            }).catch(function () { return null; }).then(function (d) {
-                clearTimeout(timer);
-                return d;
-            }).then(window.UniSenseSettled);
+    /* one request, also when another tab of this page wants the same just now (press.js) */
+    function fetchJson(url, timeoutMs) {
+        return window.UniSenseAsk(url, timeoutMs || 30000).then(plain).then(window.UniSenseSettled);
     }
 
     var SAVE = { sent: 0, open: 0 };           // changes sent so far, and those not answered yet

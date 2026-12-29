@@ -18,7 +18,7 @@
  * own endpoints (the same ones its CPU, Memory, Disk and Thermal widgets use).
  */
 
-const LIB = 2;              /* the speedgraph.js interface this card needs */
+const LIB = 3;              /* the speedgraph.js interface this card needs */
 
 /* the shared chart (js/unisense/chart.js), once for the whole dashboard; without it the card goes on, without the chart */
 const chart = () => {
@@ -37,6 +37,19 @@ const plain = (v) => {
     return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [plain(k), plain(x)])) : v;
 };
 const safe = (v) => String(v === undefined || v === null ? '' : v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/* two cards often want the same answer, and OPNsense draws each card twice when the dashboard opens:
+   what came in the last 3 seconds is used again (never the dashboard's own settings) */
+const once = (url, ask) => {
+    const on = window.UniSenseOnce = window.UniSenseOnce || new Map();
+    if (!on.has(url)) {
+        const p = ask();
+        const off = () => on.get(url) === p && on.delete(url);
+        on.set(url, p);
+        p.then(() => setTimeout(off, url.startsWith('/api/core/dashboard/') ? 0 : 3000), off);
+    }
+    return on.get(url);
+};
 
 export default class UnisenseInternet extends BaseWidget {
     static get ALL() {
@@ -77,7 +90,6 @@ export default class UnisenseInternet extends BaseWidget {
         this.graph = null;
         this.stopPoll = null;
         this.wanKey = '';
-        this.shown = { rx: 0, tx: 0 };
         this.configurable = true;
         this.sections = UnisenseInternet.ALL.slice();
         this.ifPrev = null;
@@ -447,7 +459,10 @@ export default class UnisenseInternet extends BaseWidget {
     }
 
     async ajaxCall(...args) {
-        return plain(await super.ajaxCall(...args));
+        if (args.length > 1 && window.UniSenseOnce) {
+            window.UniSenseOnce.clear();            // a change: nobody gets an answer from before it
+        }
+        return plain(await (args.length === 1 ? once(args[0], () => super.ajaxCall(...args)) : super.ajaxCall(...args)));
     }
 
     t(key, fallback) {
@@ -480,7 +495,7 @@ export default class UnisenseInternet extends BaseWidget {
                 <a class="usi-tile" href="/ui/diagnostics/systemhealth" data-usi="data"><small>${T('data', 'Data, 24 h')}</small><b>–</b><span></span></a>
                 <a class="usi-tile" href="/ui/diagnostics/systemhealth" data-usi="alltime"><small>${T('allTime', 'All time')}</small><b>–</b><span></span></a>
                 <a class="usi-tile" href="/ui/diagnostics/systemhealth" data-usi="peak"><small>${T('peak', 'Peak')}</small><b>–</b><span></span></a>
-                <a class="usi-tile" href="/ui/routing/configuration" data-usi="latency"><small>${T('latency', 'Latency')}</small><b>–</b><span></span></a>
+                <a class="usi-tile" href="/ui/unisense/networkmap#ping" data-usi="latency"><small>${T('latency', 'Latency')}</small><b>–</b><span></span></a>
                 <a class="usi-tile" href="/ui/routing/configuration" data-usi="loss"><small>${T('loss', 'Packet loss')}</small><b>–</b><span></span></a>
                 <a class="usi-tile" href="/ui/diagnostics/systemhealth" data-usi="outages"><small>${T('outages', 'Outages, 24 h')}</small><b>–</b><span></span></a>
                 <a class="usi-tile" href="/ui/core/dashboard" data-usi="uptime"><small>${T('uptime', 'Uptime')}</small><b>–</b><span></span></a>
@@ -642,7 +657,7 @@ export default class UnisenseInternet extends BaseWidget {
             this.tween('rx', rx);
             this.tween('tx', tx);
             root.find('.usi-live').addClass('is-on');
-        });
+        }, this.graph);
         const spark = root.find('.usd-spark')[0];
         if (spark) {
             this.cpuGraph = new S.Graph(spark, { labels: false, window: 60000, lag: 1200, series: ['rx'], max: 100, style: 'spikes' });
@@ -1004,14 +1019,17 @@ export default class UnisenseInternet extends BaseWidget {
     /* live in and out per interface, from the core's interface counters */
     async ifRates() {
         const root = $(`#usi-${this.id}`);
-        const d = await this.get('/api/diagnostics/traffic/interface');
+        const S = window.UniSenseSpeed;
+        const d = S ? await S.counters(2500) : await this.get('/api/diagnostics/traffic/interface');
         if (!d || !d.interfaces) {
             return;
         }
-        const S = window.UniSenseSpeed;
         const fmt = (b) => (S ? S.fmtBits(b) : Math.round(b) + ' b/s');
-        const now = Date.now();
+        const now = (+d.time || Date.now() / 1000) * 1000;        // when they were read, which can be a moment ago
         const prev = this.ifPrev;
+        if (prev && now <= prev.t) {
+            return;
+        }
         this.ifPrev = { t: now, v: d.interfaces };
         Object.keys(d.interfaces).forEach((k) => {
             const c = d.interfaces[k] || {};
@@ -1101,28 +1119,10 @@ export default class UnisenseInternet extends BaseWidget {
 
     /* the big numbers glide to their new value */
     tween(key, to) {
-        const S = window.UniSenseSpeed;
         const el = $(`#usi-${this.id} [data-usi="${key}"]`)[0];
-        if (!el || !S) {
-            return;
+        if (el) {
+            window.UniSenseSpeed.glide(el, to);
         }
-        const from = this.shown[key] || 0;
-        this.shown[key] = to;
-        const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (reduce || document.hidden) {
-            el.textContent = S.fmtBits(to);
-            return;
-        }
-        const t0 = performance.now();
-        const step = (now) => {
-            const u = Math.min(1, (now - t0) / 700);
-            const e = 1 - Math.pow(1 - u, 3);
-            el.textContent = S.fmtBits(from + (to - from) * e);
-            if (u < 1 && this.shown[key] === to) {
-                requestAnimationFrame(step);
-            }
-        };
-        requestAnimationFrame(step);
     }
 
     async onWidgetTick() {
@@ -1197,7 +1197,9 @@ export default class UnisenseInternet extends BaseWidget {
         }
         set('peak', S.fmtBits((day.peak_rx || {}).bps), (day.peak_rx || {}).t ? `${T('at', 'at')} ${clock(day.peak_rx.t)} · ${T('minuteAvg', '1-min avg')}` : '');
         if (day.delay_avg !== null && day.delay_avg !== undefined) {
-            set('latency', `${day.delay_avg} ms`, h.delay !== null && h.delay !== undefined ? `${T('now', 'now')} ${h.delay} ms · ${T('avg24', 'average, 24 h')}` : T('avg24', 'average, 24 h'));
+            const load = day.busy || {};
+            const slow = load.verdict === 'lots' || load.verdict === 'some';
+            set('latency', `${day.delay_avg} ms`, slow ? T('pingBusy', '%s ms while the line is busy').replace('%s', Math.round(load.ms)) : h.delay !== null && h.delay !== undefined ? `${T('now', 'now')} ${h.delay} ms · ${T('avg24', 'average, 24 h')}` : T('avg24', 'average, 24 h'), load.verdict === 'lots' ? 'is-warn' : '');
         } else {
             set('latency', '–', wan.monitored === false ? T('turnOnMonitor', 'turn on gateway monitoring') : T('avg24', 'average, 24 h'));
         }

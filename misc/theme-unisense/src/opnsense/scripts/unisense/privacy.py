@@ -40,12 +40,9 @@ import re
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 import xml.etree.ElementTree as ET
 import zlib
 
-import tlspin
 
 CONFIG_XML = os.environ.get('UNISENSE_CONFIG_XML', '/conf/config.xml')
 STATS = os.environ.get('UNISENSE_UNBOUND_STATS', '/usr/local/opnsense/scripts/unbound/stats.py')
@@ -647,6 +644,10 @@ class AGH:
             self.auth = 'Basic ' + base64.b64encode(('%s:%s' % (cfg['user'], cfg['password'])).encode()).decode()
 
     def call(self, path, body=None, timeout=10, method=None):
+        import urllib.error                 # only with AdGuard Home: the page asks this tool every few seconds
+        import urllib.request
+
+        import tlspin
         req = urllib.request.Request(self.base + path, method=method or ('POST' if body is not None else 'GET'),
                                      data=json.dumps(body).encode() if body is not None else None)
         req.add_header('Accept', 'application/json')
@@ -1305,6 +1306,7 @@ def command(cmd, argv, cfg):
                 return out({'ok': False, 'error': 'leave adguard, pihole or technitium'})
             return out(leave(cfg, left))
         if cmd == 'retrust':
+            import tlspin
             tlspin.forget()
             return out({'ok': True})
         if cmd == 'profiles' and leaving(cfg):

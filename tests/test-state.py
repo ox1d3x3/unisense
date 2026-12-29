@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 S = ROOT / 'misc/theme-unisense/src/opnsense/scripts/unisense'
 U = '11111111-2222-3333-4444-555555555555'
 JOBS = [('profiles.py', 'tick'), ('profiles.py', 'status'), ('profiles.py', 'seen', 'aa:bb:cc:00:00:01'), ('internet.py', 'sample'),
-        ('internet.py', 'status'), ('trafficmap.py', 'sample'), ('trafficmap.py', 'history'), ('trafficmap.py', 'devices'),
+        ('internet.py', 'status'), ('internet.py', 'ping'), ('trafficmap.py', 'sample'), ('trafficmap.py', 'history'), ('trafficmap.py', 'devices'),
         ('trafficmap.py', 'rates'), ('shield.py', 'status'), ('shield.py', 'alerts'), ('shield.py', 'apply'), ('update.py', 'status')]
 
 

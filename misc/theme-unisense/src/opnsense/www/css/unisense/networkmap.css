@@ -1264,6 +1264,7 @@
 .usn-fact small { overflow: hidden; color: var(--usn-text-3); font-size: 10.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .usn-fact b { overflow: hidden; color: var(--usn-heading); font-size: 13.5px; font-weight: 700; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .usn-fact.is-ok > .fa { background: var(--usn-ok-soft); color: var(--usn-ok-text); }
+.usn-fact.is-warn > .fa { background: var(--usn-warn-soft); color: var(--usn-warn-text); }
 .usn-fact.is-crit > .fa { background: var(--usn-crit-soft); color: var(--usn-crit-text); }
 .usn-fact.is-crit b { color: var(--usn-crit-text); }
 

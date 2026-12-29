@@ -27,6 +27,19 @@ const plain = (v) => {
 };
 const safe = (v) => String(v === undefined || v === null ? '' : v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/* two cards often want the same answer, and OPNsense draws each card twice when the dashboard opens:
+   what came in the last 3 seconds is used again (never the dashboard's own settings) */
+const once = (url, ask) => {
+    const on = window.UniSenseOnce = window.UniSenseOnce || new Map();
+    if (!on.has(url)) {
+        const p = ask();
+        const off = () => on.get(url) === p && on.delete(url);
+        on.set(url, p);
+        p.then(() => setTimeout(off, url.startsWith('/api/core/dashboard/') ? 0 : 3000), off);
+    }
+    return on.get(url);
+};
+
 export default class UnisenseShield extends BaseWidget {
     constructor(config) {
         super(config);
@@ -38,7 +51,10 @@ export default class UnisenseShield extends BaseWidget {
     }
 
     async ajaxCall(...args) {
-        return plain(await super.ajaxCall(...args));
+        if (args.length > 1 && window.UniSenseOnce) {
+            window.UniSenseOnce.clear();            // a change: nobody gets an answer from before it
+        }
+        return plain(await (args.length === 1 ? once(args[0], () => super.ajaxCall(...args)) : super.ajaxCall(...args)));
     }
 
     t(key, fallback) {

@@ -4,18 +4,23 @@
  *
  * Shared by the dashboard's Internet card and the Network Map's Internet strip.
  *
- *   UniSenseSpeed.poll(key, onRate)   reads /api/diagnostics/traffic/interface every
- *                                     second and reports the WAN's rates (bits/s); a counter
+ *   UniSenseSpeed.counters(age)       the interface counters, at most `age` ms old: one
+ *                                     request for everything on the page that wants them
+ *   UniSenseSpeed.glide(el, bits)     a number that glides to its new value
+ *   UniSenseSpeed.poll(key, onRate, graph)   reads /api/diagnostics/traffic/interface every
+ *                                     second (every 3 s while the graph is out of sight)
+ *                                     and reports the WAN's rates (bits/s); a counter
  *                                     that went down (PPPoE reconnected) is skipped
  *   new UniSenseSpeed.Graph(canvas)   a smooth, scrolling download/upload graph drawn
  *                                     on a canvas: monotone curves (no overshoot below
- *                                     zero), an eased scale, a hover read-out; it stops
- *                                     drawing in a hidden tab or off screen, and only
- *                                     redraws on new data with reduced motion
+ *                                     zero), an eased scale, a hover read-out; it draws
+ *                                     when the picture has moved by half a pixel, stops
+ *                                     in a hidden tab or off screen, and only redraws on
+ *                                     new data with reduced motion
  */
 (function () {
     'use strict';
-    var API = 2;                     /* bump when the interface changes: a page with an older copy loads this one */
+    var API = 3;                     /* bump when the interface changes: a page with an older copy loads this one */
     if (window.UniSenseSpeed && window.UniSenseSpeed.v >= API) {
         return;
     }
@@ -58,14 +63,35 @@
         return s + ' s';
     }
 
+    /* ---------------------------------------------------------- counters
+     * The interface counters, asked for once however many graphs and tables on the page want
+     * them: an answer younger than `age` (ms) is used again, and one on its way is shared. */
+    var last = { at: 0, d: null, ask: null };
+
+    function counters(age) {
+        if (last.d && Date.now() - last.at < age) {
+            return Promise.resolve(last.d);
+        }
+        if (!last.ask) {
+            last.ask = fetch('/api/diagnostics/traffic/interface', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .catch(function () { return null; })
+                .then(function (d) {
+                    last = { at: Date.now(), d: d && d.interfaces ? d : null, ask: null };
+                    return last.d;
+                });
+        }
+        return last.ask;
+    }
+
     /* ------------------------------------------------------------ poller */
-    function poll(key, onRate, every) {
+    function poll(key, onRate, graph) {
         var prev = null, timer = null, stopped = false, inflight = false;
-        every = every || 1000;
         var tick = function () {
             if (stopped) {
                 return;
             }
+            var every = graph && !graph.visible ? 3000 : 1000;      // scrolled out of sight: the history goes on, with fewer questions
             timer = setTimeout(tick, every);
             if (document.hidden || inflight) {
                 return;
@@ -75,9 +101,7 @@
                 return;
             }
             inflight = true;
-            fetch('/api/diagnostics/traffic/interface', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
-                .then(function (r) { return r.ok ? r.json() : null; })
-                .catch(function () { return null; })
+            counters(every * 0.8)
                 .then(function (d) {
                     inflight = false;
                     var row = d && d.interfaces && d.interfaces[k];
@@ -179,10 +203,11 @@
         this.raf = 0;
         this.colors = null;
         var self = this;
-        this._frame = function (ts) {
+        this.timer = 0;
+        this._frame = function () {
             self.raf = 0;
-            self.draw(ts);
-            self.loop();
+            self.draw();
+            self.loop(true);
         };
         this._vis = function () {
             self.loop();
@@ -201,6 +226,7 @@
             if (reduceMotion()) {
                 self.draw();
             }
+            self.loop();
         });
         canvas.addEventListener('pointerleave', function () {
             self.hover = null;
@@ -210,6 +236,7 @@
             if (reduceMotion()) {
                 self.draw();
             }
+            self.loop();
         });
         this.loop();
     }
@@ -225,22 +252,53 @@
             top = Math.max(top, p.rx, p.tx);
         });
         this.target = this.o.max || niceMax(top * 1.15);
-        if (reduceMotion() || !this.raf) {
+        if (reduceMotion() || !(this.raf || this.timer)) {
             if (reduceMotion()) {
                 this.max = this.target;
             }
             this.draw();
         }
-        this.loop();
+        this.loop(!this.easing());
     };
 
-    Graph.prototype.loop = function () {
+    /* the scale is still moving to its new top, or the graph to its width */
+    Graph.prototype.easing = function () {
+        return Math.abs(this.target - this.max) > this.target * 0.004 || (this.win && Math.abs(this.want - this.win) > this.win * 0.02 + 400);
+    };
+
+    /* how long until the picture has moved by half a pixel of the screen: a minute across 300 px
+       moves 5 px a second, so drawing it 60 times a second paints the same picture six times */
+    Graph.prototype.pause = function () {
+        if (this.easing()) {
+            return 0;
+        }
+        var px = this.c.clientWidth * (window.devicePixelRatio || 1);
+        return px ? Math.min(250, (this.win || this.window) / px / 2) : 250;
+    };
+
+    /* easy: the next picture can wait until it differs; without it, it is drawn at once */
+    Graph.prototype.loop = function (easy) {
+        var self = this;
         var run = !document.hidden && this.visible && !reduceMotion() && this.c.isConnected;
-        if (run && !this.raf) {
-            this.raf = requestAnimationFrame(this._frame);
-        } else if (!run && this.raf) {
+        if (!run) {
             cancelAnimationFrame(this.raf);
-            this.raf = 0;
+            clearTimeout(this.timer);
+            this.raf = this.timer = 0;
+            return;
+        }
+        if (this.raf || (easy && this.timer)) {
+            return;
+        }
+        clearTimeout(this.timer);
+        this.timer = 0;
+        var wait = easy ? this.pause() - 8 : 0;         // a frame comes up to 16 ms after it is asked for
+        if (wait > 8) {
+            this.timer = setTimeout(function () {
+                self.timer = 0;
+                self.raf = requestAnimationFrame(self._frame);
+            }, wait);
+        } else {
+            this.raf = requestAnimationFrame(this._frame);
         }
     };
 
@@ -281,8 +339,12 @@
         var ctx = c.getContext('2d');
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, w, h);
-        /* the scale eases to its new top */
-        this.max += (this.target - this.max) * (reduceMotion() ? 1 : 0.08);
+        /* the scale eases to its new top, by the time that passed and not by the number of pictures */
+        var clock = performance.now();
+        var past = Math.min(1, (clock - (this.drawnAt || clock)) / 1000), dt = past;
+        dt = dt > 0.04 ? 0.016 : dt;                    // the first picture after a pause: a glide begins, no jump
+        this.drawnAt = clock;
+        this.max += (this.target - this.max) * (reduceMotion() ? 1 : 1 - Math.exp(-5 * dt));
         var col = this.palette();
         var top = this.o.labels === false ? 3 : 16, bottom = h - 2, plotH = bottom - top;
         var max = this.max || 1;
@@ -306,7 +368,8 @@
         /* a fresh graph fills the width with what it has, then widens to its full window */
         var have = this.pts.length ? now - this.pts[0].t - this.lag : 0;
         var want = Math.max(4000, Math.min(this.window, have));
-        this.win = this.win ? this.win + (want - this.win) * (reduceMotion() ? 1 : 0.05) : want;
+        this.want = want;
+        this.win = this.win ? this.win + (want - this.win) * (reduceMotion() ? 1 : 1 - Math.exp(-3 * past)) : want;
         var win = this.win, lag = this.lag;
         var xs = function (t) {
             return w - (now - lag - t) / win * w;
@@ -448,10 +511,9 @@
     };
 
     Graph.prototype.destroy = function () {
-        if (this.raf) {
-            cancelAnimationFrame(this.raf);
-        }
-        this.raf = 0;
+        cancelAnimationFrame(this.raf);
+        clearTimeout(this.timer);
+        this.raf = this.timer = 0;
         document.removeEventListener('visibilitychange', this._vis);
         if (this.io) {
             this.io.disconnect();
@@ -480,8 +542,33 @@
         excellent: 'Excellent', good: 'Good', unstable: 'Unstable', down: 'Down'
     };
 
+    /* a speed that glides to its new value: some 12 steps, and the page is touched only when the text differs */
+    function glide(el, to) {
+        var from = el.__usgAt || 0, t0 = performance.now();
+        var put = function (v) {
+            var s = fmtBits(v);
+            el.__usgAt = v;
+            if (el.textContent !== s) {
+                el.textContent = s;
+            }
+        };
+        clearTimeout(el.__usgTimer);
+        if (reduceMotion() || document.hidden) {
+            put(to);
+            return;
+        }
+        var step = function () {
+            var u = Math.min(1, (performance.now() - t0) / 700);
+            put(from + (to - from) * (1 - Math.pow(1 - u, 3)));
+            if (u < 1) {
+                el.__usgTimer = setTimeout(step, 60);
+            }
+        };
+        step();
+    }
+
     window.UniSenseSpeed = {
-        v: API,
+        v: API, counters: counters, glide: glide,
         poll: poll, Graph: Graph, fmtBits: fmtBits, fmtBytes: fmtBytes, fmtDur: fmtDur, GRADES: GRADES
     };
 }());
