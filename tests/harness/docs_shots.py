@@ -77,6 +77,11 @@ def main():
         b = p.chromium.launch(executable_path=a.chrome)
         shot(b, 'dashboard-dark', 'dashboard', 'dark', wait=4500)
         shot(b, 'dashboard-light', 'dashboard', 'light', wait=4500)
+        server.Handler.DASH_SAVED = {'options': {}, 'widgets': [
+            {'id': 'unisenseinternet', 'x': 0, 'y': 0, 'w': 12, 'widget': {'parts': ['system', 'internet', 'netmap', 'info', 'interfaces', 'gateways', 'services', 'firewall'], 'density': 'expanded', 'graph': 'spikes'}},
+            {'id': 'unisenseshield', 'x': 0, 'y': 3000, 'w': 12}]}
+        shot(b, 'dashboard-card-dark', 'dashboard', 'dark', size=(1680, 1640), wait=16000)
+        server.Handler.DASH_SAVED = None
         shot(b, 'grid-light', 'cron', 'light')
         shot(b, 'trafficmap-dark', 'trafficmap', 'dark', wait=6000)
         shot(b, 'trafficmap-light', 'trafficmap', 'light', size=(1440, 1400), wait=6000)

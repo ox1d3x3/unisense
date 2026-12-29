@@ -51,6 +51,30 @@ const once = (url, ask) => {
     return on.get(url);
 };
 
+/* OPNsense measures a card before its numbers are there. Whenever the content's height changes, it
+   measures again: no blank space, nothing cut off. A height you set by hand stays the most it takes. */
+const fit = (el) => {
+    let timer = null;
+    let was = 0;
+    const seen = new ResizeObserver(() => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            const item = el.closest('.grid-stack-item');
+            const grid = item && item.closest('.grid-stack') && item.closest('.grid-stack').gridstack;
+            if (!grid || !el.offsetHeight || Math.abs(el.offsetHeight - was) < 3 || item.matches('.ui-resizable-resizing, .ui-draggable-dragging')) {
+                return;
+            }
+            was = el.offsetHeight;
+            grid.resizeToContent(item);
+        }, 250);
+    });
+    seen.observe(el);
+    return () => {
+        clearTimeout(timer);
+        seen.disconnect();
+    };
+};
+
 export default class UnisenseInternet extends BaseWidget {
     static get ALL() {
         return ['internet', 'shield', 'system', 'netmap', 'info', 'interfaces', 'gateways', 'services', 'firewall'];
@@ -620,6 +644,7 @@ export default class UnisenseInternet extends BaseWidget {
 
     async onMarkupRendered() {
         this.bindFoot();
+        this.unfit = fit(document.getElementById(`usi-${this.id}`));
         let S;
         try {
             S = await this.loadLib();
@@ -1268,6 +1293,9 @@ export default class UnisenseInternet extends BaseWidget {
         });
         clearInterval(this.ifTimer);
         this.ifTimer = null;
+        if (this.unfit) {
+            this.unfit();
+        }
         super.onWidgetClose();
     }
 }

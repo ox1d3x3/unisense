@@ -39,6 +39,11 @@ or email.
 Plugin Changelog
 ================
 
+1.58.2
+
+* Dashboard: both UniSense cards show the same in about half the height, and
+  each card is as tall as what is in it
+
 1.58.1
 
 * Network Map: devices of any of your networks can be connected through an

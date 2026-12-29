@@ -2737,6 +2737,35 @@ def main():
         check(not errs, 'links across networks: no console errors: ' + '; '.join(errs)); ctx.close()
         _LB.clear(); _LB.update(keep[0]); _LY.clear(); _LY.update(keep[1])
 
+        # ---- more on one screen (1.58.2): his screen, every section, both cards as wide as the page
+        import server as _dash
+        ALLP = ['system', 'internet', 'shield', 'netmap', 'info', 'interfaces', 'gateways', 'services', 'firewall']
+        def dash(h, w=1932):
+            cap = {'h': h, 'sizeToContent': h} if h else {}
+            _dash.Handler.DASH_SAVED = {'options': {}, 'widgets': [
+                dict({'id': 'unisenseinternet', 'x': 0, 'y': 0, 'w': 12, 'widget': {'parts': ALLP, 'density': 'expanded', 'graph': 'spikes'}}, **cap),
+                dict({'id': 'unisenseshield', 'x': 0, 'y': 3000, 'w': 12}, **cap)]}
+            c = b.new_context(viewport={'width': w, 'height': 1200}); q = c.new_page(); e = []; watch(q, e)
+            q.goto(f'{base}/dashboard.html'); q.wait_for_selector('.usi .usi-hours .uch-col', timeout=20000)
+            q.wait_for_selector('.usi .usd-nm-top', timeout=15000); q.wait_for_selector('.uss-bars .uch-plot', timeout=15000); q.wait_for_timeout(1500)
+            r = q.evaluate("""() => ['.usi', '.uss-widget'].map(s => { const u = document.querySelector(s), x = u.closest('.grid-stack-item-content') || u.parentElement;
+                return { need: Math.round(u.offsetHeight), box: Math.round(u.closest('.grid-stack-item').offsetHeight), cut: x.scrollHeight - x.clientHeight,
+                         out: [...u.querySelectorAll('.usd-sec > *, .uss-body > *, .usd-tile, .usi-tile, .uss-cell')].filter(y => y.offsetWidth && y.getBoundingClientRect().right > u.getBoundingClientRect().right + 1).length +
+                              [...u.querySelectorAll('.usd-row, .usd-tile, .usd-kv')].filter(y => y.offsetWidth && y.scrollWidth > y.clientWidth + 1).length }; })""")
+            g = q.evaluate("[document.querySelector('.usi-graph').offsetHeight, document.querySelector('.usi-day').offsetHeight]")
+            c.close(); _dash.Handler.DASH_SAVED = None
+            return r, g, e
+        r, g, errs = dash(None)
+        check(r[0]['need'] <= 1240 and r[1]['need'] <= 300, f'wide: all nine sections and the Shield card in little height {r}')
+        check(all(x['cut'] <= 2 and x['box'] - x['need'] <= 80 and not x['out'] for x in r), f'... each card as tall as what is in it, nothing cut or outside {r}')
+        check(g[0] <= g[1] + 2, f'... the live graph as tall as the day beside it, and no taller {g}')
+        check(not errs, 'dense dashboard: no console errors: ' + '; '.join(errs))
+        r, g, errs = dash(700)
+        check(r[0]['box'] == 700 and r[1]['box'] - r[1]['need'] <= 80, f'a height set by hand is the most a card takes; with less in it, it gives the rest back {r}')
+        for w in (1280, 390):
+            r, g, errs = dash(None, w)
+            check(all(x['cut'] <= 2 and not x['out'] for x in r), f'at {w} px: nothing cut or outside {r}')
+
         # ---- the ping while the line is busy
         import server
         I = server.INTERNET

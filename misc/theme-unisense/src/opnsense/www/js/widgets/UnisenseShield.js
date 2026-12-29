@@ -40,6 +40,30 @@ const once = (url, ask) => {
     return on.get(url);
 };
 
+/* OPNsense measures a card before its numbers are there. Whenever the content's height changes, it
+   measures again: no blank space, nothing cut off. A height you set by hand stays the most it takes. */
+const fit = (el) => {
+    let timer = null;
+    let was = 0;
+    const seen = new ResizeObserver(() => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            const item = el.closest('.grid-stack-item');
+            const grid = item && item.closest('.grid-stack') && item.closest('.grid-stack').gridstack;
+            if (!grid || !el.offsetHeight || Math.abs(el.offsetHeight - was) < 3 || item.matches('.ui-resizable-resizing, .ui-draggable-dragging')) {
+                return;
+            }
+            was = el.offsetHeight;
+            grid.resizeToContent(item);
+        }, 250);
+    });
+    seen.observe(el);
+    return () => {
+        clearTimeout(timer);
+        seen.disconnect();
+    };
+};
+
 export default class UnisenseShield extends BaseWidget {
     constructor(config) {
         super(config);
@@ -65,6 +89,7 @@ export default class UnisenseShield extends BaseWidget {
         const T = (k, f) => this.t(k, f);
         return $(`
         <div class="widget-content uss-widget" id="uss-${this.id}">
+            <div class="uss-body">
             <a class="uss-state" href="/ui/unisense/shield">
                 <span class="uss-shield"><i class="fa fa-shield-halved" aria-hidden="true"></i></span>
                 <span class="uss-state-main"><b class="uss-state-text">…</b><small class="uss-state-sub"></small></span>
@@ -93,6 +118,7 @@ export default class UnisenseShield extends BaseWidget {
                 <a href="/ui/unisense/shield#profiles" class="uss-profiles"></a>
                 <a href="/ui/unisense/shield#settings" class="uss-lists"></a>
             </div>
+            </div>
         </div>`);
     }
 
@@ -102,6 +128,17 @@ export default class UnisenseShield extends BaseWidget {
         } catch (e) {
             return null;
         }
+    }
+
+    async onMarkupRendered() {
+        this.unfit = fit(document.getElementById(`uss-${this.id}`));
+    }
+
+    onWidgetClose() {
+        if (this.unfit) {
+            this.unfit();
+        }
+        super.onWidgetClose();
     }
 
     async onWidgetTick() {
