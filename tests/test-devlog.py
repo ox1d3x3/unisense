@@ -176,7 +176,7 @@ recs = [x for x in records() if x.get('src') == 'demo']
 kinds = [x.get('kind') for x in recs]
 t('start and end recorded once each', kinds.count('start') == 1 and kinds.count('end') == 1, kinds)
 end = [x for x in recs if x['kind'] == 'end'][0]
-t('end: duration, CPU, memory and the exit code', end['ms'] > 0 and 'cpu_ms' in end and end.get('max_rss_kb', 0) > 0 and
+t('end: duration, CPU, memory and the exit code', end['ms'] > 0 and 'cpu_ms' in end and end['load_ms'] >= 0 and end.get('max_rss_kb', 0) > 0 and
   end['code'] == 3, end)
 fns = [f['fn'] for f in end.get('functions') or []]
 t('end: time per function of the tool, sampled (its own functions only)', any(f.startswith('demo.py:busy:') for f in fns) and

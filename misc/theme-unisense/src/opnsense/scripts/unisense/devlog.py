@@ -632,6 +632,7 @@ def _finish():
         c0 = _ctx.get('cpu0')
         if c0:
             fields['cpu_ms'] = round((t.user - c0.user + t.system - c0.system) * 1000, 1)
+            fields['load_ms'] = round((c0.user + c0.system) * 1000, 1)     # CPU before the clock started: Python and the tool's libraries
         import resource
         fields['max_rss_kb'] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     except Exception:  # noqa: BLE001
@@ -1504,7 +1505,7 @@ summary.txt    a digest: problems first, then timings
 Passwords, API keys, tokens, notification topics and e-mail addresses were
 masked when the events were recorded.%s
 
-Event kinds: start/end (a tool run, with ms, cpu_ms, max_rss_kb, code and the
+Event kinds: start/end (a tool run, with ms, cpu_ms, load_ms (starting Python), max_rss_kb, code and the
 time spent in its functions), say (a tool's own warning line), exec (a command
 it ran), net/net-error (a web request), mail/mail-error, span, error, crash
 (with its traceback), client (the browser: error, rejection, console, api, page).

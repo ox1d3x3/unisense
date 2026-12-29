@@ -39,6 +39,12 @@ or email.
 Plugin Changelog
 ================
 
+1.58.3
+
+* Dashboard: the UniSense Dashboard card is a bit bigger again, with its
+  System and Internet boxes arranged as before 1.58.2
+* Traffic Map and Shield: a globe for the three countries without a flag
+
 1.58.2
 
 * Dashboard: both UniSense cards show the same in about half the height, and

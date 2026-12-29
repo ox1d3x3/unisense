@@ -78,6 +78,9 @@
         if (!/^[A-Z]{2}$/.test(cc || '')) {
             return '<span class="utm-flag utm-flag-none ' + (cls || '') + '"><i class="fa fa-question"></i></span>';
         }
+        if (/^(AQ|BQ|EH)$/.test(cc)) {       // the flag set has none for these three
+            return '<span class="utm-flag utm-flag-none ' + (cls || '') + '"><i class="fa fa-globe"></i></span>';
+        }
         return '<img class="utm-flag ' + (cls || '') + '" alt="" loading="lazy" src="' + FLAG_DIR + cc + '.svg">';
     }
 

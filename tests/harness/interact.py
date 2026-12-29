@@ -2752,19 +2752,26 @@ def main():
                 return { need: Math.round(u.offsetHeight), box: Math.round(u.closest('.grid-stack-item').offsetHeight), cut: x.scrollHeight - x.clientHeight,
                          out: [...u.querySelectorAll('.usd-sec > *, .uss-body > *, .usd-tile, .usi-tile, .uss-cell')].filter(y => y.offsetWidth && y.getBoundingClientRect().right > u.getBoundingClientRect().right + 1).length +
                               [...u.querySelectorAll('.usd-row, .usd-tile, .usd-kv')].filter(y => y.offsetWidth && y.scrollWidth > y.clientWidth + 1).length }; })""")
-            g = q.evaluate("[document.querySelector('.usi-graph').offsetHeight, document.querySelector('.usi-day').offsetHeight]")
+            g = q.evaluate("""(() => { const at = s => document.querySelector('.usi ' + s).getBoundingClientRect(), c = at('.usd-cpu'), m = at('[data-usd=mem]'), d = at('[data-usd=disk]'), t = at('[data-usd=sensors-tile]');
+                return { graph: at('.usi-graph').height, boxes: c.right <= m.left && Math.abs(m.left - d.left) < 2 && m.bottom < d.top && t.left > d.right && c.bottom >= d.bottom,
+                         down: ['.usi-hero', '.usi-live', '.usi-graph', '.usi-tiles', '.usi-day'].every((s, i, l) => !i || at(s).top >= at(l[i - 1]).bottom - 1) }; })()""")
             c.close(); _dash.Handler.DASH_SAVED = None
             return r, g, e
         r, g, errs = dash(None)
-        check(r[0]['need'] <= 1240 and r[1]['need'] <= 300, f'wide: all nine sections and the Shield card in little height {r}')
+        check(r[0]['need'] <= 1650 and r[1]['need'] <= 300, f'wide: all nine sections and the Shield card in little height {r}')
         check(all(x['cut'] <= 2 and x['box'] - x['need'] <= 80 and not x['out'] for x in r), f'... each card as tall as what is in it, nothing cut or outside {r}')
-        check(g[0] <= g[1] + 2, f'... the live graph as tall as the day beside it, and no taller {g}')
+        check(g['boxes'] and g['down'] and g['graph'] <= 110, f'... the processor large, memory above disk, temperatures; the Internet section from top to bottom {g}')
         check(not errs, 'dense dashboard: no console errors: ' + '; '.join(errs))
         r, g, errs = dash(700)
         check(r[0]['box'] == 700 and r[1]['box'] - r[1]['need'] <= 80, f'a height set by hand is the most a card takes; with less in it, it gives the rest back {r}')
         for w in (1280, 390):
             r, g, errs = dash(None, w)
             check(all(x['cut'] <= 2 and not x['out'] for x in r), f'at {w} px: nothing cut or outside {r}')
+
+        # ---- every country has a flag file, or the globe
+        shipped = {f.stem for f in (Path(__file__).resolve().parents[2] / 'misc/theme-unisense/src/opnsense/www/css/unisense/flags').glob('*.svg')}
+        geo = (Path(__file__).resolve().parents[2] / 'misc/theme-unisense/src/opnsense/www/js/unisense/trafficmap.js').read_text()
+        check('(AQ|BQ|EH)' in geo and not shipped & {'AQ', 'BQ', 'EH'} and {'AU', 'BD', 'US', 'XK', 'EU'} <= shipped, f'flags: {len(shipped)} files, a globe for the three without one')
 
         # ---- the ping while the line is busy
         import server
