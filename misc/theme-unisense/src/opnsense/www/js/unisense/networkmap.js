@@ -1594,8 +1594,8 @@
         var k = iconKey(d);
         var blocked = !!S.blocked[d.mac];
         var netName = '';
-        if (S.netOnCard) {
-            var ifc = S.interfaces.filter(function (i) { return i.id === d.ifid; })[0];
+        if (S.netOnCard || (S.away && S.away[d.mac])) {
+            var ifc = netOf(d);
             netName = ifc ? ifc.name : t('upstream', 'Other');
         }
         var meta = [netName, d.ips[0] || '', d.vendor || ''].filter(Boolean).map(esc).join(' · ');
@@ -1646,12 +1646,27 @@
         return handParent(mac) || autoParent(mac);
     }
 
-    /* what its wire starts at on the map: Wi-Fi on a VLAN connects through an access point of another
-       network, but stays in its own network's group */
+    function netOf(d) {
+        return S.interfaces.filter(function (i) { return i.id === d.ifid; })[0] || null;
+    }
+
+    /* can one be connected through the other? A switch or access point managed in one VLAN carries
+       others too, so any of your networks will do; only what is on the Internet side stays apart */
+    function linkable(a, b) {
+        var out = function (d) { var n = netOf(d); return !!(n && n.uplink); };
+        return a.ifid === b.ifid || !(out(a) || out(b));
+    }
+
+    /* what its wire starts at on the map. What you set by hand is drawn as you said, across networks
+       too; what only an access point tells about a device on another VLAN leaves it in its own
+       network's group */
     function drawnUnder(mac) {
         var p = parentOf(mac);
         var a = S.devices[mac], b = p && S.devices[p];
-        return p && !(a && b && a.ifid !== b.ifid) ? p : '';
+        if (!p || !a || !b || a.ifid === b.ifid) {
+            return p;
+        }
+        return S.labels[mac] && S.labels[mac].parent && linkable(a, b) ? p : '';
     }
 
     /* the devices under mac, all the way down (from the saved links, whatever is shown) */
@@ -1796,13 +1811,14 @@
         });
     }
 
-    /* the devices of one network (in order) -> their tree; S.kids gets who hangs off whom */
+    /* the devices to show, of all networks (in order) -> their trees; S.kids gets who hangs off whom,
+       S.away the ones drawn in another network's group (their card says which network is theirs) */
     function deviceNodes(list) {
         var shown = {};
         list.forEach(function (d) { shown[d.mac] = true; });
         var up = {};
         list.forEach(function (d) {
-            var p = parentOf(d.mac);
+            var p = drawnUnder(d.mac);
             up[d.mac] = p && shown[p] ? p : '';     // its parent is hidden (search, filter): from the network
         });
         list.forEach(function (d) {                   // a loop of links: cut it here
@@ -1822,13 +1838,17 @@
                 (S.kids[up[d.mac]] = S.kids[up[d.mac]] || []).push(d.mac);
             }
         });
-        var node = function (d) {
+        var node = function (d, top) {
+            top = top || d;
+            if (d.ifid !== top.ifid) {
+                S.away[d.mac] = true;
+            }
             return {
                 id: 'dev:' + d.mac, kind: 'dev', d: d, up: up[d.mac], link: linkType(d.mac, up[d.mac]),
-                kids: (S.kids[d.mac] || []).map(function (m) { return node(S.devices[m]); })
+                kids: (S.kids[d.mac] || []).map(function (m) { return node(S.devices[m], top); })
             };
         };
-        return list.filter(function (d) { return !up[d.mac]; }).map(node);
+        return list.filter(function (d) { return !up[d.mac]; }).map(function (d) { return node(d); });
     }
 
     /* a device's wire carries its own traffic and everything connected through it */
@@ -1859,7 +1879,8 @@
 
     function buildTree() {
         S.kids = {};
-        var macs = Object.keys(S.devices).filter(function (m) { return matches(S.devices[m]); });
+        S.away = {};
+        var trees = deviceNodes(sortDevices(Object.keys(S.devices).map(function (m) { return S.devices[m]; }).filter(matches)));
         var lanSet = {};
         S.interfaces.forEach(function (i) {
             if (!i.uplink) {
@@ -1871,15 +1892,13 @@
             return !i.uplink && (S.filter === 'all' || S.filter === 'blocked' || i.id === S.filter);
         }).map(function (n) {
             var all = Object.keys(S.devices).filter(function (m) { return S.devices[m].ifid === n.id; });
-            var list = sortDevices(macs.filter(function (m) { return S.devices[m].ifid === n.id; }).map(function (m) { return S.devices[m]; }));
             return { id: 'net:' + n.id, net: n, online: all.filter(function (m) { return S.devices[m].online; }).length,
-                total: all.length, kids: deviceNodes(list) };
+                total: all.length, kids: trees.filter(function (k) { return k.d.ifid === n.id; }) };
         }).filter(function (g) { return g.kids.length; });
         /* devices on an uplink (e.g. the ISP router) or on no known network */
-        var unassigned = macs.filter(function (m) { return !lanSet[S.devices[m].ifid]; });
+        var unassigned = trees.filter(function (k) { return !lanSet[k.d.ifid]; });
         if (unassigned.length && (S.filter === 'all' || S.filter === 'blocked')) {
-            groups.push({ id: 'other', net: null, online: unassigned.length, total: unassigned.length,
-                kids: deviceNodes(sortDevices(unassigned.map(function (m) { return S.devices[m]; }))) });
+            groups.push({ id: 'other', net: null, online: unassigned.length, total: unassigned.length, kids: unassigned });
         }
         /* one list instead of groups: every device on its own, its network on its card */
         S.netOnCard = !S.group && groups.length > 1;
@@ -4274,27 +4293,33 @@
         var mac = d.mac;
         var below = descendants(mac);
         var above = ancestors(mac);
-        var same = Object.keys(S.devices).filter(function (m) {
-            return m !== mac && S.devices[m].ifid === d.ifid;
+        var any = Object.keys(S.devices).filter(function (m) {
+            return m !== mac && linkable(d, S.devices[m]);
         });
+        var far = function (m) { return S.devices[m].ifid === d.ifid ? 0 : 1; };       // this network's first
+        var netName = function (o) {
+            var n = far(o.mac) ? netOf(o) : null;
+            return n || far(o.mac) ? ' · ' + esc(n ? n.name : o.ifname || t('upstream', 'Other')) : '';
+        };
         var infra = function (m) {
             return ['ap', 'switch', 'router'].indexOf(iconKey(S.devices[m])) !== -1 ? 0 : 1;
         };
         var byName = function (a, b) {
-            return infra(a) - infra(b) || label(S.devices[a]).localeCompare(label(S.devices[b]));
+            return infra(a) - infra(b) || far(a) - far(b) || label(S.devices[a]).localeCompare(label(S.devices[b]));
         };
-        var cur = handParent(mac);
         var own = autoParent(mac);
+        /* an access point of another network that you picked yourself: drawn there, so it says so */
+        var cur = handParent(mac) || (own && S.devices[own] && far(own) && S.labels[mac] && S.labels[mac].parent ? own : '');
         var opts = '<option value="">' + esc(own && S.devices[own] ? t('viaAuto', 'Automatic') + ' (' + label(S.devices[own]) + ')' :
             t('viaNetwork', 'Directly to') + ' ' + (net ? net.name : t('network', 'the network'))) + '</option>' +
-            same.filter(function (m) { return !below[m]; }).sort(byName).map(function (m) {
+            any.filter(function (m) { return !below[m]; }).sort(byName).map(function (m) {
                 var o = S.devices[m];
                 return '<option value="' + esc(m) + '"' + (m === cur ? ' selected' : '') + '>' + esc(label(o)) +
-                    (o.ips[0] ? ' · ' + esc(o.ips[0]) : '') + '</option>';
+                    (o.ips[0] ? ' · ' + esc(o.ips[0]) : '') + netName(o) + '</option>';
             }).join('');
-        var kids = same.filter(function (m) { return !above[m]; }).sort(function (a, b) {
+        var kids = any.filter(function (m) { return !above[m]; }).sort(function (a, b) {
             var ka = parentOf(a) === mac ? 0 : 1, kb = parentOf(b) === mac ? 0 : 1;
-            return ka - kb || label(S.devices[a]).localeCompare(label(S.devices[b]));
+            return ka - kb || far(a) - far(b) || label(S.devices[a]).localeCompare(label(S.devices[b]));
         });
         var nKids = kids.filter(function (m) { return parentOf(m) === mac; }).length;
         var open = nKids || infra(mac) === 0;
@@ -4311,7 +4336,7 @@
                     var auto = autoParent(m) && handParent(m) === '';      // its access point tells: nothing to set here
                     return '<label class="usn-through-opt' + (auto ? ' is-auto' : '') + '"><input type="checkbox" value="' + esc(m) + '"' + (p === mac ? ' checked' : '') + (auto ? ' disabled' : '') + '>' +
                         '<i class="fa ' + ICONS[iconKey(o)] + '" aria-hidden="true"></i><span><b>' + esc(label(o)) + '</b><small>' +
-                        esc(o.ips[0] || m) + elsewhere + (auto && p === mac ? ' · ' + esc(t('byWifi', 'on its Wi-Fi')) : '') + '</small></span></label>';
+                        esc(o.ips[0] || m) + netName(o) + elsewhere + (auto && p === mac ? ' · ' + esc(t('byWifi', 'on its Wi-Fi')) : '') + '</small></span></label>';
                 }).join('') + '</div></details>' : '');
     }
 

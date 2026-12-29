@@ -24,7 +24,7 @@
                 </icon>
                 <!-- what it is connected through (an access point, a switch...): drawn as its parent -->
                 <parent type="MacAddressField">
-                    <ValidationMessage>Choose a device from this network.</ValidationMessage>
+                    <ValidationMessage>Choose a device from the map.</ValidationMessage>
                 </parent>
                 <!-- how its wire is drawn: empty = guessed (Wi-Fi under an access point, cable under a switch) -->
                 <link type="TextField">

@@ -480,7 +480,7 @@ def validate_label(dev, own_uuid):
     if not ICON_RE.match(str(dev.get('icon', ''))):
         errs['device.icon'] = 'Unknown icon.'
     if dev.get('parent') and not re.match(r'^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$', str(dev['parent'])):
-        errs['device.parent'] = 'Choose a device from this network.'
+        errs['device.parent'] = 'Choose a device from the map.'
     if not re.match(r'^(|[a-z][a-z0-9_]{0,14}[0-9])$', str(dev.get('port', ''))):
         errs['device.port'] = "Choose one of the firewall's ports."
     if str(dev.get('color', '')) not in ('', 'blue', 'purple', 'teal', 'amber', 'pink', 'green', 'red', 'slate'):

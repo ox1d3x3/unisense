@@ -39,6 +39,11 @@ or email.
 Plugin Changelog
 ================
 
+1.58.1
+
+* Network Map: devices of any of your networks can be connected through an
+  access point or switch that is managed in another VLAN, and are drawn there
+
 1.58.0
 
 * Ping with a quiet line and with a busy one: click Latency on the Network Map

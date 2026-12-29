@@ -29,7 +29,7 @@ def check(cond, msg, detail=None):
 
 
 def watch(page, errs):
-    page.on('console', lambda m: errs.append(f'console.{m.type}: {m.text}') if m.type == 'error' else None)
+    page.on('console', lambda m: errs.append(f"console.{m.type}: {m.text} {(m.location or {}).get('url', '')}") if m.type == 'error' else None)
     page.on('pageerror', lambda e: errs.append(f'pageerror: {e}'))
 
 
@@ -257,7 +257,7 @@ def main():
         check(not pg.is_visible('.us-appearance-menu'), 'Escape closes the menu')
         pg.click('.us-appearance-btn'); pg.click('[data-us-mode="auto"]'); pg.wait_for_timeout(200)
         check(pg.evaluate("localStorage.getItem('unisense.mode')") is None, 'auto mode clears the stored preference')
-        pg.click('[data-us-accent="#006fff"]'); pg.mouse.click(700, 500)
+        pg.click('[data-us-accent="#006fff"]'); pg.locator('.page-content-head h1').first.click()       # not a fixed point: a card's link may be there
         check(not pg.is_visible('.us-appearance-menu'), 'outside click closes the menu')
         check(pg.evaluate("localStorage.getItem('unisense.accent')") is None, 'default accent clears the stored preference')
         check(not errs, 'no console errors: ' + '; '.join(errs))
@@ -913,8 +913,8 @@ def main():
         check('ps5' in pg.inner_text('[data-mac="7c:2e:0d:de:ad:01"]'), 'reset restores the detected name')
         # connected via + link type
         opts = pg.eval_on_selector_all('#usn-via option', 'o => o.map(x => x.textContent)')
-        check(opts[0].startswith('Directly to LAN') and opts[1].startswith('u6-lite') and not any('shelly' in o for o in opts),
-              f'Connected via: the network, then access points first, only this network {opts[:3]}')
+        check(opts[0].startswith('Directly to LAN') and opts[1].startswith('u6-lite') and any('shelly' in o and o.endswith(' · IOT') for o in opts) and opts[1].count('·') == 1,
+              f'Connected via: the network, then access points first; one of another network says which {opts}')
         pg.select_option('#usn-via', 'b4:fb:e4:12:34:56'); pg.click('.usn-seg-opt:has(input[value="cable"])')
         pg.click('[data-usn-act="save"]'); pg.wait_for_timeout(800)
         check(pg.get_attribute('[data-mac="7c:2e:0d:de:ad:01"]', 'data-usn-up') == 'b4:fb:e4:12:34:56',
@@ -1274,7 +1274,7 @@ def main():
         check('GL-MT6000' in txt and 'UniWRT 2.1.0' in txt and '14 d 6 h' in txt and '41% busy' in txt and '38%' in txt, 'the access point\'s own panel: networks, model, firmware, uptime, memory')
         pg.click('[data-usn-tab="settings"]'); pg.wait_for_timeout(200)
         auto = pg.evaluate("() => [...document.querySelectorAll('.usn-through-opt.is-auto input')].map(i => i.checked && i.disabled)")
-        check(auto and all(auto) and len(auto) == 4, f'"Connected through this": the ones it told about are ticked and fixed {auto}')
+        check(auto and all(auto) and len(auto) == 5, f'"Connected through this": the ones it told about, on a VLAN too, are ticked and fixed {auto}')
         pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
         # by hand: through a switch stays; "via that access point" follows the device when it moves to another
         other = '22222222-2222-3333-4444-555555555555'
@@ -2690,6 +2690,52 @@ def main():
             ctx = b.new_context(viewport={'width': w, 'height': 900}); pg = ctx.new_page()
             pg.goto(f'{base}/activity.html'); pg.wait_for_selector('.uac-lane', timeout=15000); pg.wait_for_timeout(400)
             check(pg.evaluate('document.documentElement.scrollWidth') <= w, f'Activity: nothing runs off the screen at {w}px'); ctx.close()
+
+        # ---- an access point and a switch in the management network, their devices on VLANs (issue 1)
+        from server import Handler as _H, demo_aps, LABELS as _LB, LAYOUT as _LY
+        SW, AP, IOT, CAM = 'f0:2f:74:44:55:66', 'b4:fb:e4:12:34:56', '24:62:ab:00:00:01', 'ec:71:db:00:00:02'
+        keep = {k: dict(v) for k, v in _LB.items()}, dict(_LY)
+        _LB.clear(); _LY.clear()
+        blank = {'name': '', 'icon': '', 'parent': '', 'link': '', 'port': '', 'color': ''}
+        _LB['s'] = dict(blank, mac=SW, icon='switch'); _LB['a'] = dict(blank, mac=AP, icon='ap', parent=SW)
+        ctx = b.new_context(viewport={'width': 1440, 'height': 1000}); pg = ctx.new_page(); errs = []; watch(pg, errs)
+        up = lambda m: pg.get_attribute(f'.usn-tile[data-mac="{m}"]', 'data-usn-up')
+        card = lambda m: pg.inner_text(f'.usn-tile[data-mac="{m}"]')
+        def settings(m):
+            pg.locator(f'.usn-tile[data-mac="{m}"]').dispatch_event('click'); pg.wait_for_selector('.usn-panel.is-open'); pg.wait_for_timeout(350)
+            pg.click('[data-usn-tab="settings"]'); pg.wait_for_timeout(200)
+        pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(800)
+        settings(AP)
+        row = pg.locator(f'.usn-through-opt:has(input[value="{IOT}"])')
+        check(row.count() == 1 and ' · IOT' in row.inner_text(), f'an access point offers the devices of other networks, with the network {row.all_inner_texts()}')
+        check(' · LAN' not in pg.inner_text('.usn-through'), '... and only for those')
+        pg.locator(f'.usn-through-opt input[value="{IOT}"]').check(); pg.click('[data-usn-act="save"]'); pg.wait_for_timeout(1200)
+        check([up(AP), up(IOT)] == [SW, AP] and 'IOT' in card(IOT), f'firewall, switch, access point, device on a VLAN: drawn in a row, its network on its card {[up(AP), up(IOT)]}')
+        check(pg.locator(f'[data-usn-wire="dev:{IOT}"]').count() == 1 and pg.locator('.usn-tile').count() == len(set(pg.eval_on_selector_all('.usn-tile', 'e => e.map(x => x.dataset.mac)'))), 'once, with one wire')
+        check(up(CAM) == '' and 'IOT' not in card(CAM), 'the rest of that network stays in its group')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
+        settings(CAM); pg.select_option('#usn-via', SW); pg.click('[data-usn-act="save"]'); pg.wait_for_timeout(1200)
+        check(up(CAM) == SW, 'from the device itself: through the switch of another network')
+        pg.reload(); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(800)
+        check([up(IOT), up(CAM)] == [AP, SW], 'both are still there after a reload')
+        settings(SW)
+        opts = pg.eval_on_selector_all('#usn-via option', 'o => o.map(x => x.value)')
+        check(not {AP, IOT, CAM} & set(opts), 'still no loops, across networks too')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
+        pg.click('.usn-switch:has([data-usn="group"])'); pg.wait_for_timeout(500)
+        check([up(IOT), up(CAM)] == [AP, SW], 'the same without groups'); pg.click('.usn-switch:has([data-usn="group"])'); pg.wait_for_timeout(300)
+        pg.click('button[data-filter="opt1"]'); pg.wait_for_timeout(500)
+        check([up(IOT), up(CAM)] == ['', ''], 'only that network shown: its devices, straight from it'); pg.click('button[data-filter="all"]'); pg.wait_for_timeout(300)
+        # an access point that tells by itself: left in its group, unless you pick the access point
+        aps = dict(_H.APS); demo_aps()
+        _LB.clear(); _LB['a'] = dict(blank, mac=AP, icon='ap')
+        pg.reload(); pg.wait_for_selector('.usn-sig', timeout=15000); pg.wait_for_timeout(800)
+        check(up(IOT) == '', 'told by the access point: it stays in its own network\'s group')
+        settings(IOT); pg.select_option('#usn-via', AP); pg.click('[data-usn-act="save"]'); pg.wait_for_timeout(1200)
+        check(up(IOT) == AP and pg.input_value('#usn-via') == AP, 'picked by hand: drawn under it, and the next Save keeps that')
+        _H.APS.clear(); _H.APS.update(aps)
+        check(not errs, 'links across networks: no console errors: ' + '; '.join(errs)); ctx.close()
+        _LB.clear(); _LB.update(keep[0]); _LY.clear(); _LY.update(keep[1])
 
         # ---- the ping while the line is busy
         import server
