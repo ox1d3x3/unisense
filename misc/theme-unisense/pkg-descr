@@ -39,6 +39,11 @@ or email.
 Plugin Changelog
 ================
 
+1.58.4
+
+* Dashboard and Shield cards redesigned on one grid of equal boxes, in two
+  columns on a 4K screen; new Jitter box; long texts wrap
+
 1.58.3
 
 * Dashboard: the UniSense Dashboard card is a bit bigger again, with its

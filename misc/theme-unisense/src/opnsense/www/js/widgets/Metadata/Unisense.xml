@@ -99,6 +99,9 @@
             <data>Data, 24 h</data>
             <peak>Peak</peak>
             <latency>Latency</latency>
+            <live90>Last 90 seconds</live90>
+            <jitter>Jitter</jitter>
+            <jitterSub>how much the ping varies now</jitterSub>
             <pingBusy>%s ms while the line is busy</pingBusy>
             <loss>Packet loss</loss>
             <outages>Outages, 24 h</outages>

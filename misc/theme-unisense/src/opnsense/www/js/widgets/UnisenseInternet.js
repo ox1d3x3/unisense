@@ -471,9 +471,9 @@ export default class UnisenseInternet extends BaseWidget {
             `<a href="/ui/unisense/networkmap"><b>${online === null ? '–' : this.esc(online)}</b><small>${this.esc(T('online', 'devices online'))}</small></a>` +
             (fresh === null ? '' : `<a href="/ui/unisense/shield" class="${fresh ? 'is-warn' : ''}"><b>${this.esc(fresh)}</b><small>${this.esc(T('newDevices', 'new devices'))}</small></a>`) +
             `</div>` +
-            (top.length ? `<small class="usd-nm-h">${this.esc(T('top24', 'Most data, 24 h'))}</small><div class="usd-list usd-nm-top" role="list">` +
+            (top.length ? '<div class="usd-list usd-nm-top" role="list">' +
                 top.map((x) => `<a class="usd-row" role="listitem" href="/ui/unisense/networkmap" title="${this.esc(x.mac)}">` +
-                    `<span class="usd-name"><b>${this.esc(label[x.mac] || host[x.mac] || x.ip || x.mac)}</b><small>${this.esc(x.ip || x.mac)}</small></span>` +
+                    `<small class="usd-nm-h">${this.esc(T('top24', 'Most data, 24 h'))}</small><span class="usd-name"><b>${this.esc(label[x.mac] || host[x.mac] || x.ip || x.mac)}</b><small>${this.esc(x.ip || x.mac)}</small></span>` +
                     `<span class="usd-nm-bar"><i style="width:${Math.max(3, Math.round(100 * (x.d + x.u) / most))}%"></i></span>` +
                     `<span class="usd-num"><b>↓ ${this.esc(fmt(x.d))}</b><small>↑ ${this.esc(fmt(x.u))}</small></span></a>`).join('') + '</div>' : ''));
     }
@@ -504,6 +504,8 @@ export default class UnisenseInternet extends BaseWidget {
           <div class="usd-tidy" data-usd="tidy-ask" hidden></div>
           <div class="usd-secs" data-usd="secs">
           <section class="usd-sec" data-usd-sec="internet">
+            <div class="usd-head"><span><i class="fa fa-globe" aria-hidden="true"></i>${T('secInternetShort', 'Internet')}</span></div>
+            <div class="usi-box">
             <a class="usi-hero" href="/ui/routing/configuration" data-usi="hero">
                 <span class="usi-orb"><i class="fa fa-globe" aria-hidden="true"></i></span>
                 <span class="usi-hero-main"><b class="usi-grade">…</b><small class="usi-hero-sub"></small></span>
@@ -514,12 +516,13 @@ export default class UnisenseInternet extends BaseWidget {
                 <div class="usi-rate is-dl"><small><i class="fa fa-arrow-down" aria-hidden="true"></i> ${T('down', 'Download')}</small><b data-usi="rx">–</b></div>
                 <div class="usi-rate is-ul"><small><i class="fa fa-arrow-up" aria-hidden="true"></i> ${T('up', 'Upload')}</small><b data-usi="tx">–</b></div>
             </div>
-            <div class="usi-graph"><canvas aria-label="${T('graph', 'Live Internet speed, the last 90 seconds')}" role="img"></canvas><span class="usi-tip" hidden></span></div>
+            <div class="usi-graph"><small>${T('live90', 'Last 90 seconds')}</small><canvas aria-label="${T('graph', 'Live Internet speed, the last 90 seconds')}" role="img"></canvas><span class="usi-tip" hidden></span></div>
             <div class="usi-tiles">
                 <a class="usi-tile" href="/ui/diagnostics/systemhealth" data-usi="data"><small>${T('data', 'Data, 24 h')}</small><b>–</b><span></span></a>
                 <a class="usi-tile" href="/ui/diagnostics/systemhealth" data-usi="alltime"><small>${T('allTime', 'All time')}</small><b>–</b><span></span></a>
                 <a class="usi-tile" href="/ui/diagnostics/systemhealth" data-usi="peak"><small>${T('peak', 'Peak')}</small><b>–</b><span></span></a>
                 <a class="usi-tile" href="/ui/unisense/networkmap#ping" data-usi="latency"><small>${T('latency', 'Latency')}</small><b>–</b><span></span></a>
+                <a class="usi-tile" href="/ui/routing/configuration" data-usi="jitter"><small>${T('jitter', 'Jitter')}</small><b>–</b><span></span></a>
                 <a class="usi-tile" href="/ui/routing/configuration" data-usi="loss"><small>${T('loss', 'Packet loss')}</small><b>–</b><span></span></a>
                 <a class="usi-tile" href="/ui/diagnostics/systemhealth" data-usi="outages"><small>${T('outages', 'Outages, 24 h')}</small><b>–</b><span></span></a>
                 <a class="usi-tile" href="/ui/core/dashboard" data-usi="uptime"><small>${T('uptime', 'Uptime')}</small><b>–</b><span></span></a>
@@ -527,6 +530,7 @@ export default class UnisenseInternet extends BaseWidget {
             <div class="usi-day">
                 <div class="usi-day-head"><small>${T('day', 'Last 24 hours')}</small><span class="uch-legend"><span class="is-1"><i></i>${T('down', 'Download')}</span><span class="is-2"><i></i>${T('up', 'Upload')}</span><span class="is-warn"><i></i>${T('unstable', 'Unstable')}</span><span class="is-bad"><i></i>${T('downKey', 'Down')}</span></span></div>
                 <div class="usi-hours"></div>
+            </div>
             </div>
           </section>
           <section class="usd-sec" data-usd-sec="shield">
@@ -596,8 +600,8 @@ export default class UnisenseInternet extends BaseWidget {
             <div class="usd-svcs" data-usd="svcs"></div>
           </section>
           <section class="usd-sec" data-usd-sec="firewall">
+            <div class="usd-head"><span><i class="fa fa-fire-flame-curved" aria-hidden="true"></i>${T('firewall', 'Firewall')}</span></div>
             <div class="usi-fw">
-                <span class="usi-fw-title"><i class="fa fa-fire-flame-curved" aria-hidden="true"></i>${T('firewall', 'Firewall')}</span>
                 <div class="usi-fw-row">
                     <a href="/ui/diagnostics/firewall/states" data-usi="states"><b>–</b><small>${T('states', 'connections')}</small><i class="usi-meter"><i></i></i></a>
                     <a href="/ui/diagnostics/firewall/pf_top" data-usi="newps"><b>–</b><small>${T('newps', 'new / s')}</small></a>
@@ -1228,6 +1232,8 @@ export default class UnisenseInternet extends BaseWidget {
         } else {
             set('latency', '–', wan.monitored === false ? T('turnOnMonitor', 'turn on gateway monitoring') : T('avg24', 'average, 24 h'));
         }
+        const jit = h.jitter !== null && h.jitter !== undefined;
+        set('jitter', jit ? `± ${h.jitter} ms` : '–', jit ? T('jitterSub', 'how much the ping varies now') : '');
         const lossMin = day.loss_minutes || 0;
         set('loss', lossMin ? `${day.loss_avg}%` : T('clean', 'None'), lossMin ? `${lossMin} ${T('minWithLoss', 'min with loss')} · ${T('max', 'max')} ${day.loss_max}%` : T('noLoss', 'no packets lost'),
             lossMin ? 'is-warn' : 'is-good');

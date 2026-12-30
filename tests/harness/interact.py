@@ -2752,21 +2752,30 @@ def main():
                 return { need: Math.round(u.offsetHeight), box: Math.round(u.closest('.grid-stack-item').offsetHeight), cut: x.scrollHeight - x.clientHeight,
                          out: [...u.querySelectorAll('.usd-sec > *, .uss-body > *, .usd-tile, .usi-tile, .uss-cell')].filter(y => y.offsetWidth && y.getBoundingClientRect().right > u.getBoundingClientRect().right + 1).length +
                               [...u.querySelectorAll('.usd-row, .usd-tile, .usd-kv')].filter(y => y.offsetWidth && y.scrollWidth > y.clientWidth + 1).length }; })""")
-            g = q.evaluate("""(() => { const at = s => document.querySelector('.usi ' + s).getBoundingClientRect(), c = at('.usd-cpu'), m = at('[data-usd=mem]'), d = at('[data-usd=disk]'), t = at('[data-usd=sensors-tile]');
-                return { graph: at('.usi-graph').height, boxes: c.right <= m.left && Math.abs(m.left - d.left) < 2 && m.bottom < d.top && t.left > d.right && c.bottom >= d.bottom,
-                         down: ['.usi-hero', '.usi-live', '.usi-graph', '.usi-tiles', '.usi-day'].every((s, i, l) => !i || at(s).top >= at(l[i - 1]).bottom - 1) }; })()""")
+            g = q.evaluate("""() => { const at = s => { const r = document.querySelector(s).getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; };
+                const row = l => l.map(at), W = document.querySelector('.usi').clientWidth;
+                const boxes = [...document.querySelectorAll('.usi .usi-hero, .usi .usi-live, .usi .usi-tile, .usi .usd-tile, .usi .usd-kv, .usi .usd-row, .usi .usd-svc, .usi .usi-lately, .uss-state, .uss-todo-item, .uss-cell')].filter(x => x.offsetWidth);
+                return { labels: [...document.querySelectorAll('.usi-day, .uss-week')].every(x => [...x.querySelectorAll('.uch')].every(y => y.getBoundingClientRect().bottom <= x.getBoundingClientRect().bottom)), sys: row(['.usd-cpu', '.usd-tile:has([data-usd=mem])', '.usd-tile:has([data-usd=disk])', '[data-usd=sensors-tile]']), live: row(['.usi-hero', '.usi-live', '.usi-graph']),
+                         widest: Math.max(...boxes.map(x => x.getBoundingClientRect().width)) / W, cols: new Set([...document.querySelectorAll('.usi .usd-sec')].filter(x => x.offsetWidth).map(x => Math.round(x.getBoundingClientRect().left))).size,
+                         lost: [...document.querySelectorAll('.usi-tile > *, .usd-kv > *, .usi-hero-sub, .usi-grade, .uss-cell > *, .usd-gw .usd-name > *, .usi-rate b')].filter(x => x.offsetWidth && x.scrollWidth > x.clientWidth + 1).map(x => x.textContent) }; }""")
             c.close(); _dash.Handler.DASH_SAVED = None
             return r, g, e
         r, g, errs = dash(None)
         check(r[0]['need'] <= 1650 and r[1]['need'] <= 300, f'wide: all nine sections and the Shield card in little height {r}')
         check(all(x['cut'] <= 2 and x['box'] - x['need'] <= 80 and not x['out'] for x in r), f'... each card as tall as what is in it, nothing cut or outside {r}')
-        check(g['boxes'] and g['down'] and g['graph'] <= 110, f'... the processor large, memory above disk, temperatures; the Internet section from top to bottom {g}')
+        same = lambda l, *k: all(x[i] == l[0][i] for x in l for i in k)
+        check(same(g['sys'], 'y', 'h') and max(x['w'] for x in g['sys']) - min(x['w'] for x in g['sys']) <= 1 and g['sys'][0]['h'] <= 150, f"... the system's four boxes are one size {g['sys']}")
+        check(same(g['live'], 'y', 'h') and g['widest'] <= .27 and g['cols'] == 1 and not g['lost'], f"... how the Internet is stands in a box beside the speeds, no box runs across the card, no word lost {g}")
         check(not errs, 'dense dashboard: no console errors: ' + '; '.join(errs))
         r, g, errs = dash(700)
         check(r[0]['box'] == 700 and r[1]['box'] - r[1]['need'] <= 80, f'a height set by hand is the most a card takes; with less in it, it gives the rest back {r}')
         for w in (1280, 390):
             r, g, errs = dash(None, w)
-            check(all(x['cut'] <= 2 and not x['out'] for x in r), f'at {w} px: nothing cut or outside {r}')
+            check(all(x['cut'] <= 2 and not x['out'] for x in r) and not g['lost'], f'at {w} px: nothing cut or outside {r} {g["lost"]}')
+        r, g, errs = dash(None, 3840)
+        check(g['cols'] == 2 and g['widest'] <= .27 and r[0]['need'] <= 900 and r[1]['need'] <= 220 and all(x['cut'] <= 2 and not x['out'] for x in r) and not g['lost'],
+              f'a 4K screen: the sections in two columns, the same boxes, nothing stretched {r} {g}')
+        check(g['labels'], '... and the charts stay inside their boxes')
 
         # ---- every country has a flag file, or the globe
         shipped = {f.stem for f in (Path(__file__).resolve().parents[2] / 'misc/theme-unisense/src/opnsense/www/css/unisense/flags').glob('*.svg')}

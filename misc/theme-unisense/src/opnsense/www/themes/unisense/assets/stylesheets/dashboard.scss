@@ -800,12 +800,6 @@ div {
   > span { min-width: 0; font-weight: 600; }
   > small { flex: none; color: var(--us-text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 }
-@container (max-width: 480px) {
-  .usi-lately { flex-wrap: wrap; gap: 0 10px; }
-  .usi-lately > span { flex: 1 1 calc(100% - 40px); }
-  .usi-lately > small { margin-left: 26px; }
-}
-
 .usi-live { position: relative; display: flex; gap: 22px; align-items: flex-end; padding: 0 2px; }
 .usi-rate { display: flex; flex-direction: column; gap: 1px; }
 .usi-rate small { color: var(--us-text-3); font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
@@ -857,8 +851,6 @@ div {
 .usi-fw-row small { overflow: hidden; color: var(--us-text-3); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .usi-meter { display: block; height: 4px; margin-top: 3px; overflow: hidden; border-radius: 2px; background: var(--us-surface-3); }
 .usi-meter > i { display: block; height: 100%; border-radius: 2px; background: var(--us-accent); transition: width .6s ease; }
-.usi-fw-title { display: inline-flex; align-items: center; gap: 6px; color: var(--us-text-2); font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
-.usi-fw-title .fa { color: var(--us-warn); }
 .usi-note { padding: 8px 10px; border-radius: 8px; background: var(--us-info-soft); color: var(--us-info-text); font-size: 12px; }
 @media (prefers-reduced-motion: reduce) {
   .usi-orb::before, .usi-orb::after { animation: none !important; }
@@ -875,12 +867,6 @@ div {
 .usd-chip[hidden] { display: none; }
 a.usd-chip:hover { color: var(--us-accent); }
 .usd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-/* with room for it: the processor's graph large, memory above disk, no half-empty tiles */
-@container (min-width: 700px) {
-  .usd-grid { grid-template-columns: 2fr 1fr 1fr; grid-auto-flow: column; grid-template-rows: auto auto; }
-  .usd-grid > .usd-cpu, .usd-grid > [data-usd="sensors-tile"] { grid-row: 1 / 3; }
-  .usd-grid > .usd-tile:not(.usd-cpu, [data-usd="sensors-tile"]) { justify-content: center; }
-}
 .usd-tile {
   display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 10px 12px; border-radius: 12px; background: var(--us-surface-2);
   transition: background-color .15s ease, transform .15s ease;
@@ -1089,101 +1075,155 @@ a.usd-kv:hover, a.usd-kv:focus-visible { background: var(--us-surface-3); }
   .usd-sh-main { padding: 5px 8px; }
 }
 
-/* ---------------------------------------------------------------- 1.58.2: more on one screen
-   Tighter everywhere, and a wide card puts things beside each other instead of below. */
-.uss-widget { container-type: inline-size; display: block; padding: 0 12px 10px; }
-.uss-body { display: flex; flex-direction: column; gap: 8px; }
-.usi { gap: 6px; padding: 0 12px 10px; }
-.usd-secs { gap: 10px; }
-.usd-secs > .usd-sec + .usd-sec { padding-top: 10px; }
-.usd-sec, .usd-shield, .usd-netmap { gap: 8px; }
-.usd-foot { margin: -2px 0 -6px; }
-.uss-state, .usi-hero { gap: 10px; padding: 7px 10px; border-radius: 10px; }
-.uss-shield { width: 32px; height: 32px; border-radius: 9px; font-size: 15px; &::after { inset: -3px; border-radius: 12px; } }
-.usi-orb { width: 32px; height: 32px; font-size: 15px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--usi-c) 22%, transparent); }
-.uss-state-main, .usi-hero-main { line-height: 1.25; }
-.uss-state-main b, .usi-grade { font-size: 14px; }
-.uss-grid, .usi-tiles, .usd-grid, .usd-info, .usd-sh-nums { gap: 6px; }
-.uss-cell, .usi-tile, .usd-tile, .usd-kv, .usd-sh-nums > a { gap: 0; padding: 6px 10px; border-radius: 9px; line-height: 1.35; }
-.uss-cell small, .usd-kv small, .usi-tile small { font-size: 10.5px; }
-.uss-cell b { font-size: 18px; }
-.uss-cell.is-off b { font-size: 15px; }
-.usi-tile b { font-size: 16px; }
-.uss-cell span, .usi-tile span { font-size: 11.5px; }
-.uss-week { gap: 0; padding: 6px 10px; border-radius: 9px; }
-.uss-bars { --uch-h: 56px; }
-.uss-foot { font-size: 11.5px; }
-.uss-clear { font-size: 12.5px; }
-.usi-live { gap: 20px; }
-.usi-rate b { font-size: 21px; }
-.usi-graph { height: 84px; margin: 0; }
+/* ---------------------------------------------------------------- 1.58.4: one kind of box, one grid
+   Everything on both cards is the same box: caption, value, detail. Boxes stand on a grid of eight
+   columns: a number is one wide (two on a smaller card), what has more to say two, a chart the rest.
+   Nothing is a bar across the card. From 2400 px (a 4K screen) the sections stand in two columns. */
+@mixin box { gap: 1px; min-width: 0; padding: 9px 12px; border-radius: 10px; line-height: 1.4; }
+@mixin caption { overflow: hidden; color: var(--us-text-3); font-size: 10.5px; font-weight: 700; letter-spacing: .05em; line-height: 1.5; text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; }
+@mixin value { overflow: hidden; color: var(--us-heading); font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+@mixin detail { overflow: hidden; color: var(--us-text-2); font-size: 11.5px; line-height: 1.45; text-transform: none; white-space: normal; }
+
+.usi { gap: 8px; padding: 0 14px 14px; --usg-bg: var(--us-surface-2); }
+.uss-widget { container-type: inline-size; display: block; padding: 0 14px 12px; }
+.usd-foot { margin: 0 0 -8px; }
+.usd-secs { gap: 14px; }
+.usd-secs > .usd-sec + .usd-sec { padding-top: 0; border-top: 0; }
+.usd-sec { gap: 7px; }
+.usd-head { min-height: 22px; }
+
+/* the grid */
+.usi-box, .usd-grid, .usd-info, .usi-fw-row, .usd-shield:has(.usd-sh-nums), .usd-netmap:has(.usd-sh-nums), .usd-list.usd-ifs, .usd-list.usd-gws, .usd-svcs, .uss-body {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; grid-auto-flow: row dense; gap: 8px; }
+.usi-tiles, .uss-grid, .usd-shield .usd-sh-nums, .usd-netmap .usd-sh-nums, .usd-list.usd-nm-top { display: contents; }
+.usd-none { grid-column: 1 / -1; }
+.usi-hero, .usi-live, .usi-graph, .usi-day, .usi-lately, .usd-cpu, [data-usd="sensors-tile"], .usd-if, .usd-gw, .usd-nm-top > .usd-row, .usd-sh-main, .usd-sh-hours,
+.usd-kv:has([data-usd="config"]), .uss-state, .uss-week, .uss-foot, .usd-netmap .usd-sh-nums > a:only-child { grid-column: span 2; }
+
+/* the boxes */
+.usi-hero, .usi-live, .usi-graph, .usi-day, .usi-lately, .usi-tile, .usd-tile, .usd-kv, .usi-fw-row a, .usd-sh-nums > a, .usd-sh-main, .usd-sh-hours, .usd-row, .usd-svc,
+.uss-state, .uss-cell, .uss-week, .uss-todo-item { @include box; }
+.usi-live, .usi-graph, .usi-day, .usi-fw-row a, .usd-sh-hours { background: var(--us-surface-2); }
+.usi-tile, .uss-cell, .usd-kv, .usi-fw-row a, .usd-sh-nums > a { display: flex; flex-direction: column; justify-content: flex-start; }
+.usi-tile, .uss-cell, .usd-kv { > small { @include caption; } > span { @include detail; } }
+.usi-tile > b, .uss-cell > b, .uss-cell.is-off > b, .usi-fw-row a b, .usd-sh-nums > a b { @include value; }
+.usd-kv > b { font-size: 14px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
+.usi-fw-row a, .usd-sh-nums > a { > small { order: -1; @include caption; } }
+.usi-meter { margin-top: 5px; }
+.usi-fw { display: block; padding: 0; background: none; }
+
+/* health: the state in colour, what is behind it below */
+.usi-hero { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: center; gap: 1px 12px; }
+.usi-hero-main { display: contents; }
+.usi-orb { grid-row: 1 / 3; align-self: center; width: 38px; height: 38px; margin: 2px; font-size: 17px; }
+.usi-grade { align-self: end; }
+.usi-hero-sub { grid-column: 2 / -1; grid-row: 2; }
+.usi-hero-since { grid-column: 3; grid-row: 1; align-self: center; padding: 1px 8px; }
+.uss-state { gap: 12px; }
+.usi-grade, .uss-state-main b { font-size: 17px; line-height: 1.3; }
+.usi-hero-sub, .uss-state-main small { font-size: 11.5px; line-height: 1.45; white-space: normal; }
+.usi-lately { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: center; gap: 0 10px; margin: 0;
+  > small { grid-column: 2; grid-row: 2; margin: 0; font-size: 11.5px; }
+  > .fa:last-child { grid-column: 3; grid-row: 1 / 3; align-self: center; } }
+
+/* live */
+.usi-live { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 8px; }
+.usi-rate { min-width: 0; small { @include caption; } b { overflow: hidden; font-size: 21px; text-overflow: ellipsis; white-space: nowrap; } }
+.usi-graph { height: 104px; margin: 0; > small { @include caption; position: relative; z-index: 1; } canvas { position: absolute; inset: 6px 8px 6px 10px; width: calc(100% - 18px); height: calc(100% - 12px); } }
 .usi-day { gap: 0; }
-.usi-hours { --uch-h: 76px; min-height: 40px; }
-.usi-hours .uch, .uss-bars .uch, .usd-sh-hours .uch { margin-top: 10px; margin-bottom: 0; row-gap: 5px; }
-.usd-tile { gap: 2px; > b { font-size: 18px; } > b small { font-size: 12px; } }
-.usd-bar { height: 6px; margin: 4px 0 2px; }
-.usd-sensors { gap: 1px 16px; }
-.usd-sensor { line-height: 1.4; }
-.usd-list, .usd-nm-top { gap: 4px; }
-.usd-row { gap: 1px 12px; padding: 4px 10px; line-height: 1.35; }
-.usd-sh-main { padding: 5px 10px; }
-.usd-ring, .usd-ring svg { width: 34px; height: 34px; }
-.usd-sh-hours { --uch-h: 44px; }
-.usd-kv small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.usd-svc { padding: 2px 9px; }
-.usi-lately { margin: 0; padding: 5px 10px; }
-.uss-todo-item { padding: 5px 10px; }
-.usd-uni:has(.usd-uni-btn:not([hidden])) { padding-right: 116px; }
-.usd-uni-btn { position: absolute; top: 50%; right: 8px; margin: 0; transform: translateY(-50%); }
-.usi-fw { gap: 4px; padding: 6px 10px; border-radius: 9px; }
-.usi-fw-row a { gap: 0; padding: 3px 8px; }
+.usi-hours { --uch-h: 74px; min-height: 0; }
+.uss-bars { --uch-h: 44px; }
+.usd-sh-hours { --uch-h: 34px; }
+.usi-hours .uch, .uss-bars .uch, .usd-sh-hours .uch { margin-top: 8px; margin-bottom: 0; row-gap: 5px; }
 
-@container (min-width: 700px) {
-  .usd-list.usd-gws { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); }
-  .usd-list.usd-nm-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
-  .usi-fw { flex-direction: row; align-items: center; gap: 16px; }
-  .usi-fw-row { flex: 1 1 auto; }
+/* system: four boxes of one size */
+.usd-tile { gap: 2px; > b { @include value; } > b small { font-size: 12px; } > span { @include detail; } }
+.usd-grid > .usd-tile, .usd-grid > .usd-cpu, .usd-grid > [data-usd="sensors-tile"] { grid-row: auto; justify-content: flex-start; }
+.usd-spark { flex: 1 1 26px; height: 26px; min-height: 26px; }
+.usd-bar { height: 6px; margin: 6px 0 4px; }
+.usd-sensors { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 18px; margin: 0; }
+.usd-sensor { line-height: 1.5; }
+
+/* interfaces, gateways, who used most */
+.usd-row { align-content: start; gap: 1px 10px; }
+.usd-if, .usd-gw { > .usd-dot { grid-column: 1; grid-row: 1; } }
+.usd-if { grid-template-columns: 10px minmax(0, 1fr) auto;
+  .usd-name { grid-column: 2; grid-row: 1; } .usd-speed { grid-column: 3; grid-row: 1; justify-self: end; font-size: 11.5px; }
+  .usd-addr { grid-column: 2; grid-row: 2; } .usd-err { grid-column: 3; grid-row: 2; justify-self: end; }
+  .usd-rates { grid-column: 2 / -1; grid-row: 3; } }
+.usd-gw { grid-template-columns: 10px auto minmax(0, 1fr) auto;
+  .usd-name { grid-column: 2 / 4; grid-row: 1; } .usd-state { display: block; grid-column: 4; grid-row: 1; }
+  .usd-num { grid-row: 2; flex-direction: row; align-items: baseline; gap: 5px; } .usd-num:nth-of-type(2) { grid-column: 2; } .usd-num:nth-of-type(3) { grid-column: 3 / -1; } }
+.usd-name, .usd-addr { small { font-size: 11px; } }
+.usd-if .usd-name, .usd-if .usd-addr, .usd-gw .usd-name { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 0 7px; b { flex: none; max-width: 100%; } small { max-width: 100%; } }
+.usd-nm-top > .usd-row { grid-template-columns: minmax(0, 1fr) auto; gap: 1px 12px;
+  .usd-nm-h { grid-column: 1 / -1; @include caption; }
+  .usd-name b { font-size: 14px; } .usd-nm-bar { grid-column: 1 / -1; grid-row: 3; margin-top: 4px; } .usd-num { text-align: right; } }
+
+/* services: the same small boxes, in line */
+.usd-svcs { gap: 6px 8px; }
+.usd-svc { display: flex; align-items: baseline; gap: 7px; padding: 6px 10px; font-size: 12px; white-space: normal; .usd-dot { transform: translateY(-1px); } }
+
+/* shield */
+.usd-sh-main { display: flex; gap: 12px; }
+.usd-uni:has(.usd-uni-btn:not([hidden])) { padding-right: 12px; }
+.usd-uni-btn { align-self: flex-start; margin: 3px 0 0; padding: 2px 9px; }
+.uss-shield { width: 38px; height: 38px; border-radius: 10px; font-size: 17px; }
+.uss-go { align-self: center; }
+.uss-week { justify-content: center; gap: 0; small { @include caption; } }
+.uss-todo { display: contents; }
+.uss-todo-item { gap: 10px; font-size: 12.5px; }
+.uss-todo-item, .uss-clear { grid-column: 1 / -1; }
+.uss-clear, .uss-foot { font-size: 12px; }
+.uss-foot { align-items: center; align-content: center; }
+
+@container (max-width: 639.9px) {
+  .usd-kv { padding: 8px 10px; > b { font-size: 13px; } }
 }
 
-@container (min-width: 900px) {
-  /* the score, its numbers and the day in one row */
-  .usd-shield:has(.usd-sh-nums) { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.2fr); align-items: center; gap: 8px 14px; }
-  .usd-netmap:has(.usd-nm-top) { display: grid; grid-template-columns: minmax(200px, auto) minmax(0, 1fr); align-items: center; gap: 4px 14px;
-    .usd-nm-h { display: none; }
-    .usd-nm-top { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .usd-row { grid-template-columns: minmax(0, 1.6fr) minmax(16px, 1fr) auto; } }
-  .usd-ifs { display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); }
-  /* the Shield card: its state over the numbers, the week beside them */
-  .uss-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
-  .uss-state, .uss-todo, .uss-foot { grid-column: 1 / -1; }
-  .uss-todo { flex-direction: row; }
-  .uss-todo-item { flex: 1 1 0; min-width: 0; }
-  .uss-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container (min-width: 640px) {
+  .usi-box, .usd-grid, .usd-info, .usi-fw-row, .usd-shield:has(.usd-sh-nums), .usd-netmap:has(.usd-sh-nums), .usd-list.usd-ifs, .usd-list.usd-gws, .usd-svcs, .uss-body {
+    grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .usi-tile, .usd-tile, .usd-kv, .usi-fw-row a, .usd-sh-nums > a, .uss-cell, .usd-svc { grid-column: span 2; }
+  .usi-graph { height: auto; min-height: 92px; }
+  .usi-graph, .usi-box:has(.usi-lately[hidden]) .usi-day, .usd-sh-main, .usd-sh-hours, .uss-state, .uss-week, .usd-kv:has([data-usd="config"]), .uss-foot { grid-column: span 4; }
+  .usi-day { grid-column: span 6; }
+  .usi-box:has(.usi-lately[hidden]) .usi-day { grid-column: 1 / -1; }
+  .usi-hero-since { grid-column: 2 / -1; grid-row: 3; justify-self: start; margin-top: 2px; }
+  .usi-orb { grid-row: 1 / 4; }
+  .usi-rate b { font-size: 17px; }
+  .uss-todo-item, .uss-clear { order: 1; }                                        /* what needs you: a row of its own under the numbers */
+  .uss-foot { order: 2; }
+  .usi-lately { order: 1; }                                                      /* beside the day, not above the speeds */
+  .usi.is-compact .usi-lately { order: 0; }
+  .usi.is-compact .usi-box:has(.usi-lately:not([hidden])) .usi-graph { grid-column: span 2; order: -1; }
+  .usi.is-compact :is(.usi-hero, .usi-live) { order: -1; }
+  .uss-todo-item, .uss-clear { grid-column: span 4; }
+  .uss-foot { grid-column: 5 / -1; justify-content: flex-end; }
+  .usd-netmap .usd-sh-nums > a:only-child { grid-column: span 2; }
 }
 
-/* ---------------------------------------------------------------- 1.58.3: he asked for the UniSense
-   Dashboard card a bit bigger again, its boxes where they were: the processor large, memory above
-   disk, temperatures; the Internet section from top to bottom. The Shield card stays as in 1.58.2. */
-.usi { gap: 8px; padding: 0 14px 14px; }
-.usd-secs { gap: 12px; }
-.usd-secs > .usd-sec + .usd-sec { padding-top: 12px; }
-.usd-sec { gap: 10px; }
-.usi-hero { gap: 12px; padding: 10px 12px; border-radius: 12px; }
-.usi-orb { width: 38px; height: 38px; font-size: 17px; }
-.usi-grade { font-size: 16px; }
-.usi-tiles, .usd-grid, .usd-info, .usd-sh-nums { gap: 8px; }
-.usi-tile, .usd-tile, .usd-kv, .usd-sh-nums > a { gap: 1px; padding: 8px 12px; border-radius: 10px; line-height: 1.4; }
-.usi-tile b { font-size: 18px; }
-.usd-tile { gap: 3px; > b { font-size: 21px; } > b small { font-size: 13px; } }
-.usd-bar { height: 7px; margin: 5px 0 3px; }
-.usd-sensors { gap: 4px; }
-.usi-rate b { font-size: 24px; }
-.usi-graph { height: 104px; }
-.usi-hours { --uch-h: 96px; }
-.usd-row { padding: 6px 12px; }
-.usd-svc { padding: 3px 10px; }
-.usi-fw { padding: 8px 12px; }
-.usi-lately { padding: 7px 12px; }
+/* a full-width card of a 1080p or 1440p screen, or half a 4K one */
+@mixin wide {
+  .usi-tile, .usd-kv, .usd-sh-nums > a, .uss-cell, .usd-svc { grid-column: span 1; }
+  .usd-sh-main, .usd-sh-hours, .uss-state, .uss-week, .usd-kv:has([data-usd="config"]), .usd-netmap .usd-sh-nums > a:only-child { grid-column: span 2; }
+  .usd-shield .usd-sh-hours { grid-column: span 3; }
+  .uss-todo-item { grid-column: span 2; }
+  .uss-foot { grid-column: 7 / -1; }
+  .usi-hero-since { grid-column: 3; grid-row: 1; justify-self: end; margin-top: 0; }
+  .usi-orb { grid-row: 1 / 3; }
+  .usi-rate b { font-size: 21px; }
+}
+@container (min-width: 1300px) and (max-width: 2399.9px) { @include wide; }
+@container (min-width: 2700px) { @include wide; }
+
+@container (min-width: 2400px) {
+  .usd-secs { display: block; columns: 2; column-gap: 24px; }
+  .usd-secs > .usd-sec:not([hidden]) { display: inline-flex; width: 100%; margin-bottom: 14px; break-inside: avoid; vertical-align: top; }   /* inline: one piece, or Chrome lays its grids out too tall */
+  .uss-cell { grid-column: span 1; }
+  .uss-state, .uss-week, .uss-todo-item { grid-column: span 2; }
+  .uss-foot { grid-column: 7 / -1; }
+}
 
 /* the small charts, the same file the pages link */
 @import "../../../../css/unisense/chart";
