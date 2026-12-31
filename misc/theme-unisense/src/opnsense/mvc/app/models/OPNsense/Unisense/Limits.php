@@ -138,6 +138,30 @@ class Limits extends BaseModel
         return ['changed' => $changed, 'errors' => []];
     }
 
+    /**
+     * What OPNsense finds wrong in its shaper. It looks up what a queue or a rule names in a list made before our own
+     * new pipes and queues were there, so that one question is answered here.
+     * @param TrafficShaper $shaper
+     * @return array of messages
+     */
+    public static function wrong($shaper)
+    {
+        $there = [];
+        foreach (['pipes' => 'pipe', 'queues' => 'queue'] as $box => $item) {
+            foreach ($shaper->$box->$item->iterateItems() as $uuid => $node) {
+                $there[$uuid] = true;
+            }
+        }
+        $errors = [];
+        foreach ($shaper->performValidation() as $msg) {
+            $names = preg_match('/^(queues\.queue\..+\.pipe|rules\.rule\..+\.target)$/D', $msg->getField()) ? $shaper->getNodeByReference($msg->getField()) : null;
+            if ($names === null || !isset($there[(string)$names])) {
+                $errors[] = $msg->getField() . ': ' . $msg->getMessage();
+            }
+        }
+        return $errors;
+    }
+
     private function pipes($names, &$errors)
     {
         $shaper = new TrafficShaper();
@@ -210,9 +234,7 @@ class Limits extends BaseModel
             $changed = true;
         }
         if ($changed) {
-            foreach ($shaper->performValidation() as $msg) {
-                $errors[] = $msg->getField() . ': ' . $msg->getMessage();
-            }
+            $errors = array_merge($errors, self::wrong($shaper));
             if (!count($errors)) {
                 $shaper->serializeToConfig(false, true);
             }

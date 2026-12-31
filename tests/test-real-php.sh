@@ -1651,6 +1651,8 @@ $written = function () {
 $own = (new \OPNsense\TrafficShaper\TrafficShaper());        // a pipe of the person's own
 $node = $own->pipes->pipe->Add();
 $node->setNodes(['number' => '10000', 'bandwidth' => '50', 'bandwidthMetric' => 'Mbit', 'description' => 'my own']);
+$q = $own->queues->queue->Add();
+$q->setNodes(['number' => '10000', 'pipe' => $node->getAttribute('uuid'), 'weight' => '100', 'description' => 'my own']);
 $own->serializeToConfig(false, true);
 \OPNsense\Core\Config::getInstance()->save();
 $say('post-only', $set([], 'GET')['error']);
@@ -1665,6 +1667,19 @@ echo $written();
 $say('change', [$set(['kind' => 'device', 'who' => 'aa:bb:cc:00:00:01', 'down' => 30, 'up' => 4])['ok'] ?? null, $rows()[0], $pipes()[1]]);
 $say('away', [$set(['kind' => 'device', 'who' => 'aa:bb:cc:00:00:01', 'down' => 0, 'up' => 0])['ok'] ?? null, $rows(), count($pipes()), $aliases()]);
 $say('slot', [$set(['kind' => 'device', 'who' => 'aa:bb:cc:00:00:07', 'down' => 9, 'up' => 9])['ok'] ?? null, $rows()[0][0]]);
+$queues = function () {
+    $s = new \OPNsense\TrafficShaper\TrafficShaper();
+    $of = [];
+    foreach ($s->pipes->pipe->iterateItems() as $uuid => $p) {
+        $of[$uuid] = (string)$p->number;
+    }
+    $out = [];
+    foreach ($s->queues->queue->iterateItems() as $q) {
+        $out[] = [(string)$q->number, $of[(string)$q->pipe] ?? 'none', (string)$q->description];
+    }
+    return $out;
+};
+$say('queues', $queues());
 PHP
 out="$("$PHP" "$S/lim.php" 2>&1 || true)"
 lm() { printf '%s\n' "$out" | grep -qxF "$1"; }
@@ -1678,13 +1693,134 @@ t "OPNsense writes exactly the rules that were tried on a real FreeBSD" 'grep "^
 t "none of them is commented out" '! printf "%s" "$out" | grep -qE "^# *(match|debug)|^#debug"' show
 t "another speed: the same pipes" 'printf "%s\n" "$out" | grep -qF "[1,\"device\",\"aa:bb:cc:00:00:01\",30,4],[\"10001\",\"30Mbit\",\"fq_codel\",\"UniSense: Sams TV b (download)\"]"' show
 t "taken away: its pipes and table go, the others stay" 'printf "%s\n" "$out" | grep -qF "[[2,\"wifi\",\"G\u00e4ste & Co\",50,0]],3,{\"unisense_limit_2\":\"external\",\"unisense_local\":\"network\"}"' show
+t "a queue in each pipe, and the rules name the queues: only there is FQ-CoDel at work" 'printf "%s\n" "$out" | grep "^queues " | grep -qF "[\"UniSense: aa bb cc 00 00 07 (download)\"]" || [ "$(printf "%s\n" "$out" | grep "^queues " | grep -o "UniSense: " | wc -l)" = 4 ] && ! printf "%s\n" "$out" | grep "^queues " | grep -q none && ! printf "%s" "$out" | grep -q dnpipe' show
 t "its place is used again" 'printf "%s\n" "$out" | grep -q "^slot .*,1\]$"' show
 t "no PHP warnings" '! printf "%s" "$out" | grep -qiE "warning|notice|deprecated|fatal"' show
 mkdir -p "$S/plug" && cp misc/theme-unisense/src/opnsense/scripts/unisense/plugin.inc "$S/plug/unisense.inc"
 
+echo "low-ping mode (real models, core's own templates)"
+cat > "$S/low.php" <<'PHP'
+<?php
+ini_set('display_errors', 'stderr');
+require_once('script/load_phalcon.php');
+use OPNsense\Core\Config;
+use OPNsense\TrafficShaper\TrafficShaper;
+use OPNsense\Unisense\Limits;
+use OPNsense\Unisense\LowPing;
+$say = function ($k, $v) { echo $k, ' ', json_encode($v), "\n"; };
+$c = new \OPNsense\Unisense\Api\LinetestController();
+$post = function ($what, $post, $method = 'POST') use ($c) {
+    $_SERVER['REQUEST_METHOD'] = $method;
+    $_POST = $post;
+    $c->request = new \OPNsense\Mvc\Request();
+    $c->response = new \OPNsense\Mvc\Response();
+    return $c->{$what . 'Action'}();
+};
+$have = function () {
+    $s = new TrafficShaper();
+    $n = [];
+    foreach (['pipes' => 'pipe', 'queues' => 'queue', 'rules' => 'rule'] as $box => $item) {
+        foreach ($s->$box->$item->iterateItems() as $x) {
+            $k = strpos((string)$x->description, LowPing::MARK) === 0 ? 'low' : (strpos((string)$x->description, 'UniSense: ') === 0 ? 'limits' : 'own');
+            $n[$k][$box] = ($n[$k][$box] ?? 0) + 1;
+        }
+    }
+    return $n;
+};
+$limit = function ($down) {
+    $m = new Limits();
+    $m->put('device', 'aa:bb:cc:00:00:09', $down, $down);
+    return $m->syncAndSave()['errors'];
+};
+foreach (['start', 'stop', 'set'] as $x) {
+    $say('get-' . $x, $post($x, [], 'GET')['error']);
+}
+$say('before', $have());
+$say('nonsense', [count((new LowPing())->put(true, 100, 5000, 'wan')), count((new LowPing())->put(true, 5000, 5000000, 'wan')), count((new LowPing())->put(true, 5000, 5000, 'no-such')), $have()]);
+$say('on', [(new LowPing())->put(true, 48000, 17000, 'wan'), $have()]);
+$say('then-limit', [$limit(7), $have()]);
+$say('again', [(new LowPing())->put(true, 40000, 3000, 'wan'), $have(), LowPing::others('wan'), LowPing::others('lan')]);
+$say('limit-gone', [$limit(0), $have()]);
+copy('/conf/config.xml', $argv[1]);
+$s = new TrafficShaper();
+$own = $s->rules->rule->Add();
+$own->setNodes(['interface' => 'wan', 'sequence' => '9', 'target' => array_key_first(iterator_to_array($s->pipes->pipe->iterateItems())), 'description' => 'my own rule']);
+$s->serializeToConfig(false, true);
+Config::getInstance()->save();
+$say('others', [LowPing::others('wan'), LowPing::others('lan')]);
+$m = new LowPing();
+$say('off', [$m->put(false, 0, 0, ''), $have(), (string)$m->on, (string)$m->down, LowPing::there()]);
+$s = new TrafficShaper();
+foreach (iterator_to_array($s->rules->rule->iterateItems()) as $uuid => $x) {
+    $s->rules->rule->del($uuid);
+}
+$s->serializeToConfig(false, true);
+Config::getInstance()->save();
+$say('on-at-the-end', [(new LowPing())->put(true, 48000, 17000, 'wan'), $have()]);
+// limits as 1.51 to 1.58 made them: without queues
+$cnf = Config::getInstance()->object();
+foreach ($cnf->OPNsense->unisense->limits->limits->limit as $n) {
+    $n->queue_down = '';
+    $n->queue_up = '';
+}
+$q = $cnf->OPNsense->TrafficShaper->queues;
+for ($i = count($q->queue) - 1; $i >= 0; $i--) {
+    if (strpos((string)$q->queue[$i]->description, 'UniSense: ') === 0) {
+        unset($q->queue[$i]);
+    }
+}
+Config::getInstance()->save();
+$say('old-limits', [$have(), array_values(array_unique(array_map(function ($r) use ($cnf) { return count((new TrafficShaper())->getNodeByReference('pipes.pipe.' . $r['shaper1']) === null ? [] : [1]); }, (new Limits())->rules())))]);
+PHP
+out="$("$PHP" "$S/low.php" "$S/low.xml" 2>&1 || true)"
+lm() { printf '%s\n' "$out" | grep -qxF "$1"; }
+t "start, stop and set are POST only" '[ "$(printf "%s\n" "$out" | grep -c "^get-.*POST required")" = 3 ]' show
+L2='"own":{"pipes":1,"queues":1},"limits":{"pipes":4,"queues":4}'
+t "speeds and interfaces that make no sense change nothing" 'lm "nonsense [1,1,2,{$L2}]" || printf "%s\n" "$out" | grep -qE "^nonsense \[1,1,[1-9],\{\"own\":\{\"pipes\":1,\"queues\":1\},\"limits\":\{\"pipes\":4,\"queues\":4\}\}\]$"' show
+t "on: a pipe, a queue and a rule each way" 'lm "on [[],{$L2,\"low\":{\"pipes\":2,\"queues\":2,\"rules\":2}}]"' show
+t "a speed limit set after it leaves it alone" 'printf "%s\n" "$out" | grep "^then-limit \[\[\]," | grep "\"limits\":{\"pipes\":6,\"queues\":6}" | grep -q "\"low\":{\"pipes\":2,\"queues\":2,\"rules\":2}"' show
+t "other speeds: made again, not twice; its own rules are not somebody else's" 'printf "%s\n" "$out" | grep "^again \[\[\]," | grep "\"limits\":{\"pipes\":6,\"queues\":6}" | grep -q "\"low\":{\"pipes\":2,\"queues\":2,\"rules\":2}},0,0\]"' show
+t "... and a limit taken away too" 'printf "%s\n" "$out" | grep "^limit-gone \[\[\]," | grep "\"limits\":{\"pipes\":4,\"queues\":4}" | grep -q "\"low\":{\"pipes\":2,\"queues\":2,\"rules\":2}"' show
+t "a rule of the person's own for this interface is noticed" 'lm "others [1,0]"' show
+t "off: all of it goes, the person's own rule stays, the speeds are remembered" 'printf "%s\n" "$out" | grep "^off \[\[\]," | grep "\"own\":{\"pipes\":1,\"queues\":1,\"rules\":1}" | grep -v "\"low\"" | grep -q "\"0\",\"40000\",false\]"' show
+t "limits from before 1.59 work on, with their pipes" 'printf "%s\n" "$out" | grep "^old-limits " | grep "\"limits\":{\"pipes\":4}" | grep -q "\[1\]\]$"' show
+t "no PHP warnings" '! printf "%s" "$out" | grep -qiE "warning|notice|deprecated|fatal"' show
+if [ -d "$CORE/src/opnsense/service/modules" ] && python3 -c "import jinja2" 2>/dev/null; then
+	# what OPNsense itself writes for dnctl and ipfw, against what tests/freebsd/lowping.sh loads
+	mkdir -p "$S/tpl" && python3 - "$CORE/src/opnsense/service" "$S/low.xml" "$S/tpl" > "$S/tpl.log" 2>&1 <<'PY' || cat "$S/tpl.log"
+import sys, xml.etree.ElementTree as ET
+sys.path.insert(0, sys.argv[1])
+r = ET.parse(sys.argv[2])
+i = r.getroot().find('interfaces')
+i = ET.SubElement(r.getroot(), 'interfaces') if i is None else i
+w = i.find('wan')
+w = ET.SubElement(i, 'wan') if w is None else w
+for k, v in (('if', 'igc0'), ('enable', '1')):
+    e = w.find(k)
+    (ET.SubElement(w, k) if e is None else e).text = v
+r.write(sys.argv[2])
+from modules import config, template
+t = template.Template(sys.argv[3], sys.argv[1] + '/templates/')
+t.set_config(config.Config(sys.argv[2]).get())
+print(t.generate('OPNsense/Shaper'), t.generate('OPNsense/IPFW'))
+PY
+	squeeze() { sed -e 's/#.*//;s,//.*,,' "$1" | tr -s ' \t' ' ' | sed 's/^ //;s/ $//' | grep .; }
+	low="$(squeeze "$S/tpl/usr/local/etc/dnctl.conf" | grep -A1 "bw \(40000\|3000\)Kbit")"
+	t "core's template: two FQ-CoDel pipes, packets marked only on the faster one" 'printf "%s\n" "$low" | grep -q "^pipe 1[0-9]* config bw 40000Kbit/s type fq_codel ecn$" && printf "%s\n" "$low" | grep -q "^pipe 1[0-9]* config bw 3000Kbit/s type fq_codel noecn$"' 'cat "$S/tpl.log"; squeeze "$S/tpl/usr/local/etc/dnctl.conf"'
+	squeeze "$S/tpl/usr/local/etc/ipfw.rules" | grep "^add 6000[12] " | sed 's/queue [0-9]*/queue N/;s/igc0/@WAN@/' > "$S/ipfw.is"
+	squeeze tests/freebsd/lowping-ipfw.conf | grep "^add 6000[12] " | sed 's/queue [0-9]*/queue N/' > "$S/ipfw.want"
+	t "core's template: exactly the rules that were tried on a real FreeBSD" 'diff "$S/ipfw.want" "$S/ipfw.is"' 'cat "$S/tpl.log"; squeeze "$S/tpl/usr/local/etc/ipfw.rules"'
+	t "... and they name queues that are there" '[ "$(for n in $(squeeze "$S/tpl/usr/local/etc/ipfw.rules" | sed -n "s/^add 6000[12] queue \([0-9]*\) .*/\1/p"); do squeeze "$S/tpl/usr/local/etc/dnctl.conf" | grep "^queue $n config pipe"; done | wc -l)" = 2 ]'
+	t "core's template switches the shaper on" 'grep -q "firewall_enable=\"YES\"" "$S/tpl/etc/rc.conf.d/ipfw" && grep -q "dnctl_enable=\"YES\"" "$S/tpl/etc/rc.conf.d/dnctl"' 'cat "$S/tpl/etc/rc.conf.d/"*'
+else
+	echo "  --   core's templates: not in this checkout, or no jinja2"
+fi
+out="$("$PHP" misc/theme-unisense/src/opnsense/scripts/unisense/setup_limits.php update 2>&1)|$("$PHP" misc/theme-unisense/src/opnsense/scripts/unisense/setup_limits.php update 2>&1)"
+t "an update gives them their queues, once" '[ "$out" = "changed|none" ] && [ "$(grep -c "<description>UniSense: .*load)</description>" /conf/config.xml)" = 8 ]' show
+
 echo "uninstall (real php)"
 out="$(UNISENSE_PLUGIN="$S/plug/unisense.inc" UNISENSE_PREFIX=/ UNISENSE_PHP="$PHP" sh install.sh --uninstall --yes 2>&1)" || true
-t "speed limits removed: rules, tables and our pipes only" '[ ! -e "$S/plug/unisense.inc" ] && ! grep -q "<description>UniSense: .*load)</description>" /conf/config.xml && ! grep -q "unisense_l" /conf/config.xml && grep -q "<description>my own</description>" /conf/config.xml'
+t "speed limits removed: rules, tables and our pipes only" '[ ! -e "$S/plug/unisense.inc" ] && ! grep -q "<description>UniSense.*load)</description>" /conf/config.xml && ! grep -q "unisense_l" /conf/config.xml && grep -q "<description>my own</description>" /conf/config.xml'
 t "uninstall finishes without warnings" '! printf "%s" "$out" | grep -q -E "^ ! |Fatal|Warning|Deprecated"' show
 t "theme switched back to opnsense" '[ "$(theme)" = opnsense ]'
 t "device labels kept in config" 'grep -q "Kitchen speaker" /conf/config.xml'

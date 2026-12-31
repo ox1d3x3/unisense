@@ -67,7 +67,7 @@ jobs:
         run: |
           py="${{ steps.py313.outputs.python-path }}"
           "$py" -m pip install --quiet --only-binary=:all: duckdb
-          for t in privacy profiles shield pihole technitium ext state devlog blockpage internet limits; do
+          for t in privacy profiles shield pihole technitium ext state devlog blockpage internet limits linetest; do
             echo "== $t"
             "$py" "tests/test-$t.py"
           done
@@ -100,6 +100,8 @@ jobs:
           "$RUNNER_TEMP/qr/bin/python" tests/test-qr.py
       - name: Internet health (counters, gateway, pf, 24 hours)
         run: python3 tests/test-internet.py
+      - name: Line test and low-ping mode (a slow server of our own; the real ping, counters and queues run in freebsd.yml)
+        run: sudo python3 tests/test-linetest.py
       - name: UniSense updates (version check, checksum, installer job)
         run: python3 tests/test-update.py
       - name: Host names (dnsmasq, Kea and ISC leases and reservations)
@@ -130,7 +132,8 @@ jobs:
           git clone -q --depth 1 --branch "stable/${{ matrix.core }}" --filter=blob:none --sparse \
             https://github.com/opnsense/core "$RUNNER_TEMP/core"
           git -C "$RUNNER_TEMP/core" sparse-checkout set --no-cone \
-            '/src/opnsense/www/' '/src/opnsense/mvc/' '/src/etc/' '/src/www/*.inc' '/src/opnsense/scripts/unbound/'
+            '/src/opnsense/www/' '/src/opnsense/mvc/' '/src/etc/' '/src/www/*.inc' '/src/opnsense/scripts/unbound/' \
+            '/src/opnsense/service/modules/' '/src/opnsense/service/templates/OPNsense/Shaper/' '/src/opnsense/service/templates/OPNsense/IPFW/'
       - name: Fetch the Q-Feeds and CrowdSec plugins ${{ matrix.core }} (Shield's switches use their models)
         run: |
           git clone -q --depth 1 --branch "stable/${{ matrix.core }}" --filter=blob:none --sparse \
@@ -144,7 +147,9 @@ jobs:
           tools: none
           coverage: none
       - name: Installer PHP steps for real (settheme, migrations, models, Shield firewall rules)
-        run: sudo env "PATH=$PATH" sh tests/test-real-php.sh "$RUNNER_TEMP/core" "$RUNNER_TEMP/plugins"
+        run: |
+          sudo apt-get install -y python3-jinja2 >/dev/null
+          sudo env "PATH=$PATH" sh tests/test-real-php.sh "$RUNNER_TEMP/core" "$RUNNER_TEMP/plugins"
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'

@@ -118,11 +118,9 @@ class LowPing extends BaseModel
             $this->up = (string)$up;
         }
         $this->since = (string)time();
-        $errors = [];
-        foreach ([$shaper, $this] as $mdl) {
-            foreach ($mdl->performValidation() as $msg) {
-                $errors[] = $msg->getField() . ': ' . $msg->getMessage();
-            }
+        $errors = Limits::wrong($shaper);
+        foreach ($this->performValidation() as $msg) {
+            $errors[] = $msg->getField() . ': ' . $msg->getMessage();
         }
         if (!count($errors)) {
             $shaper->serializeToConfig(false, true);
