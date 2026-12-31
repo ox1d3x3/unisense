@@ -788,7 +788,7 @@ a.usd-chip:hover { background: var(--us-accent-soft); color: var(--us-accent); }
   > small { color: var(--us-text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 }
 .usi-now { @include box; display: flex; flex: 1 1 auto; flex-direction: column; gap: 4px; padding-bottom: 10px; }
-.usi-live { display: flex; flex-wrap: wrap; gap: 4px 28px; }
+.usi-live { display: grid; grid-template-columns: repeat(2, minmax(150px, max-content)); gap: 12px; white-space: nowrap; }   /* one row whatever the speed: the card must not change its height with it */
 .usi-rate {
   display: flex; flex-direction: column;
   small { @include caption; }
@@ -889,7 +889,7 @@ a.usd-chip:hover { background: var(--us-accent-soft); color: var(--us-accent); }
 .usd-if .usd-err { grid-column: 4; }
 .usd-if .usd-rates { grid-column: 5; }
 .usd-addr { color: var(--us-text-2); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.usd-rates { display: grid; grid-template-columns: 80px 80px; gap: 4px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
+.usd-rates { display: grid; grid-template-columns: repeat(2, minmax(80px, max-content)); gap: 6px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
   em { font-style: normal; font-weight: 600; }
   .is-dl { color: var(--us-accent); }
   .is-ul { color: var(--us-ok-text); } }
@@ -1016,6 +1016,8 @@ a.usd-chip:hover { background: var(--us-accent-soft); color: var(--us-accent); }
   .usd-if { grid-template-columns: 10px minmax(0, 1fr) auto; }
   .usd-if .usd-rates { grid-row: 3; grid-column: 2 / 4; justify-content: start; grid-template-columns: auto auto; }
   .usi-hero { flex-wrap: wrap; }
+  .usi-live { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .usi-rate b { font-size: 19px; }
   .usi-hero-main { flex-basis: 180px; }
 }
 

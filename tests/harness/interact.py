@@ -2919,7 +2919,10 @@ def main():
             {'id': 'unisenseinternet', 'x': 0, 'y': 0, 'w': 12, 'h': 700, 'sizeToContent': 700, 'widget': {'density': 'expanded', 'graph': 'spikes',
                 'parts': ['system', 'internet', 'firewall', 'netmap', 'info', 'gateways', 'services', 'interfaces']}},
             {'id': 'unisenseshield', 'x': 0, 'y': 700, 'w': 12, 'h': 150, 'sizeToContent': 150}]}
-        look = """() => { const box = q => { const r = q.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]; };
+        look = """() => { /* the widest speeds there are, not the ones that happen to be there */
+            document.querySelectorAll('.usi .usd-rates em').forEach((x, i) => { x.textContent = (i % 2 ? '↑' : '↓') + ' 888.8 Mb/s'; });
+            document.querySelectorAll('.usi .usi-rate b').forEach(x => { x.textContent = '888.8 Mb/s'; });
+            const box = q => { const r = q.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]; };
             const secs = [...document.querySelectorAll('.usi [data-usd-sec]')].filter(x => x.offsetWidth), at = secs.map(box);
             const cards = ['.usi', '.uss-widget'].map(s => { const u = document.querySelector(s), x = u.closest('.grid-stack-item-content') || u.parentElement; return [x.scrollHeight - x.clientHeight, u.closest('.grid-stack-item').offsetHeight - u.offsetHeight]; });
             const ends = {}; at.forEach(r => { ends[r[0]] = Math.max(ends[r[0]] || 0, r[3]); }); const e = Object.values(ends);
