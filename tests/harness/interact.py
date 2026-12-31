@@ -61,12 +61,12 @@ def main():
                      state: w.querySelector('.uss-state').className, sub: w.querySelector('.uss-state-sub').textContent,
                      dns: w.querySelector('.uss-dns').textContent, bars: w.querySelectorAll('.uss-bars .uch-col').length, today: !!w.querySelector('.uss-bars .uch-line.is-now'),
                      links: [...w.querySelectorAll('a')].every(a => a.getAttribute('href').indexOf('/ui/unisense/') === 0),
-                     foot: w.querySelector('.uss-foot').textContent }; })()""")
+                     foot: w.querySelector('[data-uss=lists]').textContent, check: w.querySelector('[data-uss=alerts]').textContent.replace(/\\s+/g, ' ') }; })()""")
         todo = dict(card['todo'])
         check(todo.get('2 unblock requests waiting') == '/ui/unisense/shield#requests' and todo.get('2 new devices to review') == '/ui/unisense/shield'
               and any('security alert' in k for k in todo), f"the Shield card says what needs you, each a link to its page {card['todo']}")
         check('is-attention' in card['state'] and 'countries blocked' in card['sub'] and 'device blocked' in card['sub'], f"its header: protected, needs a look, what is blocked {card['sub']}")
-        check(card['dns'] not in ('', '–', 'Off') and card['bars'] == 7 and card['today'] and card['links'] and 'profile' in card['foot'] and 'lists' in card['foot'],
+        check(card['dns'] not in ('', '–', 'Off') and card['bars'] == 7 and card['today'] and card['links'] and 'profile' in card['foot'] and 'lists' in card['foot'] and '2 requests' in card['check'] and '2 new devices' in card['check'],
               f'ads and trackers, the last 7 days, profiles and lists; everything opens Shield {card}')
         p2 = ctx.new_page()
         p2.route('**/api/unisense/shield/alerts', lambda r, _q=None: r.fulfill(status=200, content_type='application/json',
@@ -74,9 +74,9 @@ def main():
         p2.route('**/api/unisense/profiles/get', lambda r, _q=None: r.fulfill(status=200, content_type='application/json',
                  body=json.dumps({'settings': {'profiles': [], 'quarantine': [], 'blocked': []}, 'status': {'new': [], 'profiles': []}})))
         p2.route('**/api/unisense/privacy/summary', lambda r, _q=None: r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': False})))
-        p2.goto(f'{base}/dashboard.html'); p2.wait_for_selector('.uss-widget .uss-clear', timeout=10000)
+        p2.goto(f'{base}/dashboard.html'); p2.wait_for_selector('.uss-widget .uss-alerts.is-calm', timeout=10000)
         calm = p2.evaluate("""(() => { const w = document.querySelector('.uss-widget');
-            return { att: w.querySelector('.uss-state').classList.contains('is-attention'), dns: w.querySelector('.uss-dns').textContent,
+            return { att: w.querySelector('.uss-state').classList.contains('is-attention') || !!w.querySelector('.uss-todo-item'), dns: w.querySelector('.uss-dns').textContent,
                      off: w.querySelector('[data-uss="dns"]').getAttribute('href') }; })()""")
         check(not calm['att'] and calm['dns'] == 'Off' and calm['off'].endswith('#privacy'), f'nothing waiting: all clear; ad blocking off says so and opens Privacy {calm}')
         p2.close()
@@ -103,12 +103,12 @@ def main():
                      disk: q('[data-usd=disk]').textContent, sensors: w.querySelectorAll('.usd-sensor').length, hot: w.querySelectorAll('.usd-sensor.is-hot').length,
                      temp: q('[data-usd=temp]').textContent, uptime: q('[data-usd=uptime]').textContent, load: q('[data-usd=load]').textContent,
                      swap: q('[data-usd=swap-sub]').textContent }; })()""")
-        check(sysd['title'] and sysd['cpu'].endswith('%') and sysd['mem'].endswith('%') and 'ARC' in sysd['memSub'] and sysd['disk'] == '3%',
-              f'the card is now "UniSense Dashboard" with a System section: live CPU, memory (with ARC), disk {sysd}')
+        check(sysd['title'] and sysd['cpu'].endswith('%') and sysd['mem'].endswith('%') and '/' in sysd['memSub'] and sysd['disk'] == '3%',
+              f'the card is now "UniSense Dashboard" with a System section: live CPU, memory, disk {sysd}')
         check(sysd['sensors'] == 5 and sysd['hot'] == 1 and sysd['temp'] == '81°C' and sysd['uptime'] == 'up 12 days' and '0.16' in sysd['load'] and sysd['swap'].startswith('Swap 0%'),
               'temperatures (the hottest CPU core in the corner), uptime, load and swap')
         mig = pg.evaluate("[...document.querySelectorAll('.usi [data-usd-sec]')].filter(x => !x.hidden).map(x => x.dataset.usdSec)")
-        check(mig == ['internet', 'shield', 'system', 'netmap', 'info', 'interfaces', 'gateways', 'services', 'firewall'],
+        check(mig == ['internet', 'system', 'shield', 'netmap', 'countries', 'interfaces', 'activity', 'firewall', 'services', 'info'],
               f'a card saved by 1.18 shows the new sections after the update (Shield and Network Map too) {mig}')
         # the gear: choose the sections and the graph style
         pg.click('#edit-grid'); pg.wait_for_timeout(300)
@@ -133,42 +133,88 @@ def main():
             pg.click('#edit-grid'); pg.wait_for_timeout(300)
         # 1.32: Shield and Network Map on the card
         pg.wait_for_selector('.usi [data-usd="shield"] .usd-sh-main', timeout=15000)
-        pg.wait_for_selector('.usi [data-usd="netmap"] .usd-sh-nums', timeout=15000)
+        pg.wait_for_selector('.usi [data-usd="netmap"] .usd-nm-top', timeout=15000)
         shd = pg.evaluate("""(() => { const w = document.querySelector('.usi [data-usd=shield]');
             return { ring: (w.querySelector('.usd-ring b') || {}).textContent, state: w.querySelector('.usd-sh-state').innerText,
                      nums: [...w.querySelectorAll('.usd-sh-nums b')].map(b => b.textContent), bars: w.querySelectorAll('.usd-sh-hours .uch-col').length,
                      href: w.querySelector('.usd-sh-main').getAttribute('href') }; })()""")
         check(shd['ring'] == '65' and 'Protected' in shd['state'] and 'Fair' in shd['state'] and len(shd['nums']) == 3 and shd['bars'] == 24 and
               shd['href'] == '/ui/unisense/shield', f'card: Shield with its score, today, known-bad, alerts and 24 hours {shd}')
-        nmd = pg.evaluate("""(() => { const w = document.querySelector('.usi [data-usd=netmap]');
-            return { online: w.querySelector('.usd-sh-nums b').textContent, top: [...w.querySelectorAll('.usd-nm-top .usd-name b')].map(b => b.textContent),
-                     bars: [...w.querySelectorAll('.usd-nm-bar > i')].map(i => i.style.width) }; })()""")
-        check(nmd['online'].isdigit() and int(nmd['online']) > 0 and len(nmd['top']) == 3 and nmd['bars'][0] == '100%' and
-              all(not t.count(':') for t in nmd['top']), f'card: Network Map, devices online and the top 3 by name {nmd}')
+        nmd = pg.evaluate("""(() => { const w = document.querySelector('.usi [data-usd=netmap]'), g = document.querySelector('.usi [data-usd=countries]');
+            return { online: document.querySelector('.usi [data-usd=nm-online]').textContent, top: [...w.querySelectorAll('.usd-nm-top .usd-name b')].map(b => b.textContent),
+                     pct: [...w.querySelectorAll('.usd-pct')].map(i => parseInt(i.textContent.replace('<', ''), 10)), sparks: w.querySelectorAll('.uch-spark').length,
+                     lands: [...g.querySelectorAll('.usd-name b')].map(b => b.textContent), conns: [...g.querySelectorAll('.usd-num b')].map(b => +b.textContent.replace(/,/g, '')),
+                     flags: [...g.querySelectorAll('.usd-flag')].map(x => x.getAttribute('src')), acts: document.querySelectorAll('.usi .usd-acts .usd-item').length }; })()""")
+        check(nmd['online'].split()[0].isdigit() and len(nmd['top']) == 10 and nmd['sparks'] == 10 and nmd['pct'] == sorted(nmd['pct'], reverse=True) and
+              all(not t.count(':') for t in nmd['top']), f'card: Network Map, devices online and the ten that used most, by name, each with its day {nmd}')
+        check(len(nmd['lands']) == 10 and nmd['conns'] == sorted(nmd['conns'], reverse=True) and nmd['lands'][0] == 'United States' and nmd['flags'][0] == '/ui/css/unisense/flags/US.svg',
+              f"card: the ten countries with most connections, with flags {nmd['lands']} {nmd['conns']}")
+        check(nmd['acts'] == 7, f"card: the last things that happened {nmd['acts']}")
         # Arrange: the order of the sections, kept with the dashboard (1.41)
         pg.click('.usi [data-usd="arrange"]'); pg.wait_for_timeout(200)
-        check(pg.locator('.usi .usd-move').count() == 9 and pg.get_attribute('.usi [data-usd="arrange"]', 'aria-pressed') == 'true',
+        check(pg.locator('.usi .usd-move').count() == 10 and pg.get_attribute('.usi [data-usd="arrange"]', 'aria-pressed') == 'true',
               'Arrange: each section gets up and down')
         pg.click('.usi [data-usd-sec="shield"] [data-usd-move="1"]'); pg.wait_for_timeout(150)
         pg.click('.usi [data-usd-sec="shield"] [data-usd-move="1"]'); pg.wait_for_timeout(150)
         order = pg.evaluate("[...document.querySelectorAll('.usi [data-usd-sec]')].map(x => x.dataset.usdSec)")
-        check(order[:4] == ['internet', 'system', 'netmap', 'shield'] and pg.evaluate("document.activeElement.getAttribute('data-usd-move')") == '1',
+        check(order[:5] == ['internet', 'system', 'netmap', 'countries', 'shield'] and pg.evaluate("document.activeElement.getAttribute('data-usd-move')") == '1',
               f'Arrange: Shield moved down twice, the keyboard stays on its button {order[:4]}')
         pg.click('.usi [data-usd="arrange"]'); pg.wait_for_timeout(200)
         check(pg.locator('.usi .usd-move').count() == 0, 'Arrange: Done')
         pg.wait_for_selector('.usi [data-usd="tidy-ask"] .is-ok', timeout=8000)
-        check('saved with this dashboard' in pg.inner_text('.usi [data-usd="tidy-ask"]'), 'Done saves the order with the dashboard')
+        check('Saved with this dashboard' in pg.inner_text('.usi [data-usd="tidy-ask"]'), 'Done saves the order with the dashboard')
         pg.evaluate("localStorage.clear()")
         pg.reload(); pg.wait_for_selector('.usi [data-usd="shield"] .usd-sh-main', timeout=20000)
         order = pg.evaluate("[...document.querySelectorAll('.usi [data-usd-sec]')].map(x => x.dataset.usdSec)")
-        check(order[:4] == ['internet', 'system', 'netmap', 'shield'], f'Arrange: the order comes from the dashboard, not the browser {order[:4]}')
+        check(order[:5] == ['internet', 'system', 'netmap', 'countries', 'shield'], f'Arrange: the order comes from the dashboard, not the browser {order[:4]}')
         pg.click('#edit-grid'); pg.wait_for_timeout(300)
         pg.click('#edit-handle-unisenseinternet'); pg.wait_for_selector('.widget-options select', timeout=5000)
         pg.locator('.modal-footer button').first.click(); pg.wait_for_timeout(600)
         order = pg.evaluate("[...document.querySelectorAll('.usi [data-usd-sec]')].map(x => x.dataset.usdSec)")
-        check(order[:4] == ['internet', 'system', 'netmap', 'shield'], f'the gear\'s OK keeps the arranged order {order[:4]}')
+        check(order[:5] == ['internet', 'system', 'netmap', 'countries', 'shield'], f'the gear\'s OK keeps the arranged order {order[:4]}')
         if pg.locator('#edit-grid.active').count():
             pg.click('#edit-grid'); pg.wait_for_timeout(300)
+        urllib.request.urlopen(base.replace('/pages', '') + '/__dashreset', data=b'').read()
+        pg.reload(); pg.wait_for_selector('.usi [data-usd="shield"] .usd-sh-main', timeout=20000)
+        # Customise (1.60): boxes and panels removed and added back, kept with the dashboard through the gear and a reload
+        shown = """(() => ({ secs: [...document.querySelectorAll('.usi [data-usd-sec]')].filter(x => x.offsetWidth).map(x => x.dataset.usdSec),
+            off: [...document.querySelectorAll('.usi [data-box]')].filter(x => x.classList.contains('is-off')).map(x => x.dataset.box).sort(),
+            tray: [...document.querySelectorAll('.usd-tray div button')].map(x => x.textContent) }))()"""
+        saved_ok = lambda: (pg.click('.usi [data-usd="arrange"]'), pg.wait_for_selector('.usi [data-usd="tidy-ask"] .is-ok', timeout=9000))
+        now = pg.evaluate(shown)
+        check(now['off'] == ['clock', 'jitter', 'uptime'] and not now['tray'], f'boxes that repeat another one start in the tray, not on the card {now}')
+        pg.click('.usi [data-usd="arrange"]'); pg.wait_for_timeout(200)
+        pg.click('.usi [data-usd-off="peak"]'); pg.click('.usi [data-usd-drop="services"]'); pg.click('.usi [data-usd-on="jitter"]'); pg.wait_for_timeout(300)
+        for x in ('states', 'newps', 'blocked', 'mbuf'):
+            pg.click(f'.usi [data-usd-off="{x}"]')
+        now = pg.evaluate(shown)
+        check('services' not in now['secs'] and 'firewall' not in now['secs'] and now['off'] == ['clock', 'peak', 'uptime'] and any(x.startswith('Peak') for x in now['tray']) and any(x.startswith('Firewall') for x in now['tray']),
+              f'Customise: a box and a panel go, a box comes back, the last box of a panel takes the panel with it {now}')
+        saved_ok(); pg.reload(); pg.wait_for_selector('.usi [data-usd="netmap"] .usd-nm-top', timeout=20000); pg.wait_for_timeout(500)
+        after = pg.evaluate(shown)
+        check(after['secs'] == now['secs'] and after['off'] == now['off'], f'... and stay that way after a reload {after}')
+        pg.click('#edit-grid'); pg.wait_for_timeout(300)
+        pg.click('#edit-handle-unisenseinternet'); pg.wait_for_selector('.widget-options select', timeout=5000)
+        pg.evaluate("[...document.querySelectorAll('.widget-options select')][2].value = 'smooth'")
+        pg.locator('.modal-footer button').first.click(); pg.wait_for_timeout(600)
+        pg.click('#save-grid'); pg.wait_for_timeout(1500)
+        pg.reload(); pg.wait_for_selector('.usi [data-usd="netmap"] .usd-nm-top', timeout=20000); pg.wait_for_timeout(500)
+        after = pg.evaluate(shown)
+        cw = next(w for w in json.loads(urllib.request.urlopen(base.replace('/pages', '') + '/__dashsaved', data=b'1').read())['widgets'] if w['id'].startswith('unisenseinternet'))['widget']
+        check(after['secs'] == now['secs'] and after['off'] == now['off'] and cw['graph'] == 'smooth', f'... also when the gear changed something else and the dashboard was saved {after} {cw}')
+        pg.click('.usi [data-usd="arrange"]'); pg.wait_for_timeout(200)
+        pg.click('.usi [data-usd-add="firewall"]'); pg.wait_for_timeout(1200)
+        now = pg.evaluate(shown)
+        check('firewall' in now['secs'] and 'states' not in now['off'] and pg.inner_text('.usi [data-usi="states"] b') == '1,834', f'a panel added back has its boxes and its numbers {now}')
+        was = pg.viewport_size; pg.set_viewport_size({'width': 1440, 'height': 6000}); pg.wait_for_timeout(900)
+        pg.locator('.usi [data-usd-sec="firewall"] .usd-move b').drag_to(pg.locator('.usi [data-usd-sec="internet"] .usd-move b')); pg.wait_for_timeout(500)
+        check(pg.evaluate(shown)['secs'][0] == 'firewall', 'a panel dragged over another takes its place')
+        pg.set_viewport_size(was); pg.wait_for_timeout(900)
+        url = pg.url; pg.click('.usi [data-usd-sec="firewall"] [data-usi="newps"] b'); pg.wait_for_timeout(200)
+        check(pg.url == url, 'while customising, a box is not a link')
+        pg.click('.usi [data-usd="reset"]'); pg.wait_for_timeout(1500)
+        now = pg.evaluate(shown)
+        check(now['off'] == ['clock', 'jitter', 'uptime'] and 'services' in now['secs'] and now['secs'][0] == 'internet', f'back to the standard layout {now}')
         urllib.request.urlopen(base.replace('/pages', '') + '/__dashreset', data=b'').read()
         pg.reload(); pg.wait_for_selector('.usi [data-usd="shield"] .usd-sh-main', timeout=20000)
         # Tidy my dashboard: the stock widgets this card already covers, removed with the dashboard's own buttons
@@ -197,7 +243,7 @@ def main():
         dashpost = lambda body: urllib.request.urlopen(base.replace('/pages', '') + '/__dashreset', data=body).read()
         # a card saved by 1.19–1.31 (seven parts): the upgrade is written into its own settings
         dashpost(b'parts')
-        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi [data-usd="netmap"] .usd-sh-nums', timeout=20000)
+        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi [data-usd="netmap"] .usd-nm-top', timeout=20000)
         vis = pg.evaluate("[...document.querySelectorAll('.usi [data-usd-sec]')].filter(x => !x.hidden).map(x => x.dataset.usdSec)")
         check('netmap' in vis and 'shield' not in vis, f'older card: Network Map added; Shield left off, its own card is here {vis}')
         pg.click('#edit-grid'); pg.wait_for_timeout(300)
@@ -216,7 +262,7 @@ def main():
               f'older card: saved with Network Map and a layout, so the next load agrees {cw}')
         dashpost(b'')
         pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi .usi-hours .uch-col', timeout=15000)
-        pg.wait_for_selector('.usi [data-usd="netmap"] .usd-sh-nums', timeout=15000); pg.wait_for_timeout(800)
+        pg.wait_for_selector('.usi [data-usd="netmap"] .usd-nm-top', timeout=15000); pg.wait_for_timeout(800)
         fit = pg.evaluate("""(() => { const u = document.querySelector('.usi'); const c = u.closest('.grid-stack-item-content') || u.parentElement;
             return [u.scrollHeight, c.clientHeight, getComputedStyle(c).overflowY]; })()""")
         check(fit[0] <= fit[1] + 2, f'the whole card fits its box (nothing cut off) {fit}')
@@ -297,12 +343,16 @@ def main():
                      uni: q('[data-usd=uni]').className, btn: q('[data-usd=uni-go]').textContent, dotBtn: document.querySelector('.us-appearance-btn').className }; })()""")
         check(not d2['dot'] and d2['tipHidden'] and not d2['tipShown'], f"no live dot on the card; the empty hover tip is not drawn {d2['dot']} {d2['tipShown']}")
         check('TB' in d2['all'] and 'since' in d2['allSub'] and 'Reporting' in d2['allTitle'], f"all-time totals beside the 24 hours, with since when ({d2['all']} / {d2['allSub']})")
-        check(d2['os'] == '26.7.4-amd64' and d2['host'] == 'opnsense.home.arpa' and '2026' in d2['config'], f"about this firewall: name, version, last change ({d2['os']}, {d2['config']})")
+        check(d2['os'] == '26.7.4' and d2['host'] == 'opnsense' and d2['config'] == 'Tue 17 Nov, 22:10', f"about this firewall: name, version, last change ({d2['os']}, {d2['config']})")
         ifs = {k: (up, sp) for k, up, sp in d2['ifs']}
-        check('lo0' not in ifs and ifs.get('lan') == (True, '2.5 Gbps') and ifs.get('wan') == (True, '1 Gbps') and ifs.get('opt2') == (False, 'no cable')
-              and d2['ifCount'] == '3 / 4 up' and d2['wanErr'], f"interfaces: up or down, link speed, errors, no loopback {d2['ifs']} {d2['ifCount']}")
+        check('lo0' not in ifs and ifs.get('lan') == (True, 'igc1 · 2.5 Gbps') and ifs.get('wan') == (True, 'igc0 · 1 Gbps') and ifs.get('opt2') == (False, 'igc1_vlan30 · VLAN 30 · no cable')
+              and d2['ifCount'] == '3 / 4 up' and not d2['wanErr'], f"interfaces: up or down, link speed, no loopback, and nothing about errors from long ago {d2['ifs']} {d2['ifCount']}")
         pg.wait_for_function("/[1-9]/.test(document.querySelector('.usi [data-ifr=wan] .is-dl').textContent)", timeout=10000)
         check(True, 'interfaces: live in and out per interface')
+        import server as _s
+        _s.IFACES['wan']['input errors'] = str(int(_s.IFACES['wan']['input errors']) + 7)
+        pg.wait_for_selector('.usi [data-ife=wan]:not([hidden])', timeout=10000)
+        check(pg.inner_text('.usi [data-ife=wan]') == '+7 errors' and 'cable' in pg.get_attribute('.usi [data-ife=wan]', 'title'), 'errors that come in now are shown, with what to look at')
         check(d2['gws'] == [['WAN_DHCP default', 'is-up'], ['WAN_DHCP6', 'is-down'], ['WG_VPN', 'is-warn']], f"gateways: all of them, the default marked, offline red {d2['gws']}")
         check(d2['svc'][0] == ['Secure Shell Daemon', True] and not any(x[1] for x in d2['svc'][1:]) and d2['svcCount'] == '1 stopped',
               f"services: the stopped one first and highlighted {d2['svc'][:2]} {d2['svcCount']}")
@@ -2861,45 +2911,62 @@ def main():
             check(r['wide'] <= 0 and not r['lost'] and r['rows'] == {390: 8, 768: 8, 1280: 4, 1923: 2, 3840: 2}[w], f'Speed & Ping at {w} px: nothing cut, boxes in even rows', r)
             c.close()
 
-        # ---- more on one screen (1.58.2): his screen, every section, both cards as wide as the page
+        # ---- the wall of panels (1.60), on a box like a real home's: every width from a phone to 4K, both cards as wide as the page
         import server as _dash
-        ALLP = ['system', 'internet', 'shield', 'netmap', 'info', 'interfaces', 'gateways', 'services', 'firewall']
-        def dash(h, w=1932):
-            cap = {'h': h, 'sizeToContent': h} if h else {}
-            _dash.Handler.DASH_SAVED = {'options': {}, 'widgets': [
-                dict({'id': 'unisenseinternet', 'x': 0, 'y': 0, 'w': 12, 'widget': {'parts': ALLP, 'density': 'expanded', 'graph': 'spikes'}}, **cap),
-                dict({'id': 'unisenseshield', 'x': 0, 'y': 3000, 'w': 12}, **cap)]}
-            c = b.new_context(viewport={'width': w, 'height': 1200}); q = c.new_page(); e = []; watch(q, e)
-            q.goto(f'{base}/dashboard.html'); q.wait_for_selector('.usi .usi-hours .uch-col', timeout=20000)
-            q.wait_for_selector('.usi .usd-nm-top', timeout=15000); q.wait_for_selector('.uss-bars .uch-plot', timeout=15000); q.wait_for_timeout(1500)
-            r = q.evaluate("""() => ['.usi', '.uss-widget'].map(s => { const u = document.querySelector(s), x = u.closest('.grid-stack-item-content') || u.parentElement;
-                return { need: Math.round(u.offsetHeight), box: Math.round(u.closest('.grid-stack-item').offsetHeight), cut: x.scrollHeight - x.clientHeight,
-                         out: [...u.querySelectorAll('.usd-sec > *, .uss-body > *, .usd-tile, .usi-tile, .uss-cell')].filter(y => y.offsetWidth && y.getBoundingClientRect().right > u.getBoundingClientRect().right + 1).length +
-                              [...u.querySelectorAll('.usd-row, .usd-tile, .usd-kv')].filter(y => y.offsetWidth && y.scrollWidth > y.clientWidth + 1).length }; })""")
-            g = q.evaluate("""() => { const at = s => { const r = document.querySelector(s).getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; };
-                const row = l => l.map(at), W = document.querySelector('.usi').clientWidth;
-                const boxes = [...document.querySelectorAll('.usi .usi-hero, .usi .usi-live, .usi .usi-tile, .usi .usd-tile, .usi .usd-kv, .usi .usd-row, .usi .usd-svc, .usi .usi-lately, .uss-state, .uss-todo-item, .uss-cell')].filter(x => x.offsetWidth);
-                return { labels: [...document.querySelectorAll('.usi-day, .uss-week')].every(x => [...x.querySelectorAll('.uch')].every(y => y.getBoundingClientRect().bottom <= x.getBoundingClientRect().bottom)), sys: row(['.usd-cpu', '.usd-tile:has([data-usd=mem])', '.usd-tile:has([data-usd=disk])', '[data-usd=sensors-tile]']), live: row(['.usi-hero', '.usi-live', '.usi-graph']),
-                         widest: Math.max(...boxes.map(x => x.getBoundingClientRect().width)) / W, cols: new Set([...document.querySelectorAll('.usi .usd-sec')].filter(x => x.offsetWidth).map(x => Math.round(x.getBoundingClientRect().left))).size,
-                         lost: [...document.querySelectorAll('.usi-tile > *, .usd-kv > *, .usi-hero-sub, .usi-grade, .uss-cell > *, .usd-gw .usd-name > *, .usi-rate b')].filter(x => x.offsetWidth && x.scrollWidth > x.clientWidth + 1).map(x => x.textContent) }; }""")
-            c.close(); _dash.Handler.DASH_SAVED = None
-            return r, g, e
-        r, g, errs = dash(None)
-        check(r[0]['need'] <= 1650 and r[1]['need'] <= 300, f'wide: all nine sections and the Shield card in little height {r}')
-        check(all(x['cut'] <= 2 and x['box'] - x['need'] <= 80 and not x['out'] for x in r), f'... each card as tall as what is in it, nothing cut or outside {r}')
-        same = lambda l, *k: all(x[i] == l[0][i] for x in l for i in k)
-        check(same(g['sys'], 'y', 'h') and max(x['w'] for x in g['sys']) - min(x['w'] for x in g['sys']) <= 1 and g['sys'][0]['h'] <= 150, f"... the system's four boxes are one size {g['sys']}")
-        check(same(g['live'], 'y', 'h') and g['widest'] <= .27 and g['cols'] == 1 and not g['lost'], f"... how the Internet is stands in a box beside the speeds, no box runs across the card, no word lost {g}")
-        check(not errs, 'dense dashboard: no console errors: ' + '; '.join(errs))
-        r, g, errs = dash(700)
-        check(r[0]['box'] == 700 and r[1]['box'] - r[1]['need'] <= 80, f'a height set by hand is the most a card takes; with less in it, it gives the rest back {r}')
-        for w in (1280, 390):
-            r, g, errs = dash(None, w)
-            check(all(x['cut'] <= 2 and not x['out'] for x in r) and not g['lost'], f'at {w} px: nothing cut or outside {r} {g["lost"]}')
-        r, g, errs = dash(None, 3840)
-        check(g['cols'] == 2 and g['widest'] <= .27 and r[0]['need'] <= 900 and r[1]['need'] <= 220 and all(x['cut'] <= 2 and not x['out'] for x in r) and not g['lost'],
-              f'a 4K screen: the sections in two columns, the same boxes, nothing stretched {r} {g}')
-        check(g['labels'], '... and the charts stay inside their boxes')
+        _dash.big_box(True)
+        # a card saved by 1.59 at a height it needed then
+        _dash.Handler.DASH_SAVED = {'options': {}, 'widgets': [
+            {'id': 'unisenseinternet', 'x': 0, 'y': 0, 'w': 12, 'h': 700, 'sizeToContent': 700, 'widget': {'density': 'expanded', 'graph': 'spikes',
+                'parts': ['system', 'internet', 'firewall', 'netmap', 'info', 'gateways', 'services', 'interfaces']}},
+            {'id': 'unisenseshield', 'x': 0, 'y': 700, 'w': 12, 'h': 150, 'sizeToContent': 150}]}
+        look = """() => { const box = q => { const r = q.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]; };
+            const secs = [...document.querySelectorAll('.usi [data-usd-sec]')].filter(x => x.offsetWidth), at = secs.map(box);
+            const cards = ['.usi', '.uss-widget'].map(s => { const u = document.querySelector(s), x = u.closest('.grid-stack-item-content') || u.parentElement; return [x.scrollHeight - x.clientHeight, u.closest('.grid-stack-item').offsetHeight - u.offsetHeight]; });
+            const ends = {}; at.forEach(r => { ends[r[0]] = Math.max(ends[r[0]] || 0, r[3]); }); const e = Object.values(ends);
+            const hit = at.some((a, i) => at.some((b, k) => k > i && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]));
+            /* boxes in a row share it to the end: no hole after the last one */
+            const hole = [...document.querySelectorAll('.usi-tiles, .usd-grid, .usd-info, .uss-body')].filter(g => g.offsetWidth).map(g => { const w = g.getBoundingClientRect(), rows = {};
+                [...g.querySelectorAll('.usi-tile, .usd-tile, .usd-kv, .uss-cell, .uss-state, .uss-week')].filter(x => x.offsetWidth).forEach(x => { const r = x.getBoundingClientRect(), k = Math.round(r.top); rows[k] = Math.max(rows[k] || 0, r.right); });
+                return Math.max(...Object.values(rows).map(x => Math.round(w.right - x))); });
+            return { w: document.querySelector('.usd-secs').clientWidth, cols: e.length, uneven: Math.max(...e) - Math.min(...e), widest: Math.max(...at.map(r => r[2] - r[0])), hit, cards, hole: Math.max(...hole),
+                     order: secs.map(x => x.dataset.usdSec).join(' '), gws: !!document.querySelector('.usi .usd-gw').offsetWidth,
+                     lost: [...document.querySelectorAll('.usi-tile > *, .usd-kv > *, .usi-hero-sub, .usi-grade, .uss-cell > *, .usd-tile > *, .usi-rate b, .usd-head > *, .usd-num, .usd-rates, .usd-gw .usd-name > *, .usd-cpu-sub')]
+                         .filter(x => x.offsetWidth && (x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).display !== 'inline' || x.getBoundingClientRect().right > x.closest('.usd-sec, .uss-widget').getBoundingClientRect().right)).map(x => x.className + ':' + x.textContent.trim().slice(0, 30)) }; }"""
+        c = b.new_context(viewport={'width': 3840, 'height': 1600}); q = c.new_page(); errs = []; watch(q, errs)
+        q.goto(f'{base}/dashboard.html'); q.wait_for_selector('.usi .usi-hours .uch-col', timeout=20000); q.wait_for_selector('.usi .usd-nm-top', timeout=15000); q.wait_for_timeout(2500)
+        rows = []
+        for wide in ('', '.45px'):                    # letters a little wider, as another system's fonts have them
+            q.evaluate("w => { let s = document.getElementById('wide'); if (!s) { s = document.createElement('style'); s.id = 'wide'; document.head.append(s); } s.textContent = w ? `.usi *, .uss-widget * { letter-spacing: ${w} !important; }` : ''; }", wide)
+            for w in (3840, 3072, 2560, 2300, 2100, 1932, 1750, 1630, 1500, 1366, 1280, 1100, 900, 700, 390):
+                q.set_viewport_size({'width': w, 'height': 1600}); q.wait_for_timeout(900)
+                rows.append(dict(q.evaluate(look), vw=w, wide=wide))
+        bad = [x for x in rows if x['hit'] or x['lost'] or x['hole'] > 2 or any(k[0] > 2 or k[1] > 90 for k in x['cards'])]
+        check(not bad, f'every width: panels never overlap, no word cut, no hole in a row, no scrolling inside a card, whatever height was saved {bad}')
+        check([x['cols'] for x in rows if not x['wide'] and x['vw'] in (3840, 3072, 1932, 1630, 1280, 390)] == [5, 4, 3, 2, 2, 1] and all(x['widest'] <= 760 for x in rows if x['vw'] > 1100),
+              f"as many columns as fit, no panel stretched {[(x['vw'], x['cols'], x['widest']) for x in rows if not x['wide']]}")
+        check(all(x['uneven'] <= 60 for x in rows if x['cols'] in (2, 3, 4)), f"the columns end together {[(x['vw'], x['cols'], x['uneven']) for x in rows]}")
+        check(rows[0]['order'] == 'system internet firewall netmap countries activity info services interfaces' and rows[0]['gws'], f"a card saved by 1.59 keeps its order and gets the two new panels; the gateways stand with the ports {rows[0]['order']}")
+        names = q.evaluate("[...document.querySelectorAll('.usd-nm-top .usd-item')].map(x => [x.querySelector('b').textContent, x.querySelector('small').textContent])")
+        check(names[0] == ['Giga-Byte Technology', '10.10.0.20 · no name yet'] and names[4] == ['OnePlus-13', '10.10.0.31'] and names[1] == ['10.10.0.126', 'no name yet'] and len({n for n, _ in names}) == 10,
+              f'devices: the name of the lease, the maker in words, an address once, one row for one device {names}')
+        check(not errs, 'the wall: no console errors: ' + '; '.join(errs))
+        c.close()
+        c = b.new_context(viewport={'width': 1630, 'height': 1200}, reduced_motion='reduce'); q = c.new_page()
+        q.goto(f'{base}/dashboard.html'); q.wait_for_selector('.usi .usd-nm-top', timeout=20000)
+        check(q.evaluate("document.querySelector('.usi').getAnimations({ subtree: true }).filter(a => a.animationName).length") == 0, 'with "reduce motion" nothing moves by itself')
+        c.close(); _dash.Handler.DASH_SAVED = None; _dash.big_box(False)
+
+        # ---- the live graph after the page was in the background: no line across the time nobody measured
+        c = b.new_context(viewport={'width': 800, 'height': 400}); q = c.new_page()
+        q.goto(f'{base}/dashboard.html'); q.wait_for_function('window.UniSenseSpeed', timeout=15000)
+        gap = q.evaluate("""() => { const el = document.createElement('canvas'); el.style.cssText = 'position:fixed;left:0;top:0;width:600px;height:100px'; document.body.append(el);
+            const g = new UniSenseSpeed.Graph(el, { labels: false, max: 100, style: 'spikes' }), now = Date.now(); g.visible = false;
+            [80, 79, 78, 77, 20, 19, 18, 2, 1].forEach(s => g.pts.push({ t: now - s * 1000, rx: 90, tx: 0 })); g.draw();
+            const ctx = el.getContext('2d'), k = el.width / 600, first = g.pts[0].t, x = s => 600 - (s * 1000 - g.lag) / Math.max(4000, now - first - g.lag) * 600;
+            const ink = s => { const d = ctx.getImageData(Math.round(x(s) * k), 0, 1, el.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) { n += d[i] > 0; } return n; };
+            const r = [ink(78.5), ink(50), ink(19.5), ink(10)]; g.destroy(); el.remove(); return r; }""")
+        check(gap[0] > 0 and gap[2] > 0 and gap[1] == 0 and gap[3] == 0, f'the live graph stops where nothing was measured, instead of a long slope {gap}')
+        c.close()
 
         # ---- every country has a flag file, or the globe
         shipped = {f.stem for f in (Path(__file__).resolve().parents[2] / 'misc/theme-unisense/src/opnsense/www/css/unisense/flags').glob('*.svg')}

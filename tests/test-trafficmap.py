@@ -398,6 +398,11 @@ all tcp 1.0.0.2:443 <- 10.10.0.21:41001       ESTABLISHED:ESTABLISHED
     d = tm.add_device_bytes(d, {'10.10.0.21': [7, 7]}, T0 + 30 * 3600, {'10.10.0.21': 'aa:bb:cc:dd:ee:01'})
     u = tm.device_usage(d, T0 + 30 * 3600)['devices']['aa:bb:cc:dd:ee:01']
     t('a day later: 24 hours forgets the old hours, all time keeps them', u['day'] == [7, 7] and u['all'] == [1507, 157], u)
+    d2 = tm.add_device_bytes({'since': 0, 'm': {}}, {'10.10.0.21': [100, 10]}, T0, {})
+    tm.add_device_bytes(d2, {'10.10.0.21': [40, 2]}, T0 + 5 * 3600, {})
+    h = tm.device_usage(d2, T0 + 5 * 3600)['devices']['ip:10.10.0.21']['hours']
+    t('hour by hour for the dashboard: 24 numbers, both ways together, this hour last', len(h) == 24 and h[23] == 42 and h[18] == 110 and sum(h) == 152, h)
+    t('a device that was quiet all day has none', 'hours' not in tm.device_usage(d2, T0 + 60 * 3600)['devices']['ip:10.10.0.21'], '')
     d = tm.add_device_bytes(d, {'10.10.0.21': [1, 1]}, T0 + 200 * 86400, {})
     t('devices not seen for 180 days are forgotten', 'ip:10.10.0.99' not in d['m'], sorted(d['m']))
 

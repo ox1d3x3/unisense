@@ -11,7 +11,7 @@
 
 /* the shared chart (js/unisense/chart.js), once for the whole dashboard; without it the card goes on, without the chart */
 const chart = () => {
-    window.UniSenseChartReady = window.UniSenseChartReady || import('/ui/js/unisense/chart.js?v=1.' + Date.now()).catch(() => null);
+    window.UniSenseChartReady = window.UniSenseChartReady || import('/ui/js/unisense/chart.js?v=1.' + ((window.UniSense && window.UniSense.version) || Date.now())).catch(() => null);
     return window.UniSenseChartReady.then(() => window.UniSenseChart || null);
 };
 
@@ -41,23 +41,31 @@ const once = (url, ask) => {
 };
 
 /* OPNsense measures a card before its numbers are there. Whenever the content's height changes, it
-   measures again: no blank space, nothing cut off. A height you set by hand stays the most it takes. */
+   measures again: no blank space, nothing cut off, no scrolling inside the card. A height saved on the
+   day the card was dragged is not a limit: what is in the card changes with the screen and the day. */
 const fit = (el) => {
     let timer = null;
-    let was = 0;
+    let was = '';
+    const item = el.closest('.grid-stack-item');
     const seen = new ResizeObserver(() => {
         clearTimeout(timer);
         timer = setTimeout(() => {
-            const item = el.closest('.grid-stack-item');
             const grid = item && item.closest('.grid-stack') && item.closest('.grid-stack').gridstack;
-            if (!grid || !el.offsetHeight || Math.abs(el.offsetHeight - was) < 3 || item.matches('.ui-resizable-resizing, .ui-draggable-dragging')) {
+            const now = item ? Math.round(el.offsetHeight / 3) + '/' + Math.round(item.offsetHeight / 3) : '';
+            if (!grid || !el.offsetHeight || now === was || item.matches('.ui-resizable-resizing, .ui-draggable-dragging')) {
                 return;
             }
-            was = el.offsetHeight;
+            if (item.gridstackNode && typeof item.gridstackNode.sizeToContent === 'number') {
+                item.gridstackNode.sizeToContent = true;
+            }
             grid.resizeToContent(item);
-        }, 250);
+            was = Math.round(el.offsetHeight / 3) + '/' + Math.round(item.offsetHeight / 3);
+        }, 200);
     });
     seen.observe(el);
+    if (item) {
+        seen.observe(item);
+    }
     return () => {
         clearTimeout(timer);
         seen.disconnect();
@@ -104,20 +112,16 @@ export default class UnisenseShield extends BaseWidget {
                     <small>${T('dns', 'Ads and trackers')}</small><b class="uss-dns">–</b><span class="uss-dns-sub"></span>
                 </a>
                 <a class="uss-cell" href="/ui/unisense/shield" data-uss="alerts">
-                    <small>${T('alerts', 'New alerts')}</small><b class="uss-alerts">–</b><span class="uss-alerts-sub"></span>
+                    <small>${T('toCheck', 'To check')}</small><b class="uss-alerts">–</b><span class="uss-alerts-sub"></span>
                 </a>
-                <a class="uss-cell" href="/ui/unisense/shield#requests" data-uss="requests">
-                    <small>${T('requests', 'Waiting requests')}</small><b class="uss-requests">–</b><span class="uss-requests-sub"></span>
+                <a class="uss-cell" href="/ui/unisense/shield#settings" data-uss="lists">
+                    <small>${T('listsCap', 'Block lists')}</small><b class="uss-lists">–</b><span class="uss-lists-sub"></span>
                 </a>
             </div>
             <a class="uss-week" href="/ui/unisense/shield" aria-label="${T('week', 'Last 7 days')}">
                 <span class="uss-week-head"><small>${T('week', 'Last 7 days')}</small><span class="uss-week-total"></span></span>
                 <span class="uss-bars"></span>
             </a>
-            <div class="uss-foot">
-                <a href="/ui/unisense/shield#profiles" class="uss-profiles"></a>
-                <a href="/ui/unisense/shield#settings" class="uss-lists"></a>
-            </div>
             </div>
         </div>`);
     }
@@ -181,13 +185,7 @@ export default class UnisenseShield extends BaseWidget {
 
         /* alerts and requests */
         const unseen = (al && al.unseen) || 0;
-        const total = (al && Array.isArray(al.alerts)) ? al.alerts.length : 0;
         const reqs = (al && al.requests) || 0;
-        root.find('.uss-alerts').text(fmt(unseen)).toggleClass('is-alert', unseen > 0);
-        root.find('.uss-alerts-sub').text(total ? `${fmt(total)} ${T('inList', 'in the list')}` : T('none', 'none'));
-        root.find('.uss-requests').text(fmt(reqs)).toggleClass('is-alert', reqs > 0);
-        root.find('.uss-requests-sub').text(reqs ? T('toReview', 'to review') : T('none', 'none'));
-
         /* what needs you */
         const status = (pr && pr.status) || {};
         const settings = (pr && pr.settings) || {};
@@ -213,9 +211,13 @@ export default class UnisenseShield extends BaseWidget {
         if (Array.isArray(st.errors) && st.errors.length) {
             todo.push(['warn', 'fa-rotate', T('listErrors', 'A blocklist could not be updated'), '/ui/unisense/shield#settings']);
         }
-        root.find('.uss-todo').html(todo.length ? todo.map(([k, icon, text, href]) =>
-            `<a role="listitem" class="uss-todo-item is-${k}" href="${href}"><i class="fa ${icon}" aria-hidden="true"></i><span>${esc(text)}</span><i class="fa fa-arrow-right" aria-hidden="true"></i></a>`).join('') :
-            `<span class="uss-clear"><i class="fa fa-circle-check" aria-hidden="true"></i>${esc(T('allClear', 'All clear: nothing needs you'))}</span>`);
+        root.find('.uss-todo').html(todo.map(([k, icon, text, href]) =>
+            `<a role="listitem" class="uss-todo-item is-${k}" href="${href}"><i class="fa ${icon}" aria-hidden="true"></i><span>${esc(text)}</span><i class="fa fa-arrow-right" aria-hidden="true"></i></a>`).join(''));
+        /* alerts, requests and new devices in one box: how many wait for you, or that none does */
+        const wait = unseen + reqs + fresh;
+        root.find('.uss-alerts').text(wait ? fmt(wait) : T('nothing', 'Nothing')).toggleClass('is-alert', wait > 0).toggleClass('is-calm', !wait);
+        root.find('.uss-alerts-sub').text(wait ? [[unseen, T('alertsWord', 'alerts')], [reqs, T('requestsWord', 'requests')], [fresh, T('devicesNew', 'new devices')]]
+            .filter((x) => x[0]).map((x) => `${fmt(x[0])} ${x[1]}`).join(' · ') : T('allClear', 'all clear, nothing needs you'));
 
         /* the header */
         const state = root.find('.uss-state');
@@ -257,18 +259,17 @@ export default class UnisenseShield extends BaseWidget {
         root.find('.uss-week-total').text(vals.length ? fmt(vals.reduce((a, b) => a + b, 0)) : '');
         root.find('.uss-week').toggle(days.length > 0);
 
-        /* profiles and lists */
+        /* the lists, and the profiles if there are any */
         const profs = Array.isArray(settings.profiles) ? settings.profiles.length : 0;
-        const paused = Array.isArray(status.profiles) ? status.profiles.filter((p) => p.state === 'paused').length : 0;
-        root.find('.uss-profiles').html(`<i class="fa fa-user-group" aria-hidden="true"></i>${esc(profs ?
-            `${fmt(profs)} ${profs === 1 ? T('profOne', 'profile') : T('profMany', 'profiles')}${paused ? ` · ${fmt(paused)} ${T('paused', 'paused')}` : ''}` :
-            T('noProfiles', 'No profiles yet'))}`).toggle(!!pr);
         const feeds = Array.isArray(st.feeds) ? st.feeds.filter((f) => f.enabled).length : 0;
         let ago = '';
         if (st.updated && st.ts) {
             const m = Math.max(0, Math.round((st.ts - st.updated) / 60));
             ago = m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
         }
-        root.find('.uss-lists').html(`<i class="fa fa-list-check" aria-hidden="true"></i>${esc(`${fmt(feeds)} ${T('lists', 'lists')}${ago ? ` · ${T('updated', 'updated')} ${ago} ${T('ago', 'ago')}` : ''}`)}`);
+        root.find('.uss-lists').text(fmt(feeds));
+        root.find('.uss-lists-sub').text([ago ? `${T('updated', 'updated')} ${ago} ${T('ago', 'ago')}` : '',
+            profs ? `${fmt(profs)} ${profs === 1 ? T('profOne', 'profile') : T('profMany', 'profiles')}` : ''].filter(Boolean).join(' · '));
+        setTimeout(() => root.addClass('is-set'), 1200);
     }
 }

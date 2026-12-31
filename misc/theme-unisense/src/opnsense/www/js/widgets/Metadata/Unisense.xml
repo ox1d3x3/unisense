@@ -15,9 +15,6 @@
             <blocked>Blocked today</blocked>
             <internet>from the Internet</internet>
             <devices>your devices</devices>
-            <alerts>New alerts</alerts>
-            <requests>Waiting requests</requests>
-            <open>Open Shield</open>
             <needsYou>Protected · needs a look</needsYou>
             <dns>Ads and trackers</dns>
             <ofQueries>of DNS queries</ofQueries>
@@ -25,9 +22,6 @@
             <offShort>Off</offShort>
             <inbound>in</inbound>
             <outbound>out</outbound>
-            <inList>in the list</inList>
-            <toReview>to review</toReview>
-            <none>none</none>
             <isOff>Shield is off: nothing is being blocked</isOff>
             <reqOne>unblock request waiting</reqOne>
             <reqMany>unblock requests waiting</reqMany>
@@ -37,7 +31,7 @@
             <alertMany>security alerts to check</alertMany>
             <quarantined>in quarantine</quarantined>
             <listErrors>A blocklist could not be updated</listErrors>
-            <allClear>All clear: nothing needs you</allClear>
+            <allClear>all clear, nothing needs you</allClear>
             <countryOne>country blocked</countryOne>
             <countryMany>countries blocked</countryMany>
             <devOne>device blocked</devOne>
@@ -46,12 +40,16 @@
             <week>Last 7 days</week>
             <profOne>profile</profOne>
             <profMany>profiles</profMany>
-            <paused>paused</paused>
-            <noProfiles>No profiles yet</noProfiles>
-            <lists>lists</lists>
             <updated>updated</updated>
             <ago>ago</ago>
             <unavailable>Shield status is not available</unavailable>
+            <toCheck>To check</toCheck>
+            <listsCap>Block lists</listsCap>
+            <nothing>Nothing</nothing>
+            <alertsWord>alerts</alertsWord>
+            <requestsWord>requests</requestsWord>
+            <devicesNew>new devices</devicesNew>
+            <blockedWord>blocked</blockedWord>
         </translations>
     </unisenseshield>
     <unisenseinternet>
@@ -94,7 +92,6 @@
             <unstable>Unstable</unstable>
             <down>Download</down>
             <up>Upload</up>
-            <live>Live</live>
             <graph>Live Internet speed, the last 90 seconds</graph>
             <data>Data, 24 h</data>
             <peak>Peak</peak>
@@ -107,7 +104,6 @@
             <outages>Outages, 24 h</outages>
             <uptime>Uptime</uptime>
             <day>Last 24 hours</day>
-            <ok>OK</ok>
             <downKey>Down</downKey>
             <anAp>An access point</anAp>
             <wasBooted>The firewall was restarted</wasBooted>
@@ -145,8 +141,7 @@
             <allTimeOwn>Since %s, counted by UniSense</allTimeOwn>
             <allTimeSoon>starts with the next sample</allTimeSoon>
             <secInfo>About this firewall: versions, updates, clock</secInfo>
-            <secInterfaces>Interfaces</secInterfaces>
-            <secGateways>Gateways</secGateways>
+            <secInterfaces>Interfaces and gateways</secInterfaces>
             <secServices>Services</secServices>
             <about>About this firewall</about>
             <hostName>Name</hostName>
@@ -181,7 +176,7 @@
             <noSvcs>No services</noSvcs>
             <mbufs>mbufs used</mbufs>
             <clusters>clusters</clusters>
-                    <secShield>Shield: score, blocks, alerts</secShield>
+            <secShield>Shield: score, blocks, alerts</secShield>
             <secNetmap>Network Map: devices online, top data users</secNetmap>
             <density>Layout</density>
             <expanded>Expanded</expanded>
@@ -190,7 +185,6 @@
             <shield>Shield</shield>
             <netmap>Network Map</netmap>
             <done>Done</done>
-            <arrange>Arrange</arrange>
             <moveUp>Move up</moveUp>
             <moveDown>Move down</moveDown>
             <tidy>Tidy my dashboard</tidy>
@@ -210,11 +204,53 @@
             <knownBad>known-bad, 7 d</knownBad>
             <newAlerts>new alerts</newAlerts>
             <blocks24>Blocks per hour, last 24 hours</blocks24>
-            <online>devices online</online>
-            <newDevices>new devices</newDevices>
             <top24>Most data, 24 h</top24>
             <open>Open</open>
             <tidyUnsaved>Removed from this page, but the dashboard did not save. Press the dashboard's Save button to keep it.</tidyUnsaved>
+            <secCountries>Countries: the ten you connect to most</secCountries>
+            <secActivity>Activity: what happened lately</secActivity>
+            <countries>Top countries</countries>
+            <activity>Activity</activity>
+            <ports>Ports and gateways</ports>
+            <customise>Customise</customise>
+            <remove>Remove</remove>
+            <panel>panel</panel>
+            <trayAdd>Not on your dashboard. Press one to add it:</trayAdd>
+            <trayAll>Everything is on your dashboard.</trayAll>
+            <trayHow>Press × on a panel or a box to remove it, drag a panel or use its arrows to move it. Done saves.</trayHow>
+            <trayReset>Back to the standard layout</trayReset>
+            <orderSaved>Saved with this dashboard.</orderSaved>
+            <orderUnsaved>Press the dashboard's Save button to keep this.</orderUnsaved>
+            <blockedWord>blocked</blockedWord>
+            <knownBadShort>known-bad</knownBadShort>
+            <onlineNow>online</onlineNow>
+            <newShort>new to review</newShort>
+            <noName>no name yet</noName>
+            <noUse>The data of each device is counted from now on: look again in a few minutes.</noUse>
+            <countriesWord>countries</countriesWord>
+            <noLands>Nothing counted yet. Open the Traffic Map once: it fetches the list of which address is in which country.</noLands>
+            <mostConns>Most connections</mostConns>
+            <testIt>Speed &amp; Ping</testIt>
+            <devlogs>Dev logs</devlogs>
+            <devlogsOff>Off</devlogsOff>
+            <upFor>up</upFor>
+            <evNew>joined your network for the first time</evNew>
+            <evAlert>stopped from reaching a known-bad address</evAlert>
+            <evListBad>block list could not be updated</evListBad>
+            <evListOk>block list is updating again</evListOk>
+            <evTablesBad>block lists could not be loaded</evTablesBad>
+            <evTablesOk>block lists are loaded again</evTablesOk>
+            <evSomeone>Someone</evSomeone>
+            <evAsked>asked to open a blocked website</evAsked>
+            <evUpdated>installed</evUpdated>
+            <evWifi>Wi-Fi changed or restarted from here</evWifi>
+            <quiet>Nothing happened in the last 7 days.</quiet>
+            <checkUpd>Check now</checkUpd>
+            <devlogsHint>Record when something misbehaves</devlogsHint>
+            <devlogsOn>Recording</devlogsOn>
+            <errHow>Errors since you opened this page: check the cable and the speed of this port.</errHow>
+            <gateway>Gateway</gateway>
+            <of>of</of>
         </translations>
     </unisenseinternet>
 </metadata>

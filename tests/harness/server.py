@@ -286,8 +286,56 @@ def internet_status(ping=False):
     return out
 
 
+BIG = {'on': False, 'was': {}}
+
+
+def big_box(on):
+    """a real home firewall instead of the lab's: one PPPoE gateway, six ports, a bridge with old errors, 18 services,
+    four cores that are equally warm, a long host name, ten devices of which half have no name"""
+    if on == BIG['on']:
+        return
+    BIG['on'] = on
+    if not on:
+        MOCKS.update(BIG['was'])
+        return
+    port = lambda i, d, dev, media, a4: {'identifier': i, 'description': d, 'status': 'up', 'enabled': True, 'config': {}, 'device': dev, 'macaddr': '',
+                                         'link_type': 'static', 'gateways': [], 'media': media, 'addr4': a4, 'addr6': ''}
+    new = {
+        '/api/diagnostics/system/system_information': {'name': 'Firewall01.lan.internal', 'versions': ['OPNsense 26.7.11p3-amd64', 'FreeBSD 15.1-RELEASE-p8', 'OpenSSL 3.5.10'],
+                                                       'updates': 'Click to check for updates.'},
+        '/api/routing/settings/search_gateway': grid([{'uuid': 'gw1', 'name': 'WAN_PPPOE', 'gateway': '100.64.25.183', 'status': 'Online', 'loss': '0.0 %', 'delay': '5.5 ms', 'stddev': '1.5 ms', 'defaultgw': True}]),
+        '/api/interfaces/overview/interfaces_info': grid([port('opt4', 'MODEM', 'igc0', '1000baseT <full-duplex>', '192.168.1.2/24'), port('opt1', 'PORT_PC', 'igc1', '2500Base-T <full-duplex>', ''),
+                                                          port('opt2', 'PORT_HOMELAB', 'igc2', '2500Base-T <full-duplex>', ''), port('opt3', 'PORT_AP', 'igc3', '1000baseT <full-duplex>', ''),
+                                                          port('lan', 'LAN', 'bridge0', '', '10.10.0.1/24'), port('wan', 'WAN', 'pppoe1', '', '203.0.113.92/32')]),
+        '/api/diagnostics/system/system_temperature': [{'device': 'dev.cpu.%d.temperature' % i, 'device_seq': str(i), 'type': 'cpu', 'type_translated': 'CPU', 'temperature': '59.0'} for i in range(4)] + [
+            {'device': 'hw.acpi.thermal.tz0.temperature', 'device_seq': '0', 'type': 'zone', 'type_translated': 'Zone', 'temperature': '27.9'}],
+        '/api/core/service/search': grid([{'id': n, 'name': n, 'description': n, 'running': 1, 'locked': 0} for n in (
+            'Configd', 'Cron', 'CrowdSec', 'Dnsmasq DNS/DHCP', 'Gateway WAN_PPPOE', 'Gateway Watcher', 'Hostwatch', 'netdata daemon', 'Ntpd', 'Packet Filter', 'Secure Shell', 'Shaper', 'Syslog-ng',
+            'System routing', 'System tunables', 'Unbound', 'Users and Groups', 'Web GUI')]),
+        '/api/kea/leases4/search': grid([{'address': '10.10.0.250', 'hostname': 'old-lease', 'hwaddr': '02:00:00:00:09:09'}]),
+        '/api/dnsmasq/leases/search': grid([{'address': '10.10.0.%d' % (30 + i), 'hostname': n, 'hwaddr': '02:00:00:00:01:%02x' % i, 'expire': 2000000000} for i, n in enumerate(('Living-Room-TV', 'OnePlus-13', 'zimaos', '*'))]),
+        '/api/diagnostics/interface/get_arp': [{'mac': '02:00:00:00:00:01', 'ip': '10.10.0.20', 'intf': 'bridge0', 'intf_description': 'LAN', 'permanent': False, 'expired': False,
+                                                'manufacturer': 'GIGA-BYTE TECHNOLOGY CO.,LTD.', 'hostname': ''}] + [
+            {'mac': '02:00:00:00:01:%02x' % i, 'ip': '10.10.0.%d' % (30 + i), 'intf': 'bridge0', 'intf_description': 'LAN', 'permanent': False, 'expired': False, 'manufacturer': '', 'hostname': ''} for i in range(6)],
+    }
+    BIG['was'] = {k: MOCKS.get(k) for k in new}
+    MOCKS.update(new)
+
+
+def big_usage():
+    now, out = int(time.time()), {}
+    for i, (key, ip, gb) in enumerate((('02:00:00:00:00:01', '10.10.0.20', 43.8), ('ip:10.10.0.126', '10.10.0.126', 4.3), ('ip:10.10.0.228', '10.10.0.228', .77), ('02:00:00:00:01:00', '10.10.0.30', .6), ('ip:10.10.0.31', '10.10.0.31', .41),
+                                       ('02:00:00:00:01:02', '10.10.0.32', .3), ('02:00:00:00:01:03', '10.10.0.33', .2), ('ip:10.10.0.99', '10.10.0.99', .11), ('02:00:00:00:01:04', '10.10.0.34', .05), ('02:00:00:00:01:05', '10.10.0.35', .02),
+                                       ('02:00:00:00:01:01', '10.10.0.31', .01), ('02:00:00:00:01:09', '10.10.0.39', .004))):
+        d, u = int(gb * 1e9), int(gb * 8e7)
+        out[key] = {'day': [d, u], 'all': [d * 30, u * 30], 'first': now - 86400 * 60, 'last': now, 'ip': ip, 'hours': [int((d + u) / 24 * (1 + math.sin(h / 3 + i))) for h in range(24)]}
+    return {'ok': True, 'now': now, 'since': now - 86400 * 60, 'devices': out}
+
+
 def device_usage():
     """Internet data per device, as trafficmap.py devices answers"""
+    if BIG['on']:
+        return big_usage()
     now = int(time.time())
     arp = MOCKS['/api/diagnostics/interface/get_arp']
     out = {}
@@ -301,6 +349,8 @@ def device_usage():
     for i, (mac, _, ip, *_) in enumerate(wifirig.WHO):                    # the devices of the Wi-Fi page
         day = [[4_100_000_000, 210_000_000], [9_800_000_000, 640_000_000], [15_200_000_000, 1_900_000_000], [88_000_000, 6_300_000_000], [900_000, 400_000]][i]
         out.setdefault(mac, {'day': day, 'all': [day[0] * 40, day[1] * 35], 'first': now - 60 * 86400, 'last': now, 'ip': ip})
+    for i, e in enumerate(out.values()):
+        e['hours'] = [int(sum(e['day']) / 24 * (1 + math.sin(h / 3 + i))) for h in range(24)]
     return {'ok': True, 'now': now, 'since': now - 90 * 86400, 'devices': out}
 
 

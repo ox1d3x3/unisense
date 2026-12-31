@@ -81,7 +81,9 @@ def main():
         server.Handler.DASH_SAVED = {'options': {}, 'widgets': [
             {'id': 'unisenseinternet', 'x': 0, 'y': 0, 'w': 12, 'widget': {'parts': ['system', 'internet', 'netmap', 'info', 'interfaces', 'gateways', 'services', 'firewall'], 'density': 'expanded', 'graph': 'spikes'}},
             {'id': 'unisenseshield', 'x': 0, 'y': 3000, 'w': 12}]}
-        shot(b, 'dashboard-card-dark', 'dashboard', 'dark', size=(1923, 1720), wait=16000)
+        server.big_box(True)
+        shot(b, 'dashboard-card-dark', 'dashboard', 'dark', size=(3072, 1500), wait=70000)
+        server.big_box(False)
         server.Handler.DASH_SAVED = None
         shot(b, 'grid-light', 'cron', 'light')
         shot(b, 'trafficmap-dark', 'trafficmap', 'dark', wait=6000)

@@ -39,6 +39,15 @@ or email.
 Plugin Changelog
 ================
 
+1.60.0
+
+* Dashboard card: panels in as many even columns as fit; Customise removes,
+  adds back and moves panels and single boxes
+* New panels: the ten countries with most connections, and what happened
+  lately; the ten devices that used most data; a bigger CPU box
+* Both cards always take the height of their content
+* The live graph stops where nothing was measured
+
 1.59.1
 
 * Shield, Settings: a card "Shield and your games" says what the settings

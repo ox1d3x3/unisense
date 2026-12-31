@@ -779,12 +779,19 @@ def merge_devices(pend, now):
 
 
 def device_usage(d, now):
-    """what the Network Map shows: the last 24 hours and all time, per MAC"""
+    """what the Network Map and the dashboard show: the last 24 hours (also hour by hour, both ways
+    together) and all time, per MAC"""
     out = {}
+    first = int(now // 3600 * 3600) - 23 * 3600
     for key, e in (d.get('m') or {}).items():
         day = [b for b in e.get('h', []) if b[0] > now - 24 * 3600 - 3600 and b[0] + 3600 > now - 24 * 3600]
         out[key] = {'day': [sum(b[1] for b in day), sum(b[2] for b in day)], 'all': list(e.get('t', [0, 0])),
                     'first': e.get('f'), 'last': e.get('l'), 'ip': e.get('ip', '')}
+        if day:
+            hours = out[key]['hours'] = [0] * 24
+            for b in day:
+                if b[0] >= first:
+                    hours[min(23, int(b[0] - first) // 3600)] += b[1] + b[2]
     return {'ok': True, 'now': int(now), 'since': d.get('since') or None, 'devices': out}
 
 

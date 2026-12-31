@@ -379,6 +379,21 @@
                 return [xs(p.t), bottom - Math.min(1, p[key] / max) * plotH];
             });
         }.bind(this);
+        /* nothing was measured for a while (the page was in the background): the line stops there and
+           starts again, instead of a long slope between two points that say nothing about the time between */
+        var all = this.pts, GAP = 6000;
+        var pieces = function (pts) {
+            var out = [], run = [];
+            pts.forEach(function (p, i) {
+                if (i && all[i].t - all[i - 1].t > GAP) {
+                    out.push(run);
+                    run = [];
+                }
+                run.push(p);
+            });
+            out.push(run);
+            return out;
+        };
         /* spikes (default): the true samples joined by straight lines, sharp peaks and drops;
            smooth: monotone curves; bars: one column per sample */
         var mode = this.o.style || 'spikes';
@@ -422,15 +437,20 @@
             var g = ctx.createLinearGradient(0, top, 0, bottom);
             g.addColorStop(0, hexA(color, fillA));
             g.addColorStop(1, hexA(color, 0));
+            var parts = pieces(pts);
             ctx.beginPath();
-            ctx.moveTo(pts[0][0], bottom);
-            trace(pts, false);
-            ctx.lineTo(pts[pts.length - 1][0], bottom);
-            ctx.closePath();
+            parts.forEach(function (run) {
+                ctx.moveTo(run[0][0], bottom);
+                trace(run, false);
+                ctx.lineTo(run[run.length - 1][0], bottom);
+                ctx.closePath();
+            });
             ctx.fillStyle = g;
             ctx.fill();
             ctx.beginPath();
-            trace(pts, true);
+            parts.forEach(function (run) {
+                trace(run, true);
+            });
             ctx.strokeStyle = color;
             ctx.lineWidth = mode === 'smooth' ? 2.2 : 1.8;
             ctx.lineJoin = mode === 'smooth' ? 'round' : 'miter';
