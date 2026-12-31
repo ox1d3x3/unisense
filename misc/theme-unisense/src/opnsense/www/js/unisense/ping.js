@@ -9,7 +9,6 @@
  */
 (function () {
     'use strict';
-    var GUIDE = 'https://docs.opnsense.org/manual/how-tos/shaper_bufferbloat.html';
     var WHEN = { down: 'While downloading', up: 'While uploading', both: 'Both at once' };
     var IN_WORDS = { down: 'while downloading', up: 'while uploading', both: 'while downloading and uploading' };
 
@@ -99,9 +98,8 @@
         }
         html += charts(d);
         if (d.verdict === 'lots' || d.verdict === 'some') {
-            html += '<div class="upg-help"><b>What helps</b><p>Your modem or provider keeps a long queue as soon as the line is full. OPNsense’s shaper can keep that queue short instead:</p>' +
-                '<ol><li>Run a speed test while nobody else uses the line.</li><li>Set the shaper’s download and upload to about 90% of what it shows, with FQ-CoDel, as in <a href="' + GUIDE + '" target="_blank" rel="noopener noreferrer">OPNsense’s guide</a>.</li>' +
-                '<li>Look here again after a busy evening.</li></ol><p>Downloads get up to a tenth slower at full speed, and everything else stays quick meanwhile.</p></div>';
+            html += '<div class="upg-help"><b>What helps</b><p>' + (d.mode && d.mode[0] ? 'Low-ping mode is on, but the queue still builds up behind the firewall: the line may do less than it is set to, in the evening for example. Set it up again on the Speed &amp; Ping page.' :
+                'Your modem or provider keeps a long queue as soon as the line is full. Low-ping mode keeps that queue in the firewall instead, short and fair. The Speed &amp; Ping page tests your line, switches it on and tests again, and leaves it on only if it helped.') + '</p></div>';
         }
         if (q && q.jumps) {
             html += '<p class="upg-note"><i class="fa fa-circle-info" aria-hidden="true"></i> It also jumped in ' + mins(q.jumps) + ' while hardly anyone used the line, up to ' + esc(ms(q.worst[1])) + ' at ' + esc(clock(q.worst[0])) +
@@ -134,7 +132,7 @@
                 var ok = d && d.ok && Array.isArray(d.slots) && Array.isArray(d.busy) && d.wan;
                 el.querySelector('.modal-body').innerHTML = ok ? draw(d) : '<p>No answer. Check your privileges or try again.</p>';
                 if (ok && (d.verdict === 'lots' || d.verdict === 'some')) {
-                    el.querySelector('.modal-footer').insertAdjacentHTML('beforeend', '<a class="btn btn-primary" href="/ui/trafficshaper">Open the shaper</a>');
+                    el.querySelector('.modal-footer').insertAdjacentHTML('beforeend', '<a class="btn btn-primary" href="/ui/unisense/linetest">Speed &amp; Ping</a>');
                 } else if (ok && !d.wan.monitored) {
                     el.querySelector('.modal-footer').insertAdjacentHTML('beforeend', '<a class="btn btn-primary" href="/ui/routing/configuration">Open Gateways</a>');
                 }

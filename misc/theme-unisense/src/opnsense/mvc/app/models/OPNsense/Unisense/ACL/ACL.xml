@@ -35,6 +35,13 @@
             <pattern>api/unisense/update/*</pattern>
         </patterns>
     </page-unisense-update>
+    <page-unisense-linetest>
+        <name>Lobby: Speed and Ping</name>
+        <patterns>
+            <pattern>ui/unisense/linetest*</pattern>
+            <pattern>api/unisense/linetest/*</pattern>
+        </patterns>
+    </page-unisense-linetest>
     <page-unisense-activity>
         <name>Lobby: Activity</name>
         <patterns>

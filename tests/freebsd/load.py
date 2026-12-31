@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""load.py serve <port> | load.py down|up <address> <port> <connections> <seconds>: prints Mbit/s (tests/freebsd/lowping.sh)"""
+"""load.py serve <port> | load.py http <port> (as speed.cloudflare.com answers) | load.py down|up <address> <port> <connections> <seconds>: prints Mbit/s (tests/freebsd/lowping.sh)"""
 import socket
 import sys
 import threading
@@ -46,6 +46,41 @@ def load(kind, address, port, n, secs):
     print('%.1f' % ((sum(count) - a) * 8e-6 / (time.monotonic() - at)))
 
 
+def http(port):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            left = int(self.path.split('=')[1])
+            self.send_response(200)
+            self.send_header('Content-Length', str(left))
+            self.end_headers()
+            while left > 0:
+                self.wfile.write(BLOCK[:left])
+                left -= len(BLOCK)
+
+        def do_POST(self):
+            left = int(self.headers['Content-Length'])
+            while left > 0:
+                n = len(self.rfile.read(min(left, 65536)))
+                if not n:
+                    return
+                left -= n
+            self.send_response(200)
+            self.send_header('Content-Length', '2')
+            self.end_headers()
+            self.wfile.write(b'ok')
+    ThreadingHTTPServer.daemon_threads = True
+    ThreadingHTTPServer(('', port), H).serve_forever()
+
+
+if sys.argv[1] == 'http':
+    http(int(sys.argv[2]))
 if sys.argv[1] == 'serve':
     serve(int(sys.argv[2]))
 load(sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), float(sys.argv[5]))

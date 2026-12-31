@@ -10,7 +10,7 @@
     packets get near it. Every minute (profiles.py tick) the tables get the addresses these devices have now,
     and for a Wi-Fi network those of the devices that are on it.
 
-    A rule whose pipe is not there would stop that device altogether. So the pipes come first, they are looked
+    A rule whose queue is not there would stop that device altogether. So pipes and queues come first, they are looked
     at again every minute, and without them the rules are taken out: rather no limit than no Internet.
 
     Copyright (c) 2026 Ox1d3x3 — BSD 2-Clause (see LICENSE)
@@ -37,17 +37,20 @@ TABLE = 'unisense_limit_'
 
 
 def settings(root):
-    """[{slot, kind, who, down, up, pipes: their numbers}]"""
+    """[{slot, kind, who, down, up, pipes, queues: their numbers}]. No queues: a limit from before 1.59"""
     if root is None:
         return []
     numbers = {p.get('uuid'): sh.text(p, 'number') for p in root.findall('OPNsense/TrafficShaper/pipes/pipe') if sh.text(p, 'enabled', '1') == '1'}
+    lines = {q.get('uuid'): sh.text(q, 'number') for q in root.findall('OPNsense/TrafficShaper/queues/queue') if sh.text(q, 'enabled', '1') == '1'}
     out = []
     for n in root.findall('OPNsense/unisense/limits/limits/limit'):
         slot, who = sh.text(n, 'slot'), sh.text(n, 'who')
         if slot.isdigit() and 1 <= int(slot) <= 32 and who:
             num = [numbers.get(sh.text(n, k), '') for k in ('pipe_down', 'pipe_up')]
+            q = [sh.text(n, k) for k in ('queue_down', 'queue_up')]
             out.append({'slot': int(slot), 'kind': sh.text(n, 'kind'), 'who': who, 'down': int(sh.text(n, 'down') or 0), 'up': int(sh.text(n, 'up') or 0),
-                        'pipes': [int(x) for x in num if x.isdigit()]})
+                        'pipes': [int(x) for x in num if x.isdigit()],
+                        'queues': [int(lines[x]) if lines.get(x, '').isdigit() else 0 for x in q] if all(q) else []})
     return sorted(out, key=lambda x: x['slot'])
 
 
@@ -79,15 +82,19 @@ def configctl(*args):
 
 
 def pipes_there(rows):
-    """are all of their pipes in the kernel?"""
+    """are all of their pipes and queues in the kernel?"""
     want = {n for r in rows for n in r['pipes']}
-    if len(want) != 2 * len(rows):
+    lines = {n for r in rows for n in r['queues']}
+    if len(want) != 2 * len(rows) or 0 in lines:
         return False                                    # one was deleted under Firewall > Shaper
-    try:
-        so = subprocess.run([DNCTL, 'pipe', 'show'], capture_output=True, text=True, timeout=20).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return want <= {int(x) for x in re.findall(r'^0*(\d+):\s', so, re.M)}
+    for what, need, look in (('pipe', want, r'^0*(\d+):\s'), ('queue', lines, r'^q0*(\d+)\s')):
+        try:
+            so = subprocess.run([DNCTL, what, 'show'], capture_output=True, text=True, timeout=20).stdout if need else ''
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        if not need <= {int(x) for x in re.findall(look, so, re.M)}:
+            return False
+    return True
 
 
 def plugin(on):

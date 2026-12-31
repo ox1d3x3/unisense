@@ -31,6 +31,8 @@ host inet 198.51.100.10 198.51.100.1
 cat > /tmp/dnctl.conf <<'X'
 pipe 10001 config bw 20Mbit/s type fq_codel noecn
 pipe 10002 config bw 4Mbit/s type fq_codel noecn
+queue 10001 config pipe 10001 weight 100
+queue 10002 config pipe 10002 weight 100
 X
 dnctl /tmp/dnctl.conf && ok "dummynet takes the pipes" || bad "dummynet takes the pipes" "see above"
 pfctl -nf limits.conf && ok "pf takes the rules" || bad "pf takes the rules" "see above"
@@ -82,18 +84,18 @@ jexec inet timeout 60 sh -c "dd if=/dev/zero bs=1m count=30 2>/dev/null | nc -N 
 sleep 1
 jexec slow timeout 60 sh -c "nc -d -w 60 198.51.100.10 5004 > /dev/null" &
 sleep 2
-p="$(jexec slow ping -c 20 -i 0.1 -q 198.51.100.10 | tail -1)"
+p="$(jexec slow ping -c 20 -i 0.1 -q 198.51.100.10 | tail -2 | tr '\n' ' ')"
 avg="$(echo "$p" | sed -n 's/.*= [0-9.]*\/\([0-9.]*\)\/.*/\1/p')"
-between "${avg:-999}" 0 60 && ok "and the limited one answers in $avg ms while it does" || bad "the limited device while it downloads" "$p"
+between "${avg:-999}" 0 25 && echo "$p" | grep -q " 0.0% packet loss" && ok "and the limited one answers in $avg ms while it does" || bad "the limited device while it downloads" "$p"
 kill %1 %2 2>/dev/null; sleep 1
 
 # ---- UniSense's own tool, with this machine's pf, dummynet and ARP table. Only configd is made up
 W=/tmp/us; mkdir -p "$W/profiles" "$W/plug"
-grep -v dnpipe limits.conf > "$W/none.conf"
+grep -v dnqueue limits.conf > "$W/none.conf"
 mac="$(arp -an | sed -n 's/^? (192.168.1.10) at \([0-9a-f:]*\) .*/\1/p')"
 config() { # <limit> or nothing
 	cat > "$W/config.xml" <<X
-<opnsense><OPNsense><TrafficShaper><pipes><pipe uuid="d"><number>10001</number><enabled>1</enabled></pipe><pipe uuid="u"><number>10002</number><enabled>1</enabled></pipe></pipes></TrafficShaper>
+<opnsense><OPNsense><TrafficShaper><pipes><pipe uuid="d"><number>10001</number><enabled>1</enabled></pipe><pipe uuid="u"><number>10002</number><enabled>1</enabled></pipe></pipes><queues><queue uuid="qd"><number>10001</number><enabled>1</enabled></queue><queue uuid="qu"><number>10002</number><enabled>1</enabled></queue></queues></TrafficShaper>
 <unisense><limits><limits>$1</limits></limits><profiles/></unisense></OPNsense></opnsense>
 X
 }
@@ -108,8 +110,8 @@ X
 chmod +x "$W/configctl"
 export UNISENSE_CONFIG_XML="$W/config.xml" UNISENSE_CONFIG="$W/config.xml" UNISENSE_PROFILES_DIR="$W/profiles" UNISENSE_DB_DIR="$W" UNISENSE_CONFIGCTL="$W/configctl" UNISENSE_PLUGIN="$W/plug/unisense.inc" PYTHONDONTWRITEBYTECODE=1
 TOOL=../../misc/theme-unisense/src/opnsense/scripts/unisense/limits.py
-pfctl -qf "$W/none.conf"; pfctl -q -k 192.168.1.10; dnctl pipe 10001 delete; dnctl pipe 10002 delete
-LIMIT="<limit uuid=\"x\"><slot>1</slot><kind>device</kind><who>$mac</who><down>20</down><up>4</up><pipe_down>d</pipe_down><pipe_up>u</pipe_up></limit>"
+pfctl -qf "$W/none.conf"; pfctl -q -k 192.168.1.10; for n in 10001 10002; do dnctl queue $n delete; dnctl pipe $n delete; done
+LIMIT="<limit uuid=\"x\"><slot>1</slot><kind>device</kind><who>$mac</who><down>20</down><up>4</up><pipe_down>d</pipe_down><pipe_up>u</pipe_up><queue_down>qd</queue_down><queue_up>qu</queue_up></limit>"
 is "no limit yet" "$(down slow 200)" 100 99999
 # a download that is running when the limit comes
 jexec inet timeout 60 sh -c "dd if=/dev/zero bs=1m count=100000 2>/dev/null | nc -N -l 5005" &
@@ -147,7 +149,7 @@ python3 "$TOOL" apply; echo
 [ ! -e "$W/plug/unisense.inc" ] && ok "taken away: OPNsense gets no rules from UniSense any more" || bad "the plugin file" "is still there"
 is "full speed again" "$(down slow 200)" 100 99999
 # pipes that do not come: never a rule without its pipe
-dnctl pipe 10001 delete 2>/dev/null; dnctl pipe 10002 delete 2>/dev/null; touch "$W/broken"; config "$LIMIT"
+for n in 10001 10002; do dnctl queue $n delete; dnctl pipe $n delete; done 2>/dev/null; touch "$W/broken"; config "$LIMIT"
 out="$(python3 "$TOOL" apply)"; echo "$out"
 [ "$out" = '{"ok":false,"error":"pipes"}' ] && ok "without its pipes it says so" || bad "without its pipes" "$out"
 is "…and the device is not cut off" "$(down slow 200)" 100 99999

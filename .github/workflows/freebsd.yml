@@ -1,19 +1,38 @@
 name: On a real FreeBSD
+
+# pf, dummynet and sockstat as UniSense uses them. The rest of the tests run on Linux with OPNsense's own code.
 on:
   push:
-    branches: ['lab/**']
+    branches: [main, 'lab/**']
+    paths: ['tests/freebsd/**', '.github/workflows/freebsd.yml', 'misc/theme-unisense/src/etc/**', '**/Limits.*', '**/limits.py', '**/unisense/plugin.inc', '**/LowPing.*', '**/lowping.py', '**/linetest.py', '**/blockpage.py', '**/internet.py', '**/watch.py']
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
-  lab:
+  limits:
+    name: Speed limits, low ping, line test, block page, keep watch (FreeBSD ${{ matrix.release }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['14.3', '15.0']
     steps:
       - uses: actions/checkout@v7
       - uses: vmactions/freebsd-vm@v1
         with:
-          release: '14.3'
+          release: ${{ matrix.release }}
           usesh: true
           copyback: false
           prepare: pkg install -y python3
-          run: sh tests/freebsd/lowping.sh
+          run: |
+            set -e
+            sh tests/freebsd/blockpage.sh
+            sh tests/freebsd/limits.sh
+            sh tests/freebsd/watch.sh
+            sh tests/freebsd/lowping.sh        # last: it loads ipfw
+            # the boot time as internet.py takes it, without a program for it every minute
+            cd misc/theme-unisense/src/opnsense/scripts/unisense
+            python3 -B -c "import internet, time; a, b = internet.booted(time.time()), internet.boot_time(); print('boot', a, b); assert abs(a - b) < 5"
