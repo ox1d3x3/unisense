@@ -992,7 +992,8 @@ export default class UnisenseInternet extends BaseWidget {
             <div class="usd-info">
                 <div class="usd-kv" data-box="host"><small>${T('hostName', 'Name')}</small><b data-usd="host">–</b><span data-usd="domain"></span></div>
                 <a class="usd-kv" href="/ui/core/firmware" data-box="os"><small>OPNsense</small><b data-usd="os">–</b><span data-usd="base"></span></a>
-                <a class="usd-kv" href="/ui/core/firmware#checkupdate" data-box="updates"><small>${T('updates', 'Updates')}</small><b data-usd="updates">–</b></a>
+                <div class="usd-kv" data-box="updates"><small>${T('updates', 'Updates')}</small><b data-usd="updates">–</b>
+                    <button type="button" class="usd-uni-btn is-check" data-usd="fw-go">${T('checkNow', 'Check now')}</button></div>
                 <a class="usd-kv" href="/ui/core/backup/history/this" data-box="config"><small>${T('configChanged', 'Last configuration change')}</small><b data-usd="config">–</b></a>
                 <div class="usd-kv" data-box="clock"><small>${T('clock', 'Date and time')}</small><b data-usd="clock">–</b></div>
                 <div class="usd-kv usd-uni" data-usd="uni" data-box="uni"><small>UniSense</small><b data-usd="uni-ver">–</b><span data-usd="uni-sub"></span>
@@ -1045,6 +1046,16 @@ export default class UnisenseInternet extends BaseWidget {
             }                       // and answer nothing: jQuery takes "false" for "swallow this click"
         });
         this.bindDrag(root);
+        root.on('click', '[data-usd="fw-go"]', (e) => {
+            if (!this.arranging) {
+                this.openFirmware(e.currentTarget);
+            }
+        });
+        this.onFirmware = (e) => {
+            this.fw = e.detail;
+            this.paintFirmware(root, e.detail);
+        };
+        document.addEventListener('unisense:firmware', this.onFirmware);
         root.on('click', '[data-usd="tidy"]', () => this.tidyAsk(root));
         root.on('click', '[data-usd="tidy-no"]', () => root.find('[data-usd="tidy-ask"]').prop('hidden', true).empty());
         root.on('click', '[data-usd="tidy-go"]', () => this.tidyGo(root));
@@ -1366,8 +1377,11 @@ export default class UnisenseInternet extends BaseWidget {
             root.find('[data-usd="os"]').text(os.replace(/^OPNsense\s*/i, '').replace(/-(amd64|arm64|aarch64)$/, '') || '–');
             root.find('[data-usd="base"]').text(vers.filter((x) => x !== os).join(' · ')).attr('title', vers.join('\n'));
             const upd = String(info.updates || '');
-            root.find('[data-usd="updates"]').text(/check for updates/i.test(upd) ? T('checkUpd', 'Check now') : upd || '–').attr('title', upd)
-                .toggleClass('is-warn', /available|update[s]? to|reboot/i.test(upd) && !/check for updates/i.test(upd));
+            /* OPNsense says one of two sentences; what the update window found since is newer */
+            if (!this.fw) {
+                const waits = /pending|available|reboot/i.test(upd);
+                this.paintFirmware(root, waits ? { kind: 'update' } : /check for updates/i.test(upd) ? { kind: 'unknown' } : { kind: 'text', text: upd });
+            }
         }
         if (time) {
             /* "Thu Dec 31 14:23:03 AWST 2026": the day and the time are enough, the rest on hover */
@@ -1379,6 +1393,27 @@ export default class UnisenseInternet extends BaseWidget {
         if (!info && !time && !this.infoAt) {
             root.find('[data-usd="host"]').text(T('noAccess', 'not available'));
         }
+    }
+
+    /* OPNsense's own updates: what waits, and the window that installs it (js/unisense/firmware.js) */
+    paintFirmware(root, u) {
+        const T = (k, f) => this.t(k, f);
+        const waits = u.kind === 'update' || u.kind === 'upgrade';
+        const n = u.count || 0;
+        root.find('[data-usd="updates"]').toggleClass('is-warn', waits).text(u.kind === 'none' ? T('fwNone', 'Up to date') : u.kind === 'upgrade' ? `${u.target} ${T('available', 'available')}` :
+            waits ? (n ? `${n} ${n === 1 ? T('fwOne', 'package') : T('fwMany', 'packages')}` : T('fwWaiting', 'Available')) : u.text || T('fwUnknown', 'None waiting'));
+        root.find('[data-usd="fw-go"]').toggleClass('is-check', !waits).text(waits ? T('fwSee', 'See and install') : T('checkNow', 'Check now'));
+    }
+
+    async openFirmware(btn) {
+        btn.disabled = true;
+        try {
+            await import('/ui/js/unisense/firmware.js?v=' + stamp());
+            window.UniSenseFirmware.open();
+        } catch (e) {
+            window.location.href = '/ui/core/firmware#checkupdate';         // OPNsense's own page does the same
+        }
+        btn.disabled = false;
     }
 
     /* dev logs: a way in from the dashboard, and whether they are recording */
@@ -1802,6 +1837,7 @@ export default class UnisenseInternet extends BaseWidget {
         if (this.unfit) {
             this.unfit();
         }
+        document.removeEventListener('unisense:firmware', this.onFirmware);
         if (this.colSeen) {
             this.colSeen.disconnect();
         }

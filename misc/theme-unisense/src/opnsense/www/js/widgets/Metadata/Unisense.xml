@@ -245,12 +245,17 @@
             <evUpdated>installed</evUpdated>
             <evWifi>Wi-Fi changed or restarted from here</evWifi>
             <quiet>Nothing happened in the last 7 days.</quiet>
-            <checkUpd>Check now</checkUpd>
             <devlogsHint>Record when something misbehaves</devlogsHint>
             <devlogsOn>Recording</devlogsOn>
             <errHow>Errors since you opened this page: check the cable and the speed of this port.</errHow>
             <gateway>Gateway</gateway>
             <of>of</of>
+            <fwNone>Up to date</fwNone>
+            <fwOne>package</fwOne>
+            <fwMany>packages</fwMany>
+            <fwWaiting>Available</fwWaiting>
+            <fwUnknown>None waiting</fwUnknown>
+            <fwSee>See and install</fwSee>
         </translations>
     </unisenseinternet>
 </metadata>

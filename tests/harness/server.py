@@ -289,6 +289,138 @@ def internet_status(ping=False):
 BIG = {'on': False, 'was': {}}
 
 
+class Firmware:
+    """OPNsense's updater, as core's FirmwareController and scripts/firmware answer: a job takes seconds, the web server
+    restarts in every update, a new kernel restarts the firewall. Tests set 'plan' and read 'calls'."""
+    CLEAN = {'version': '26.7.10', 'plan': 'reboot', 'zfs': True, 'snaps': [], 'calls': [], 'job': None, 'log': '***GOT REQUEST TO AUDIT HEALTH***\nCurrently running OPNsense 26.7.10 at Mon Dec 14 10:00:00 AWST 2026\n***DONE***\n',
+             'checked': False, 'left': 0, 'boot': 0, 'deny': 0, 'full': False, 'fast': 1.0}
+    S = json.loads(json.dumps(CLEAN))
+
+    PKGS = [('opnsense', '26.7.10', '26.7.11', 'OPNsense'), ('opnsense-update', '26.7.9', '26.7.11', 'OPNsense'), ('os-crowdsec', '1.0.12', '1.0.13', 'OPNsense'), ('os-theme-extra', '1.2', '1.3', 'mimugmail'),
+            ('curl', '8.16.0', '8.17.0', 'OPNsense'), ('openssl35', '3.5.9', '3.5.10', 'OPNsense'), ('php84', '8.4.14', '8.4.15', 'OPNsense'), ('python313', '3.13.9', '3.13.10', 'OPNsense'), ('suricata', '8.0.2', '8.0.3', 'OPNsense'),
+            ('unbound', '1.24.1', '1.24.2', 'OPNsense'), ('sudo', '1.9.17p2', '1.9.18', 'OPNsense'), ('strongswan', '6.0.3', '6.0.4', 'OPNsense')]
+
+    @classmethod
+    def reset(cls, **kw):
+        cls.S = dict(json.loads(json.dumps(cls.CLEAN)), **kw)
+
+    @classmethod
+    def away(cls):
+        """is anything there to answer? (the web page restarts in an update, the firewall after it)"""
+        s, now = cls.S, time.time()
+        j = s['job']
+        if j and j['kind'] in ('UPDATE', 'UPGRADE'):
+            t = (now - j['t']) / s['fast']
+            if 3 < t < 4.5:
+                return True
+            if j['end'] == 'REBOOT' and t > 8:
+                if t < 14:
+                    return True
+                s.update(boot=now - 20, job=None, checked=False, log='')
+        return False
+
+    @classmethod
+    def tick(cls):
+        s = cls.S
+        j = s['job']
+        if not j:
+            return
+        t = (time.time() - j['t']) / s['fast']
+        lines = [x for at, x in j['lines'] if t >= at]
+        s['log'] = '***GOT REQUEST TO %s***\nCurrently running OPNsense %s at %s\n' % (j['name'], j['was'], j['at']) + '\n'.join(lines) + '\n'
+        if t >= j['over']:
+            s['log'] += '***%s***\n' % j['end']
+            if j['kind'] == 'CHECK':
+                s['checked'] = True
+            if j['end'] == 'DONE':
+                s['job'] = None
+
+    @classmethod
+    def run(cls, kind):
+        s = cls.S
+        plan = s['plan']
+        j = {'kind': kind, 'name': 'CHECK FOR UPDATES' if kind == 'CHECK' else kind, 't': time.time() + .6, 'at': time.strftime('%c'), 'was': s['version'], 'end': 'DONE', 'over': 2, 'lines': [(0, 'Updating OPNsense repository catalogue...')]}
+        if kind == 'CHECK':
+            s['checked'] = False
+        else:
+            n = len(cls.PKGS)
+            j['lines'] += [(1 + i * .1, '[%d/%d] Fetching %s-%s.pkg: .......... done' % (i + 1, n, p[0], p[2])) for i, p in enumerate(cls.PKGS)] + [(2.2, 'Checking integrity... done (0 conflicting)')]
+            j['lines'] += [(2.3 + i * .05, '[%d/%d] Upgrading %s from %s to %s...' % (i + 1, n, p[0], p[1], p[2])) for i, p in enumerate(cls.PKGS)]
+            j['over'] = 6
+            if plan == 'fail':
+                j['lines'] += [(5, 'Partial update failure detected: report this error log to OPNsense.')]
+            else:
+                if plan == 'reboot' or kind == 'UPGRADE':
+                    j['lines'] += [(4.6, 'Fetching base-26.7.11-amd64.txz: .......... done'), (5.2, 'Installing kernel-26.7.11-amd64.txz... done')]
+                    j['end'] = 'REBOOT'
+                s['version'] = '27.1' if kind == 'UPGRADE' else '26.7.11'
+        s['job'] = j
+
+    @classmethod
+    def status(cls):
+        s = cls.S
+        prod = {'product_id': 'opnsense', 'product_version': s['version'], 'product_name': 'OPNsense', 'product_check': None}
+        if not s['checked']:
+            return {'product': prod, 'status_msg': 'Firmware status requires to check for update first to provide more information.', 'status': 'none'}
+        d = {'product_id': 'opnsense', 'product_target': 'opnsense', 'product_version': s['version'], 'last_check': 'now', 'connection': 'ok', 'repository': 'ok', 'needs_reboot': '0', 'upgrade_major_version': '', 'upgrade_major_message': '',
+             'upgrade_packages': [], 'remove_packages': [], 'new_packages': [], 'upgrade_sets': [], 'all_packages': [], 'all_sets': []}
+        d['product'] = dict(prod, product_check=dict(d))
+        if s['plan'] == 'nomirror':
+            return dict(d, connection='unresolved', status='error', status_msg='No address record found for the selected mirror.')
+        if s['plan'] == 'major' and s['version'] != '27.1':
+            sets = [{'name': n, 'current_version': '26.7.10', 'new_version': '27.1', 'repository': 'OPNsense', 'size': str(z)} for n, z in (('base', 91_000_000), ('kernel', 41_000_000), ('packages', 780_000_000))]
+            return dict(d, status='upgrade', status_reboot='1', upgrade_major_version='27.1', upgrade_sets=sets, all_sets={x['name']: {'reason': 'upgrade', 'old': '26.7.10', 'new': '27.1', 'repository': 'OPNsense', 'name': x['name']} for x in sets},
+                        upgrade_major_message='<p>Read the <a href="https://docs.opnsense.org/releases.html">migration notes</a>. <img src=x onerror=alert(1)><script>alert(1)</script></p>', status_msg='There are 3 updates available.')
+        if s['version'] in ('26.7.11', '27.1') and not s['left']:
+            return dict(d, status='none', status_msg='There are no updates available on the selected mirror.')
+        pk = [('dnsmasq', '2.91', '2.92', 'OPNsense')] if s['version'] == '26.7.11' else cls.PKGS
+        allp = {p[0]: {'reason': 'upgrade', 'old': p[1], 'new': p[2], 'repository': p[3], 'name': p[0]} for p in pk}
+        up = [{'name': p[0], 'repository': p[3], 'current_version': p[1], 'new_version': p[2]} for p in pk]
+        gone, new = [], []
+        if len(pk) > 1:
+            gone = [{'name': 'py311-oldlib', 'version': '1.4', 'repository': 'OPNsense'}]
+            new = [{'name': 'py313-newlib', 'version': '2.0', 'repository': 'OPNsense'}]
+            allp['py311-oldlib'] = {'reason': 'obsolete', 'new': 'N/A', 'old': '1.4', 'name': 'py311-oldlib', 'repository': 'OPNsense'}
+            allp['py313-newlib'] = {'new': '2.0', 'reason': 'new', 'name': 'py313-newlib', 'repository': 'OPNsense', 'old': 'N/A'}
+            if s['plan'] == 'reboot':
+                for n, z in (('base', 91_000_000), ('kernel', 41_000_000)):
+                    up.append({'name': n, 'size': str(z), 'repository': 'OPNsense', 'current_version': '26.7.10', 'new_version': '26.7.11'})
+                    allp[n] = {'reason': 'upgrade', 'old': '26.7.10', 'new': '26.7.11', 'repository': 'OPNsense', 'name': n}
+        rb = '1' if s['plan'] == 'reboot' and len(pk) > 1 else '0'
+        return dict(d, status='update', status_reboot=rb, needs_reboot=rb, upgrade_packages=up, remove_packages=gone, new_packages=new, all_packages=allp, status_msg='There are %d updates available, total download size is 214.3MiB.' % len(allp))
+
+    @classmethod
+    def api(cls, path, method, body):
+        s = cls.S
+        cls.tick()
+        if s['deny']:
+            return s['deny'], {'status': s['deny'], 'message': 'no'}
+        what = path.split('/api/core/')[1]
+        if method == 'POST':
+            s['calls'].append(what)
+        if what == 'firmware/running':
+            return 200, {'status': 'busy' if s['job'] else 'ready'}
+        if what == 'firmware/upgradestatus':
+            log = s['log']
+            return 200, {'status': 'done' if '***DONE***' in log else 'reboot' if '***REBOOT***' in log else 'running' if log else 'error', 'log': log}
+        if what == 'firmware/status':
+            return 200, cls.status()
+        if what.startswith('firmware/changelog/'):
+            return 200, {'status': 'ok', 'version': '26.7.11', 'date': 'now', 'html': '<p>Hello there,</p><ul><li>system: a fix</li><li onclick="alert(1)">web: <b>another</b> <a href="javascript:alert(1)">one</a><img src=x onerror=alert(1)></li></ul>'}
+        if what in ('firmware/check', 'firmware/update', 'firmware/upgrade') and method == 'POST':
+            cls.run(what.split('/')[1].upper())
+            return 200, {'status': 'ok', 'msg_uuid': 'x'}
+        if what == 'snapshots/is_supported':
+            return 200, {'supported': s['zfs']}
+        if what == 'snapshots/add' and method == 'POST':
+            if not s['full']:
+                s['snaps'].append({'uuid': str(len(s['snaps'])), 'name': body.get('name'), 'note': body.get('note'), 'active': '-'})
+            return 200, {'status': 'OK'}
+        if what == 'snapshots/search':
+            return 200, {'rows': [{'uuid': 'x', 'name': 'default', 'active': 'NR'}] + s['snaps'], 'rowCount': 1, 'total': 1, 'current': 1}
+        return 404, {'errorMessage': 'Endpoint not found'}
+
+
 def big_box(on):
     """a real home firewall instead of the lab's: one PPPoE gateway, six ports, a bridge with old errors, 18 services,
     four cores that are equally warm, a long host name, ten devices of which half have no name"""
@@ -704,6 +836,14 @@ class Handler(SimpleHTTPRequestHandler):
 
     def api(self):
         path = urlparse(self.path).path
+        if Firmware.away():
+            return self._json({'errorMessage': 'Bad gateway'}, 502)
+        if path.startswith('/api/core/firmware/') or path.startswith('/api/core/snapshots/'):
+            code, d = Firmware.api(path, self.command, self.sh_body() if self.command == 'POST' else {})
+            return self._json(d, code)
+        if path == '/api/diagnostics/system/system_time' and Firmware.S['boot']:
+            t = int(time.time() - Firmware.S['boot'])
+            return self._json(dict(MOCKS[path], uptime='00:%02d:%02d' % (t // 60, t % 60)))
         if path == '/api/unisense/limits/get':
             return self._json({'ok': True, 'error': LIMITS['error'], 'limits': LIMITS['rows']})
         if path == '/api/unisense/limits/set':

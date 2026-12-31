@@ -2969,6 +2969,78 @@ def main():
         check(q.evaluate("document.querySelector('.usi').getAnimations({ subtree: true }).filter(a => a.animationName).length") == 0, 'with "reduce motion" nothing moves by itself')
         c.close(); _dash.Handler.DASH_SAVED = None; _dash.big_box(False)
 
+        # ---- firewall updates from the dashboard (1.61): OPNsense's updater, followed by UniSense's window
+        from server import Firmware as FW
+        import server as _dash
+        _dash.big_box(True)
+        _dash.Handler.DASH_SAVED = {'options': {}, 'widgets': [{'id': 'unisenseinternet', 'x': 0, 'y': 0, 'w': 12}]}
+        ctx = b.new_context(viewport={'width': 1500, 'height': 1000}); q = ctx.new_page(); errs = []
+        q.on('pageerror', lambda e: errs.append(str(e))); q.on('dialog', lambda d: (errs.append('dialog ' + d.message), d.dismiss()))
+        tile = lambda: ' '.join(q.inner_text('.usi [data-box=updates]').split())
+        text = lambda: ' '.join(q.inner_text('.ufw .modal-content').split())
+        def opened(**kw):
+            FW.reset(**kw)
+            q.goto(f'{base}/dashboard.html'); q.wait_for_function("/\\w/.test((document.querySelector('.usi [data-usd=updates]') || { textContent: '' }).textContent.replace('–', ''))", timeout=20000)
+            q.click('.usi [data-usd="fw-go"]'); q.wait_for_selector('.ufw .modal-body', timeout=8000)
+        def twice():
+            q.click('.ufw [data-ufw=go]'); q.wait_for_timeout(200); armed = q.inner_text('.ufw [data-ufw=go]'); calls = list(FW.S['calls'])
+            q.click('.ufw [data-ufw=go]')
+            return armed, calls
+        opened()
+        check('Looking for updates' in text(), 'Updates: the button on the dashboard opens the window and looks at once')
+        q.wait_for_selector('.ufw [data-ufw=go]', timeout=15000); q.wait_for_selector('.ufw [data-ufw=point]', timeout=8000)
+        g = q.evaluate("Object.fromEntries([...document.querySelectorAll('.ufw-pkgs details')].map(d => [d.className, [...d.querySelectorAll('li')].map(l => l.innerText.replace(/\\s+/g, ' ').trim())]))")
+        check(sum(len(v) for v in g.values()) == 16 and list(g)[0] == 'is-gone' and g['is-gone'] == ['py311-oldlib 1.4'] and any(x.startswith('kernel 26.7.10') and x.endswith('26.7.11') for x in g['is-system']) and
+              any('mimugmail' in x for x in g['is-plugin']) and 'restarts at the end' in text() and '214.3 MB to download' in text() and 'OPNsense 26.7.11: 16 packages' in text(), f'every package with its old and new version, what goes away first, and whether it restarts {g}')
+        check(tile().startswith('UPDATES 16 packages') and 'See and install' in tile(), f'the box on the dashboard knows it too {tile()}')
+        q.click('.ufw [data-ufw=notes] summary'); q.wait_for_selector('.ufw [data-ufw=changes] li', timeout=5000)
+        n = q.evaluate("(() => { const e = document.querySelector('.ufw [data-ufw=changes]'); return [e.innerText, e.querySelectorAll('img, script, [onclick], [onerror], a[href]').length]; })()")
+        check('a fix' in n[0] and n[1] == 0, f'the release notes: text, lists and links, nothing that runs {n}')
+        armed, calls = twice()
+        check('press again' in armed and not any(x in ('firmware/update', 'snapshots/add') for x in calls), f'the first press only asks: {armed}')
+        q.wait_for_selector('.ufw-steps .is-now:has-text("Download")', timeout=8000)
+        check(len(FW.S['snaps']) == 1 and FW.S['snaps'][0]['name'].startswith('before-update-') and FW.S['calls'].index('snapshots/add') < FW.S['calls'].index('firmware/update'), f"a restore point is made, and only then the update starts {FW.S['calls']}")
+        q.wait_for_function("/package \\d+ of 12/.test(document.querySelector('.ufw [data-ufw=line]').textContent)", timeout=8000)
+        # closed in the middle: it goes on, and is found again
+        q.click('.ufw .close'); q.wait_for_selector('.ufw', state='detached', timeout=5000); q.wait_for_timeout(300)
+        check(FW.S['job'] is not None, 'the window can be closed, the update goes on')
+        q.click('.usi [data-usd="fw-go"]'); q.wait_for_selector('.ufw-steps .is-now', timeout=12000)
+        check(FW.S['calls'].count('firmware/update') == 1 and FW.S['calls'].count('firmware/check') == 1, f"opened again it follows the same update, nothing is started twice {FW.S['calls']}")
+        q.wait_for_selector('.ufw-steps .is-now:has-text("Restart")', timeout=20000)
+        q.wait_for_selector('.ufw-head.is-ok', timeout=60000)
+        check('up to date' in text() and '26.7.11' in text() and 'Updated in' in text() and 'before-update-' in text(), f'after the restart it looks again: up to date, with the version that runs now {text()[:200]}')
+        check(tile().startswith('UPDATES Up to date'), f'and so does the box on the dashboard {tile()}')
+        # no restart, one package left after the first round
+        opened(plan='plain', left=1); q.wait_for_selector('.ufw [data-ufw=point]', timeout=15000)
+        check('No restart needed' in text(), 'an update without a new kernel says so')
+        q.uncheck('.ufw [data-ufw=point]'); twice(); q.wait_for_selector('.ufw-head:has-text("1 package to update")', timeout=30000)
+        check(not FW.S['snaps'] and 'dnsmasq' in text(), 'without a restore point if you say so; what is left after the first round is offered')
+        # no restore point possible: nothing starts
+        opened(full=True); q.wait_for_selector('.ufw [data-ufw=point]', timeout=15000); twice()
+        q.wait_for_selector('.ufw-head.is-crit', timeout=10000)
+        check('nothing was updated' in text() and 'firmware/update' not in FW.S['calls'], 'a restore point that could not be made stops it before anything changed')
+        opened(zfs=False); q.wait_for_selector('.ufw-safe.is-none', timeout=15000)
+        check('ZFS' in text() and q.locator('.ufw a[href="/ui/core/backup/restore"]').count() == 1, 'a firewall without ZFS: it says so and points to the configuration backup')
+        # it fails; no mirror; no privilege; signed out
+        opened(plan='fail'); q.wait_for_selector('.ufw [data-ufw=point]', timeout=15000); twice()
+        q.wait_for_selector('.ufw-head.is-crit', timeout=25000)
+        check('stopped before the end' in text() and 'before-update-' in text() and 'Partial update failure' in q.evaluate("document.querySelector('.ufw-log pre').textContent"), 'an update that fails: said plainly, with the restore point and what the updater wrote')
+        opened(plan='nomirror'); q.wait_for_selector('.ufw-head.is-crit', timeout=15000)
+        check('No address record' in text(), 'no answer from the mirror: why, and where to look')
+        opened(deny=403); q.wait_for_selector('.ufw-head.is-warn', timeout=8000)
+        check('System: Firmware' in text() and not FW.S['calls'], 'without the privilege: which one is missing')
+        opened(deny=401); q.wait_for_selector('.ufw-head.is-warn', timeout=8000)
+        check('signed out' in text(), 'signed out meanwhile: said, with a way back')
+        # a new major version is its own decision
+        opened(plan='major'); q.wait_for_selector('.ufw [data-ufw=go]', timeout=15000)
+        maj = q.evaluate("(() => { const e = document.querySelector('.ufw [data-ufw=major]'); return [e.innerText, e.querySelectorAll('img, script').length, e.querySelector('a').href]; })()")
+        check('new major version' in text() and q.inner_text('.ufw [data-ufw=go]') == 'Upgrade to 27.1' and 'migration notes' in maj[0] and maj[1] == 0 and maj[2].startswith('https://docs.opnsense.org'), f'a new major version: its own words and button, OPNsense\'s message first {maj}')
+        for w in (1500, 390):
+            q.set_viewport_size({'width': w, 'height': 844}); q.wait_for_timeout(300)
+            check(q.evaluate("(() => { const m = document.querySelector('.ufw .modal-content'); return m.scrollWidth <= m.clientWidth + 1 && m.getBoundingClientRect().right <= innerWidth; })()"), f'the window fits {w} px')
+        check(not errs, 'firewall updates: no page errors: ' + '; '.join(errs))
+        ctx.close(); FW.reset(); _dash.Handler.DASH_SAVED = None; _dash.big_box(False)
+
         # ---- the live graph after the page was in the background: no line across the time nobody measured
         c = b.new_context(viewport={'width': 800, 'height': 400}); q = c.new_page()
         q.goto(f'{base}/dashboard.html'); q.wait_for_function('window.UniSenseSpeed', timeout=15000)

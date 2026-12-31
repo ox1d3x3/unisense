@@ -39,6 +39,12 @@ or email.
 Plugin Changelog
 ================
 
+1.61.0
+
+* Firewall updates from the dashboard: every package with its old and new
+  version, a restore point first, and all of them installed in one go by
+  OPNsense's own updater, with its progress, the restart and a last check
+
 1.60.1
 
 * Dashboard card: links work again (1.60.0 swallowed every click)
