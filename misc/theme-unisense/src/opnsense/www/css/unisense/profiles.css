@@ -9,7 +9,7 @@
 .upr-notifybox { max-width: 900px; margin-top: 16px; }
 .upr .ush-card + .ush-card { margin-top: 16px; }
 /* card bodies: the same 16px inset as Shield's own cards */
-.upr .ush-card, .upr-newcard, .upr-notify { padding-bottom: 14px; }
+.upr .ush-card, .upr-newcard, .upr-notify.is-open { padding-bottom: 14px; }
 .upr .ush-card > :not(.utm-card-head):not(.ush-help),
 .upr-newcard > :not(.utm-card-head):not(.ush-help),
 .upr-notify > :not(.utm-card-head):not(.ush-help) { margin-left: 16px; margin-right: 16px; }

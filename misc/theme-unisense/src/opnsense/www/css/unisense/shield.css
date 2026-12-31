@@ -440,21 +440,6 @@
   .ush-tl-legend { flex-basis: 100%; margin: 6px 0 0; }
 }
 
-/* ------------------------------------------------------------------ note */
-.ush-note {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  margin: 16px 0 0;
-  padding: 12px 14px;
-  border-radius: var(--utm-radius-sm);
-  background: var(--utm-surface-2);
-  color: var(--utm-text-2);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-.ush-note .fa { margin-top: 2px; color: var(--utm-accent); }
-
 /* --------------------------------------------------- allow (timed exceptions) */
 .ush { position: relative; }
 .ush-remote > span > code { align-self: flex-start; }
@@ -653,10 +638,38 @@
 @media (max-width: 640px) { .ush-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* ---------------------------------------------------------------- Overview = activity, Settings = the folding sections */
-#ush:not(.is-settings) .ush-side, #ush:not(.is-settings) .ush-note, #ush:not(.is-settings) .utm-attrib { display: none; }
+#ush:not(.is-settings) .ush-side, #ush:not(.is-settings) ~ #ush-games { display: none; }
 #ush.is-settings .ush-main, #ush.is-settings .ush-stats, #ush.is-settings .ush-tl, #ush.is-settings > .utm-head, #ush.is-settings [data-ush="banner"] { display: none; }
 #ush .ush-grid:has(> .ush-main) { grid-template-columns: minmax(0, 1fr); }
-#ush.is-settings .ush-side { max-width: 900px; }
+
+/* Settings: the sections, and beside them what they mean for games */
+[data-ush-pane]:has(> #ush.is-settings) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+[data-ush-pane] > #ush.is-settings ~ .upr-notifybox { max-width: none; margin: 0; }
+@media (min-width: 1200px) {
+  [data-ush-pane]:has(> #ush.is-settings) { grid-template-columns: minmax(0, 1.7fr) minmax(320px, 1fr); grid-template-rows: auto 1fr; }
+  #ush-games { grid-column: 2; grid-row: 1 / 3; }
+}
+@media (min-width: 2400px) {               /* a 4K screen: two by two, no bars across it */
+  #ush.is-settings .ush-side { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+  [data-ush-pane] > #ush.is-settings ~ .upr-notifybox { width: calc(50% - 8px); }
+}
+.ush-games { margin: 0; }
+.ush-games-sum { margin-left: auto; font-size: 13px; font-weight: 600; }
+.ush-games-sum.is-ok { color: var(--utm-ok-text, #2e9e5b); }
+.ush-games-sum.is-warn { color: var(--utm-warn-text); }
+.ush-games ul { display: grid; gap: 14px; margin: 0; padding: 16px 18px; list-style: none; }
+.ush-games li { display: flex; gap: 11px; }
+.ush-games li > .fa { margin-top: 3px; color: var(--utm-text-3); }
+.ush-games li.is-ok > .fa { color: var(--utm-ok); }
+.ush-games li.is-warn > .fa { color: var(--utm-warn-text); }
+.ush-games li b, .ush-games-help b { display: block; color: var(--utm-heading); font-size: 13.5px; font-weight: 600; }
+.ush-games li span, .ush-games-help span { color: var(--utm-text-2); font-size: 13px; line-height: 1.5; }
+.ush-games .btn-link { padding: 0; font-size: 13px; vertical-align: baseline; }
+.ush-games-help { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; padding: 0 14px 14px; }
+.ush-games-help > div { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 11px 13px 13px; border-radius: 10px; background: var(--utm-surface-2); }
+.ush-games-help .btn { margin-top: auto; }
+.ush-games-help span { margin-bottom: 6px; }
+#ush-games .utm-attrib { margin-top: 10px; }
 .ush-sec > .utm-card-head { cursor: pointer; user-select: none; gap: 10px; }
 .ush-sec > .utm-card-head b { flex: 1; }
 .ush-sec-sum { color: var(--utm-text-2); font-size: 13px; font-weight: 500; }

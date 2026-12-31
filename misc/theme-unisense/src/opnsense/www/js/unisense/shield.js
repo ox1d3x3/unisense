@@ -313,14 +313,7 @@
                 '<small id="ush-auto-help" data-ush="auto-help"></small></span></div>' +
                 '<div class="ush-row"><button type="button" class="btn btn-default btn-sm" data-ush-action="save-keys">' + esc(t('save', 'Save')) + '</button>' +
                 '<span class="ush-msg" data-ush="keys-msg"></span></div>') +
-            '</div></div>' +
-            '<div class="ush-note"><i class="fa fa-gamepad"></i><span>' + esc(t('gaming', 'Gaming-safe: Shield only adds lookups in the firewall address tables. Nothing is inspected or slowed down, and scanner lists never touch your outgoing connections.')) + '</span></div>' +
-            '<div class="utm-attrib">Lists: <a href="https://www.spamhaus.org/drop/" target="_blank" rel="noopener">Spamhaus DROP</a> · ' +
-            '<a href="https://abuse.ch" target="_blank" rel="noopener">abuse.ch</a> · ' +
-            '<a href="https://rules.emergingthreats.net/" target="_blank" rel="noopener">Emerging Threats</a> · ' +
-            '<a href="https://cinsscore.com/" target="_blank" rel="noopener">CINS Army</a> · ' +
-            '<a href="https://isc.sans.edu/" target="_blank" rel="noopener">DShield</a> · countries: ' +
-            '<a href="https://db-ip.com" target="_blank" rel="noopener">DB-IP</a> (CC BY 4.0)</div>';
+            '</div></div>';
 
         q('lists-card').insertAdjacentHTML('beforeend', '<div class="ush-msg" data-ush="lists-msg"></div>');
         q('addons-card').insertAdjacentHTML('beforeend', '<ul class="ush-feeds ush-ids" data-ush="ids"></ul><div class="ush-msg" data-ush="ids-msg"></div>');
@@ -508,6 +501,7 @@
         renderForms();
         renderSummaries();
         renderTop();
+        renderGames();
         renderTimeline();
         renderCheckup();
         renderDevices();
@@ -630,12 +624,81 @@
         }
     }
 
+    /* Settings, beside the sections: does anything here get in the way of a game, and what to do when something does.
+       Each line comes from how this firewall is set now: [look, title, text, link, button] */
+    var games = document.getElementById('ush-games');
+    var ELSEWHERE = { adguard: 'AdGuard Home', pihole: 'Pi-hole', technitium: 'Technitium' };
+
+    function gameLines() {
+        var s = S.settings, ids = (S.status || {}).ids || {}, pv = S.privacy, n = s.countries.length, out = [];
+        if (ids.on && ids.ips) {
+            out.push(['warn', 'Suricata looks into your traffic', 'It is set to block, so every packet passes through it. That can cost speed and ping on a fast line.', '/ui/ids', 'Open Suricata']);
+        }
+        out.push(['ok', 'Shield adds no lag', 'It compares addresses with its lists and opens nothing. Lists of scanners only stop what comes in from the Internet.']);
+        if (pv && pv.provider === 'unbound') {
+            out.push(pv.gaming ? ['ok', 'Game services are never blocked by name', 'Logins, stores, matchmaking, anti-cheat and voice stay open, whatever the ad lists say.'] :
+                ['warn', 'Gaming-safe is off', 'An ad list may block a login or a store. Switch it on under Privacy.', '#privacy', 'Open Privacy']);
+        } else if (pv && ELSEWHERE[pv.provider]) {
+            out.push(['info', 'Names are blocked by ' + ELSEWHERE[pv.provider], 'Privacy can add the list of game services that must stay open.', '#privacy', 'Open Privacy']);
+        }
+        if (n) {
+            var names = s.countries.slice(0, n > 3 ? 3 : n).map(countryName).concat(n > 3 ? [(n - 3) + ' more'] : []).join(', ').replace(/, ([^,]*)$/, ' and $1');
+            out.push(['info', plural(n, 'country is', 'countries are') + ' blocked', 'Game servers and players in ' + names + ' can’t be reached.', 'countries', 'Change']);
+        }
+        if (s.enabled && s.feeds.indexOf('vpn') !== -1) {
+            out.push(['info', 'VPN apps are blocked', 'Xbox and PlayStation party chat stays open. A gaming VPN will not connect.', 'vpn', 'Change']);
+        }
+        return out;
+    }
+
+    function renderGames() {
+        if (!games || !S.settings) {
+            return;
+        }
+        var lines = gameLines(), warn = lines.filter(function (l) { return l[0] === 'warn'; }).length;
+        var ICON = { ok: 'fa-circle-check', warn: 'fa-triangle-exclamation', info: 'fa-circle-info' };
+        var go = function (where, text) {
+            return /^[#/]/.test(where) ? '<a href="' + esc(where) + '">' + esc(text) + '</a>' : '<button type="button" class="btn btn-link" data-ush-open="' + esc(where) + '">' + esc(text) + '</button>';
+        };
+        var html = '<div class="utm-card ush-games"><div class="utm-card-head"><b><i class="fa fa-gamepad" aria-hidden="true"></i> ' + esc(t('games', 'Shield and your games')) + '</b>' +
+            '<span class="ush-games-sum is-' + (warn ? 'warn' : 'ok') + '">' + (warn ? 'look at this' : 'nothing in the way') + '</span></div><ul>' + lines.map(function (l) {
+            return '<li class="is-' + l[0] + '"><i class="fa ' + ICON[l[0]] + '" aria-hidden="true"></i><div><b>' + esc(l[1]) + '</b><span>' + esc(l[2]) + (l[3] ? ' ' + go(l[3], l[4]) : '') + '</span></div></li>';
+        }).join('') + '</ul><div class="ush-games-help"><div><b>A game won’t connect?</b><span>See what was stopped for your devices, and press <i>Allow</i> on the line that belongs to it.</span>' +
+            '<button type="button" class="btn btn-default btn-sm" data-ush-open="stopped">What was stopped</button></div>' +
+            '<div><b>The ping jumps?</b><span>Mostly that is a full line, not Shield. Test it, and let UniSense keep the ping low.</span><a class="btn btn-default btn-sm" href="/ui/unisense/linetest">Speed &amp; Ping</a></div></div></div>' +
+            '<div class="utm-attrib">Lists: <a href="https://www.spamhaus.org/drop/" target="_blank" rel="noopener">Spamhaus DROP</a> · <a href="https://abuse.ch" target="_blank" rel="noopener">abuse.ch</a> · ' +
+            '<a href="https://rules.emergingthreats.net/" target="_blank" rel="noopener">Emerging Threats</a> · <a href="https://cinsscore.com/" target="_blank" rel="noopener">CINS Army</a> · ' +
+            '<a href="https://isc.sans.edu/" target="_blank" rel="noopener">DShield</a> · countries: <a href="https://db-ip.com" target="_blank" rel="noopener">DB-IP</a> (CC BY 4.0)</div>';
+        if (games.__html !== html) {
+            games.innerHTML = html;
+            games.__html = html;
+        }
+    }
+
+    if (games) {
+        games.addEventListener('click', function (e) {
+            var b = e.target.closest && e.target.closest('[data-ush-open]'), what = b && b.getAttribute('data-ush-open');
+            if (!what) {
+                return;
+            }
+            if (what === 'stopped') {
+                document.querySelector('[data-ush-tab="overview"]').click();
+                root.querySelector('[data-ush-filter="out"]').click();
+                q('recent-card').scrollIntoView({ block: 'center' });
+                return;
+            }
+            toggleSection(q(what + '-card').querySelector('.utm-card-head'), true);
+            q(what + '-card').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        });
+    }
+
     function loadPrivacy() {
         return fetchJson('/api/unisense/privacy/get').then(function (d) {
             if (d && d.settings) {
                 S.privacy = d.settings;
                 S.privacyInfo = d.info;
                 renderTop();
+                renderGames();
             }
         });
     }

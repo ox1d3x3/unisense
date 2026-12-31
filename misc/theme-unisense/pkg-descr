@@ -39,6 +39,11 @@ or email.
 Plugin Changelog
 ================
 
+1.59.1
+
+* Shield, Settings: a card "Shield and your games" says what the settings
+  mean for games and what to do, in place of the Gaming-safe bar
+
 1.59.0
 
 * New page Speed & Ping: a line test for games, streaming and calls, and a

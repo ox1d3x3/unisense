@@ -485,7 +485,7 @@ Shield also sees the rest of your firewall: block rules on tables such as **Q-Fe
 | Family | Balanced | scams, pop-up ads, gambling, adult content |
 | Strict | Strict | every extra |
 
-Gaming-safe stays on in all four. Changing a setting yourself shows *Custom*. Everything else lives in the **Settings** tab: each section folds and shows how it is set while folded.
+Gaming-safe stays on in all four. **Shield and your games**, beside the settings, says whether anything on this firewall gets in the way of a game (Suricata set to block, a blocked country, gaming-safe switched off) and what to do when a game won't connect or the ping jumps. Changing a setting yourself shows *Custom*. Everything else lives in the **Settings** tab: each section folds and shows how it is set while folded.
 
 **VPN apps.** In *Settings → VPN apps*: devices can no longer reach known VPN networks ([X4BNet's VPN list](https://github.com/X4BNet/lists_vpn), refreshed daily) or the usual VPN ports (OpenVPN, WireGuard, PPTP, L2TP and PIA's own). Party chat ports for Xbox and PlayStation (UDP 500, 3544 and 4500) stay open, and blocks show as *VPN service* / *VPN port* under Recent blocks, not as alerts. Leave it off if you use a VPN yourself. A VPN that runs over port 443 to an unlisted server can still get through; the *DNS-over-HTTPS, VPN and proxy services* Privacy extra catches many of those by name.
 

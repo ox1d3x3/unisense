@@ -597,7 +597,7 @@
             return '<label class="upr-opt"><input type="checkbox" data-upr-n="' + key + '"' + (n[key] ? ' checked' : '') + '><span><b>' + label + '</b></span></label>';
         };
         notifyBox.innerHTML = '<div class="utm-card ush-card ush-sec upr-notify">' +
-            '<div class="utm-card-head" role="button" tabindex="0" aria-expanded="false"><b><i class="fa fa-bell"></i> Notifications</b>' +
+            '<div class="utm-card-head" role="button" tabindex="0" aria-expanded="false"><b>Notifications</b>' +
             '<span class="ush-sec-sum">' + (ch.length ? esc(ch.join(' + ')) : 'off') + '</span><i class="fa fa-chevron-down ush-sec-chev" aria-hidden="true"></i></div>' +
             '<p class="ush-help">Get a message on your phone or by email. At most one message per kind each hour; more are grouped. That something went offline, or is back, comes within minutes. The weekly report goes out once on its day.</p>' +
             '<div class="upr-ev">' + sw('ev_alerts', 'Security alerts: a known-bad address, or Suricata') + sw('ev_requests', 'Someone asked to unblock a website') +

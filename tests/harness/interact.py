@@ -2737,6 +2737,42 @@ def main():
         check(not errs, 'links across networks: no console errors: ' + '; '.join(errs)); ctx.close()
         _LB.clear(); _LB.update(keep[0]); _LY.clear(); _LY.update(keep[1])
 
+        # ---- Shield, Settings: what it means for games (instead of a bar that only said "Gaming-safe")
+        SH = __import__('server').Handler.SH
+        kept = {x: SH[x] for x in ('suri', 'countries')}
+        c = b.new_context(viewport={'width': 1500, 'height': 1000})
+        q = c.new_page()
+        errs = []
+        q.on('pageerror', lambda e: errs.append(str(e)))
+        q.goto(f'{base}/shield.html')
+        q.wait_for_selector('#ush-games li', state='attached', timeout=15000)
+        check(q.is_hidden('#ush-games'), 'Shield and your games: not on Overview')
+        q.click('[data-ush-tab="settings"]')
+        q.wait_for_function("document.querySelectorAll('#ush-games li').length >= 3")
+        text = q.inner_text('#ush-games')
+        check('nothing in the way' in text and 'Shield adds no lag' in text and ('never blocked by name' in text or 'Names are blocked by AdGuard Home' in text) and 'blocked' in text and not q.locator('.ush-note').count(), 'Settings says what Shield means for games', text)
+        g = q.evaluate("""() => { const r = s => document.querySelector(s).getBoundingClientRect(); const a = r('#ush'), n = r('#upr-notify'), x = r('#ush-games');
+            const cards = [...document.querySelectorAll('.ush-side > .utm-card, #upr-notify > .utm-card')].map(c => c.getBoundingClientRect()); 
+            return { beside: x.left >= a.right, top: Math.abs(x.top - a.top), gaps: cards.slice(1).map((c, i) => Math.round(c.top - cards[i].bottom)), heights: cards.map(c => Math.round(c.height)) }; }""")
+        check(g['beside'] and g['top'] < 2 and len(set(g['gaps'])) == 1 and max(g['heights']) - min(g['heights']) <= 2, '... beside the sections, which stand evenly, Notifications too', g)
+        q.click('#ush-games [data-ush-open="countries"]')
+        check(q.is_visible('[data-ush="add-form"]'), '... "Change" opens the section it is about')
+        q.click('#ush-games [data-ush-open="stopped"]')
+        check(q.is_visible('[data-ush="recent-card"]') and 'is-active' in q.get_attribute('[data-ush-filter="out"]', 'class') and q.is_hidden('#ush-games'), '... "What was stopped" shows the blocks of your devices')
+        SH.update(suri='ips', countries=[])
+        q.goto(f'{base}/networkmap.html')
+        q.goto(f'{base}/shield.html#settings')
+        q.wait_for_selector('#ush-games li.is-warn', timeout=15000)
+        text = q.inner_text('#ush-games')
+        check('look at this' in text and 'Suricata looks into your traffic' in text and 'countr' not in text.split('Lists:')[0], '... Suricata set to block is named: it can cost ping', text)
+        q.set_viewport_size({'width': 3840, 'height': 1500})
+        q.wait_for_timeout(400)
+        g = q.evaluate("[...document.querySelectorAll('.ush-side > .utm-card, #upr-notify > .utm-card')].map(c => Math.round(c.getBoundingClientRect().width))")
+        check(max(g) - min(g) <= 2 and max(g) < 1250, '... on a 4K screen the sections stand two by two', g)
+        check(not errs, 'Shield and your games: no script errors', errs[:3])
+        SH.update(kept)
+        c.close()
+
         # ---- Speed & Ping: the line test and the low-ping mode
         import server as _line
         LN = _line.LINE
