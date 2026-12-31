@@ -142,7 +142,7 @@ is "download only: it sends as fast as it can" "$(sends slow 400)" 400 99999
 sed 's/bw 20Mbit/bw 4000Mbit/' /tmp/dnctl.both > /tmp/dnctl.conf
 python3 "$TOOL" apply; echo
 is "upload only: it sends (4)" "$(sends slow 3)" 2.5 4.6
-is "upload only: it downloads as fast as it can" "$(down slow 400)" 400 99999       # its answers go through the 4 Mbit/s
+is "upload only: it downloads as fast as it can" "$(down slow 400)" 150 99999       # its answers go through the 4 Mbit/s: they are enough for about 230
 cp /tmp/dnctl.both /tmp/dnctl.conf
 config ""
 python3 "$TOOL" apply; echo

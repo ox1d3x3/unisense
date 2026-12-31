@@ -209,9 +209,9 @@ def load(kind, secs):
     over = lambda: time.monotonic() >= end or sum(count) >= MOST
 
     def one(i):
-        block, buf, failed = os.urandom(65536), bytearray(262144), 0
+        block, buf, failed, sent = os.urandom(65536), bytearray(262144), 0, 0
         while not over() and failed < 3:
-            c = connect(SERVER)
+            c, sent = connect(SERVER), 0
             try:
                 while not over():
                     if kind == 'down':
@@ -229,11 +229,12 @@ def load(kind, secs):
                         for k, v in dict(head, **{'Content-Type': 'application/octet-stream', 'Content-Length': str(CHUNK)}).items():
                             c.putheader(k, v)
                         c.endheaders()
-                        left = CHUNK
+                        left, sent = CHUNK, 0
                         while left > 0 and not over():
                             c.send(block[:left])
                             left -= min(left, len(block))
                             count[i] += len(block)
+                            sent += len(block)
                         if left <= 0:
                             r = c.getresponse()
                             r.read()
@@ -243,6 +244,7 @@ def load(kind, secs):
             except (OSError, http.client.HTTPException) as e:
                 if not over():
                     failed += 1
+                    count[i] -= sent                    # refused: that was no upload
                     errors.append(str(e)[:120] or type(e).__name__)
                     time.sleep(0.3 * failed)
             finally:
@@ -360,7 +362,7 @@ class Test:
         down = self.way('down', 0)
         time.sleep(1.5)                                 # the queue somewhere behind the modem empties
         up = self.way('up', 1)
-        if not down['bytes'] and not up['bytes']:
+        if not down['bytes'] or not up['bytes']:
             raise RuntimeError('no-server')
         return {'t': self.state['t'], 'mode': self.state['mode'], 'target': self.target, 'quiet': quiet, 'down': down, 'up': up, 'others': others,
                 'line': self.state['line'], 'regions': self.state['regions'], 'bytes': down['bytes'] + up['bytes'], 'secs': round(time.monotonic() - self.began)}
