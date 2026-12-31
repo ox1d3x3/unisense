@@ -1773,7 +1773,6 @@ Config::getInstance()->save();
 $say('old-limits', [$have(), array_values(array_unique(array_map(function ($r) use ($cnf) { return count((new TrafficShaper())->getNodeByReference('pipes.pipe.' . $r['shaper1']) === null ? [] : [1]); }, (new Limits())->rules())))]);
 PHP
 out="$("$PHP" "$S/low.php" "$S/low.xml" 2>&1 || true)"
-lm() { printf '%s\n' "$out" | grep -qxF "$1"; }
 t "start, stop and set are POST only" '[ "$(printf "%s\n" "$out" | grep -c "^get-.*POST required")" = 3 ]' show
 L2='"own":{"pipes":1,"queues":1},"limits":{"pipes":4,"queues":4}'
 t "speeds and interfaces that make no sense change nothing" 'lm "nonsense [1,1,2,{$L2}]" || printf "%s\n" "$out" | grep -qE "^nonsense \[1,1,[1-9],\{\"own\":\{\"pipes\":1,\"queues\":1\},\"limits\":\{\"pipes\":4,\"queues\":4\}\}\]$"' show
@@ -1787,7 +1786,8 @@ t "limits from before 1.59 work on, with their pipes" 'printf "%s\n" "$out" | gr
 t "no PHP warnings" '! printf "%s" "$out" | grep -qiE "warning|notice|deprecated|fatal"' show
 if [ -d "$CORE/src/opnsense/service/modules" ] && python3 -c "import jinja2" 2>/dev/null; then
 	# what OPNsense itself writes for dnctl and ipfw, against what tests/freebsd/lowping.sh loads
-	mkdir -p "$S/tpl" && python3 - "$CORE/src/opnsense/service" "$S/low.xml" "$S/tpl" > "$S/tpl.log" 2>&1 <<'PY' || cat "$S/tpl.log"
+	mkdir -p "$S/tpl"
+	python3 - "$CORE/src/opnsense/service" "$S/low.xml" "$S/tpl" > "$S/tpl.log" 2>&1 <<'PY' || true
 import sys, xml.etree.ElementTree as ET
 sys.path.insert(0, sys.argv[1])
 r = ET.parse(sys.argv[2])
