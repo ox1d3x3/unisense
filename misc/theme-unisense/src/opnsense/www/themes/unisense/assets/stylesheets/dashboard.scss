@@ -897,7 +897,7 @@ a.usd-chip:hover { background: var(--us-accent-soft); color: var(--us-accent); }
 .usd-err { padding: 1px 7px; border-radius: 999px; background: var(--us-warn-soft); color: var(--us-warn-text); font-size: 11px; font-weight: 700; }
 .usd-gws { gap: 4px; }
 .usd-gw { grid-template-columns: 10px minmax(0, 1fr) auto auto minmax(52px, auto); gap: 0 16px; padding: 7px 10px; background: var(--usd-box); }
-.usd-gw .usd-name { gap: 0; b { overflow-wrap: anywhere; white-space: normal; } }
+.usd-gw .usd-name { gap: 0; b, small { overflow-wrap: anywhere; white-space: normal; } }
 .usd-tag { margin-left: 4px; padding: 0 6px; border-radius: 999px; background: var(--us-accent-soft); color: var(--us-accent); font-size: 10.5px; font-style: normal; font-weight: 700; }
 .usd-state { color: var(--us-ok-text); font-size: 11.5px; font-weight: 600; text-align: right; }
 .usd-gw.is-down .usd-state { color: var(--us-crit-text); }

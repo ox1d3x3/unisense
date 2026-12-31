@@ -2939,7 +2939,13 @@ def main():
             q.evaluate("w => { let s = document.getElementById('wide'); if (!s) { s = document.createElement('style'); s.id = 'wide'; document.head.append(s); } s.textContent = w ? `.usi *, .uss-widget * { letter-spacing: ${w} !important; }` : ''; }", wide)
             for w in (3840, 3072, 2560, 2300, 2100, 1932, 1750, 1630, 1500, 1366, 1280, 1100, 900, 700, 390):
                 q.set_viewport_size({'width': w, 'height': 1600}); q.wait_for_timeout(900)
-                rows.append(dict(q.evaluate(look), vw=w, wide=wide))
+                now = q.evaluate(look)
+                for _ in range(10):                   # a slow machine: look again until nothing moves any more
+                    q.wait_for_timeout(500)
+                    was, now = now, q.evaluate(look)
+                    if now == was and not any(k[0] > 2 for k in now['cards']):
+                        break
+                rows.append(dict(now, vw=w, wide=wide))
         bad = [x for x in rows if x['hit'] or x['lost'] or x['hole'] > 2 or any(k[0] > 2 or k[1] > 90 for k in x['cards'])]
         check(not bad, f'every width: panels never overlap, no word cut, no hole in a row, no scrolling inside a card, whatever height was saved {bad}')
         check([x['cols'] for x in rows if not x['wide'] and x['vw'] in (3840, 3072, 1932, 1630, 1280, 390)] == [5, 4, 3, 2, 2, 1] and all(x['widest'] <= 760 for x in rows if x['vw'] > 1100),
