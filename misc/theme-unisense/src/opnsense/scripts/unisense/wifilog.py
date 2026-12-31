@@ -5,7 +5,8 @@
     Written once a minute by accesspoints.py (tick), read by the Wi-Fi page:
 
     wifilog.py history <mac> [hours]    one device: signal, speed, access point and band over time
-    wifilog.py load [hours]             how busy each access point's channels were
+    wifilog.py load [hours]             how busy each access point's channels were, and the access point itself
+                                        (processor, memory, temperature)
     wifilog.py log [count]              what happened: joined, moved, left, access point off or back
 
     A day is kept by the minute, a week in steps of ten minutes, events for 30 days. SQLite comes with
@@ -30,9 +31,11 @@ MAC = re.compile(r'^([0-9a-f]{2}:){5}[0-9a-f]{2}$')
 TABLES = """
 CREATE TABLE IF NOT EXISTS sample (mac TEXT, t INTEGER, ap TEXT, band TEXT, sig INTEGER, down INTEGER, up INTEGER, PRIMARY KEY (mac, t)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS radio (ap TEXT, band TEXT, t INTEGER, ch INTEGER, busy INTEGER, n INTEGER, PRIMARY KEY (ap, band, t)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS machine (ap TEXT, t INTEGER, cpu INTEGER, mem INTEGER, temp INTEGER, PRIMARY KEY (ap, t)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS event (id INTEGER PRIMARY KEY, t INTEGER, kind TEXT, mac TEXT, ap TEXT, a TEXT, b TEXT);
 CREATE INDEX IF NOT EXISTS sample_t ON sample (t);
 CREATE INDEX IF NOT EXISTS radio_t ON radio (t);
+CREATE INDEX IF NOT EXISTS machine_t ON machine (t);
 """
 
 
@@ -139,12 +142,19 @@ def minute(state, res, keep=True, now=None):
         con.executemany('INSERT OR REPLACE INTO radio VALUES (?, ?, ?, ?, ?, ?)', [
             (a['id'], b, t, max(r['channel'] for r in rs), max((r['busy'] for r in rs if r['busy'] is not None), default=None), sum(r['clients'] for r in rs))
             for a in res['aps'] if a['ok'] for b, rs in by_band(a).items()])
+        con.executemany('INSERT OR REPLACE INTO machine VALUES (?, ?, ?, ?, ?)', [(a['id'], t) + m for a in res['aps'] if a['ok'] for m in [machine(a)] if any(v is not None for v in m)])
         for kind, mac, ap, a, b in happened:
             add_event(con, now, kind, mac, ap, a, b)
         if t % 3600 < 60 or t - state.get('pruned', 0) >= 3600:
             state['pruned'] = t
             prune(con, now)
     fresh(write)
+
+
+def machine(a):
+    """(processor %, memory used %, hottest sensor °C); None: it does not say"""
+    y, mem = a.get('sys') or {}, a.get('mem') or [0, 0]
+    return y.get('cpu'), round(100 * (1 - min(mem[1], mem[0]) / mem[0])) if mem[0] else None, y.get('temp') or None
 
 
 def by_band(a):
@@ -155,7 +165,7 @@ def by_band(a):
 
 
 def prune(con, now):
-    for table in ('sample', 'radio'):
+    for table in ('sample', 'radio', 'machine'):
         con.execute('DELETE FROM %s WHERE t < ? OR (t < ? AND t %% 600 != 0)' % table, (now - KEEP, now - FINE))
     con.execute('DELETE FROM event WHERE t < ? OR id <= (SELECT max(id) FROM event) - ?', (now - KEEP_EVENTS, MAX_EVENTS))
 
@@ -171,6 +181,8 @@ def rows(sql, args):
         finally:
             con.close()
     except (ImportError, sqlite3.Error) as e:
+        if 'no such table' in str(e):           # written by an older UniSense; the next minute adds it
+            return []
         print('Wi-Fi history: %s' % e, file=sys.stderr)
         return []
 
@@ -194,7 +206,8 @@ def main(argv):
         hours = count(arg, 24, 168)
         step = max(300, hours * 3600 // 288)
         res = {'ok': True, 't': now, 'step': step,
-               'rows': rows('SELECT ap, band, t / ? * ? AS s, max(ch), round(avg(busy)), max(n) FROM radio WHERE t >= ? GROUP BY ap, band, s ORDER BY s', (step, step, now - hours * 3600))}
+               'rows': rows('SELECT ap, band, t / ? * ? AS s, max(ch), round(avg(busy)), max(n) FROM radio WHERE t >= ? GROUP BY ap, band, s ORDER BY s', (step, step, now - hours * 3600)),
+               'machine': rows('SELECT ap, t / ? * ? AS s, round(avg(cpu)), max(cpu), round(avg(mem)), max(temp) FROM machine WHERE t >= ? GROUP BY ap, s ORDER BY s', (step, step, now - hours * 3600))}
     elif cmd == 'log':
         res = {'ok': True, 't': now, 'events': rows('SELECT t, kind, mac, ap, a, b FROM event ORDER BY id DESC LIMIT ?', (count(arg, 200, 1000),))}
     else:

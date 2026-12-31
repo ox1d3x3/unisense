@@ -39,6 +39,11 @@ or email.
 Plugin Changelog
 ================
 
+1.62.0
+
+* Wi-Fi: a System card with each access point's processor, memory and
+  temperature, now and over the last day or week
+
 1.61.0
 
 * Firewall updates from the dashboard: every package with its old and new

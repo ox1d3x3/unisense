@@ -75,6 +75,12 @@ def history():
         for n, b in enumerate(bands):
             for i in range(1440, 0, -5):
                 con.execute('INSERT OR REPLACE INTO radio VALUES (?,?,?,?,?,?)', (ap, b, now - i * 60, 6, max(3, round(38 - 25 * n + 14 * math.sin(i / 200) + rnd.uniform(-5, 5))), 3))
+    for ap, cpu, mem, temp in ((UP, 9, 44, 57), (DOWN, 21, 71, 66)):
+        for i in range(10080, 0, -5 if ap == UP else -10):               # a week; the garage was off for a while
+            if i > 1440 and i % 10 or ap == DOWN and 600 < i < 700:
+                continue
+            busy = 34 if 200 < i % 1440 < 330 else 0
+            con.execute('INSERT OR REPLACE INTO machine VALUES (?,?,?,?,?)', (ap, now // 600 * 600 - i * 60 if i > 1440 else now - i * 60, round(cpu + busy + rnd.uniform(-4, 6)), round(mem + 4 * math.sin(i / 300)), round(temp + busy / 5 + 3 * math.sin(i / 230))))
     ev = [(200, 'joined', WHO[1][0], UP, 'Home', '5'), (150, 'ap-off', '', DOWN, '', ''), (144, 'ap-on', '', DOWN, '', ''), (90, 'moved', WHO[2][0], UP, DOWN, '5'), (60, 'band', WHO[0][0], UP, '2.4', '5'),
           (30, 'changed', '', UP, '', ''), (12, 'left', '9c:5a:81:00:00:99', UP, 'Home', '5')]
     con.executemany('INSERT INTO event (t, kind, mac, ap, a, b) VALUES (?,?,?,?,?,?)', [(now - a * 60, *x) for a, *x in ev])

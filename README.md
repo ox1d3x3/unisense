@@ -354,7 +354,7 @@ A firewall can't see Wi-Fi: every device behind an access point looks the same t
 
 *Lobby → Wi-Fi* runs your OpenWrt access points from the firewall. You allow it once on each access point; after that you rarely need its own page.
 
-The **overview** shows all of it at once: the networks with who is on them and what they use now, tips on what could be better (each with a button), how busy the air was in the last 24 hours, every device with its signal, speed and data, and beside that the access point's health and controls.
+The **overview** shows all of it at once: the networks with who is on them and what they use now, tips on what could be better (each with a button), a **System** card with each access point's processor, memory and temperature (now, average, peak, and a chart of the last 24 hours or 7 days), how busy the air was, every device with its signal, speed and data, and beside that the access point's controls.
 
 <p align="center"><img src="docs/screenshots/wifi-networks.png" alt="The Wi-Fi overview: networks, tips, the last 24 hours, devices, and the access point with its health and controls" width="100%"></p>
 

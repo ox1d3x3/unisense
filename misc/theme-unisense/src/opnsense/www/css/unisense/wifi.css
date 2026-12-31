@@ -273,13 +273,28 @@
 .uwf-tr > .uwf-t-sig { display: flex; align-items: center; gap: 10px; }
 
 /* the access point itself: how it does, its ports, what can be done */
-.uwf-health { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; }
-.uwf-meter { display: grid; grid-template-columns: 1fr auto; gap: 5px 8px; color: var(--utm-text-3); font-size: 12px; }
-.uwf-meter b { color: var(--utm-heading); font-variant-numeric: tabular-nums; }
-.uwf-meter i { grid-column: 1 / -1; height: 5px; overflow: hidden; border-radius: 9px; background: var(--utm-surface-3); }
-.uwf-meter u { display: block; height: 100%; border-radius: 9px; background: var(--utm-accent); }
-.uwf-meter.is-warn u { background: var(--utm-warn-text); }
-.uwf-meter.is-crit u { background: var(--utm-crit-text); }
+.uwf-gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; margin: 0 0 10px; }
+.uwf-gauge { --uwf-c: var(--utm-accent); display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 11px 13px; border-radius: 12px; background: var(--utm-surface-2); }
+.uwf-gauge.is-warn { --uwf-c: var(--utm-warn-text); }
+.uwf-gauge.is-crit { --uwf-c: var(--utm-crit-text); }
+.uwf-gauge-now { display: flex; align-items: center; gap: 12px; }
+.uwf-gauge-now > span:last-child { min-width: 0; line-height: 1.4; }
+.uwf-gauge-now > span:last-child b { display: block; color: var(--utm-heading); font-size: 13px; font-weight: 650; }
+.uwf-gauge-now > span:last-child small { display: block; color: var(--utm-text-3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.uwf-dial { position: relative; flex: none; width: 52px; height: 52px; }
+.uwf-dial svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+.uwf-dial circle { fill: none; stroke: var(--utm-surface-3); stroke-width: 3.4; }
+.uwf-dial .is-now { stroke: var(--uwf-c); stroke-linecap: round; }
+.uwf-dial > b { position: absolute; inset: 0; display: flex; align-items: baseline; justify-content: center; color: var(--utm-heading); font-size: 14.5px; font-weight: 700; line-height: 52px; font-variant-numeric: tabular-nums; }
+.uwf-dial > b small { color: var(--utm-text-3); font-size: 9.5px; font-weight: 600; }
+.uwf-gauge .uch { --uch-h: 58px; margin: auto 2px 0 0; padding-top: 10px; gap: 5px 8px; }
+.uwf-machines { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px 4px; }
+.uwf-machines h4 { margin: 0 0 8px; color: var(--utm-heading); font-size: 13px; font-weight: 650; }
+.uwf-machines h4 small { color: var(--utm-text-3); font-size: 12px; font-weight: 500; }
+.uwf-system > .usn-hint { margin: 0; padding: 0 16px 12px; }
+.uwf-span { display: inline-flex; gap: 2px; margin-left: auto; padding: 2px; border-radius: 999px; background: var(--utm-surface-2); }
+.uwf-span button { padding: 2px 10px; border: 0; border-radius: 999px; background: none; color: var(--utm-text-3); font-size: 12px; font-weight: 600; }
+.uwf-span button[aria-pressed="true"] { background: var(--utm-surface); color: var(--utm-heading); box-shadow: 0 1px 2px rgba(0, 0, 0, .18); }
 .uwf-ports h4 { margin: 0 0 8px; color: var(--utm-text-3); font-size: 12px; font-weight: 600; }
 .uwf-ports ul { display: flex; flex-wrap: wrap; gap: 8px; }
 .uwf-ports li { display: grid; flex: 1 1 64px; justify-items: center; gap: 1px; max-width: 110px; padding: 8px 6px; border: 1px solid var(--utm-line); border-radius: var(--utm-radius-sm); color: var(--utm-text-3); font-size: 12px; }

@@ -289,7 +289,24 @@ kinds = [e[1] for e in ev]
 t('what happened', kinds.count('changed') == 7 and 'undone' in kinds and 'restart' in kinds and ['joined', D] in [[e[1], e[2]] for e in ev], kinds)
 t('nobody "joined" when it was first looked at', not [e for e in ev if e[1] == 'joined' and e[2] in (A, B)], ev)
 t('how busy the channels were', run('wifilog.py', 'load')['rows'][0][:2] == [uid(1), '2.4'], run('wifilog.py', 'load'))
+m = run('wifilog.py', 'load')
+last = [r for r in m['machine'] if r[0] == uid(1)][-1]
+t('the access point itself: processor, memory, temperature', last[2:4] == [7, 7] and last[5] == 58 and 0 < last[4] < 100, last)
+quiet = {'aps': [{'id': 'x', 'ok': True, 'mem': [0, 0], 'sys': None, 'radios': []}, {'id': 'y', 'ok': True, 'mem': [100, 25], 'sys': None, 'radios': []}, {'id': 'z', 'ok': False, 'mem': [100, 25], 'sys': {'cpu': 3, 'temp': 0}, 'radios': []}]}
+t('what one does not say is no zero', [wifilog.machine(a) for a in quiet['aps']] == [(None, None, None), (None, 75, None), (3, 75, None)])
 import sqlite3                                                           # noqa: E402
+con = sqlite3.connect(wifilog.DB)
+old = int(time.time()) // 600 * 600
+con.executemany('INSERT OR REPLACE INTO machine VALUES (?, ?, 1, 1, 1)', [('p', old - 8 * 86400), ('p', old - 2 * 86400), ('p', old - 2 * 86400 + 60), ('p', old - 3600 + 60)])
+wifilog.prune(con, old)
+t('a day by the minute, a week in steps, then gone', [r[0] - old for r in con.execute("SELECT t FROM machine WHERE ap = 'p' ORDER BY t")] == [-2 * 86400, -3600 + 60])
+con.execute('DROP TABLE machine')
+con.commit()
+con.close()
+m = run('wifilog.py', 'load')
+t('a history from before 1.62 is read, and gets its table with the next minute', m['ok'] and m['rows'] and m['machine'] == [], m['machine'])
+tick()
+t('... and then it is there', len(run('wifilog.py', 'load')['machine']) == 2, '')
 con = sqlite3.connect(wifilog.DB)
 con.executescript('PRAGMA user_version = 0; UPDATE sample SET down = 90740, up = 6500')         # as 1.46.0 left it
 con.close()

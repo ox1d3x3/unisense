@@ -27,6 +27,7 @@
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/trafficmap.css') }}">
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/shield.css') }}">
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/networkmap.css') }}">
+<link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/chart.css') }}">
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/wifi.css') }}">
 
 <div id="uwf" class="utm ush uwf"><div class="utm-loading"><i class="fa fa-spinner fa-pulse fa-fw"></i></div></div>
@@ -34,4 +35,5 @@
 <script src="{{ cache_safe('/ui/js/unisense/qr.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/accesspoints.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/limits.js') }}"></script>
+<script src="{{ cache_safe('/ui/js/unisense/chart.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/wifi.js') }}"></script>
