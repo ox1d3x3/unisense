@@ -1128,7 +1128,7 @@ a.usd-kv:hover, a.usd-kv:focus-visible { background: var(--us-surface-3); }
 
 /* live */
 .usi-live { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 8px; }
-.usi-rate { min-width: 0; small { @include caption; } b { overflow: hidden; font-size: 21px; text-overflow: ellipsis; white-space: nowrap; } }
+.usi-rate { min-width: 0; small { @include caption; } b { font-size: 21px; white-space: normal; } }
 .usi-graph { height: 104px; margin: 0; > small { @include caption; position: relative; z-index: 1; } canvas { position: absolute; inset: 6px 8px 6px 10px; width: calc(100% - 18px); height: calc(100% - 12px); } }
 .usi-day { gap: 0; }
 .usi-hours { --uch-h: 74px; min-height: 0; }
@@ -1155,7 +1155,7 @@ a.usd-kv:hover, a.usd-kv:focus-visible { background: var(--us-surface-3); }
   .usd-name { grid-column: 2 / 4; grid-row: 1; } .usd-state { display: block; grid-column: 4; grid-row: 1; }
   .usd-num { grid-row: 2; flex-direction: row; align-items: baseline; gap: 5px; } .usd-num:nth-of-type(2) { grid-column: 2; } .usd-num:nth-of-type(3) { grid-column: 3 / -1; } }
 .usd-name, .usd-addr { small { font-size: 11px; } }
-.usd-if .usd-name, .usd-if .usd-addr, .usd-gw .usd-name { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 0 7px; b { flex: none; max-width: 100%; } small { max-width: 100%; } }
+.usd-if .usd-name, .usd-if .usd-addr, .usd-gw .usd-name { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 0 7px; b { flex: none; max-width: 100%; overflow-wrap: anywhere; white-space: normal; } small { max-width: 100%; } }
 .usd-nm-top > .usd-row { grid-template-columns: minmax(0, 1fr) auto; gap: 1px 12px;
   .usd-nm-h { grid-column: 1 / -1; @include caption; }
   .usd-name b { font-size: 14px; } .usd-nm-bar { grid-column: 1 / -1; grid-row: 3; margin-top: 4px; } .usd-num { text-align: right; } }
