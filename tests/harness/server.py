@@ -402,6 +402,52 @@ def update_api(name, body):
     return st
 
 
+# the line test. kind: jumps (the shaper helps), steady, elsewhere (it does not help), evening (it helps at 80% only), server (no answer);
+# secs: how long a test takes here. low: the low-ping mode; sets: what the page saved
+LINE = {'kind': 'jumps', 'secs': 2.5, 'at': 0, 'tests': [], 'error': '', 'low': None, 'sets': [], 'others': 0, 'refuse': '', 'last': [0, 0]}
+
+
+def line_result(t):
+    """what linetest.py keeps of a test"""
+    L = LINE
+    low = L['low']
+    full = {'jumps': [118, 171], 'steady': [5, 7], 'elsewhere': [96, 120], 'evening': [118, 171]}.get(L['kind'], [0, 0])
+    if low and (L['kind'] == 'jumps' or L['kind'] == 'evening' and low[0] < 45000):
+        full = [6, 5]
+    rate = [min(52.4e6, low[0] * 975 if low else 1e12), min(18.6e6, low[1] * 975 if low else 1e12)]
+    way = lambda i: {'n': 80, 'loss': 1.3 if full[i] > 50 else 0, 'ms': 9.4 + full[i], 'p90': 9.9 + full[i] * 1.12, 'max': 12 + full[i] * 1.5, 'jitter': 2.1, 'bits': int(rate[i]), 'low': int(rate[i] * .9),
+                     'bytes': int(rate[i] * 1.2), 'error': '', 'secs': 10}
+    line = [['q', 9 + (i % 4) * .3, 0, 300000, 90000] for i in range(28)]
+    for w, i in (('d', 0), ('u', 1)):
+        line += [[w, round(9.4 + full[i] * min(1, j / 7) + (j * 7 % 5), 1), 1 if full[i] > 50 and j == 22 else 0, int(rate[0] * min(1, j / 5)) if i == 0 else 400000, int(rate[1] * min(1, j / 5)) if i else 600000] for j in range(38)]
+    return {'t': int(t), 'mode': low, 'target': '1.1.1.1', 'quiet': {'n': 80, 'loss': 0, 'ms': 9.4, 'p90': 9.8, 'max': 12.1, 'jitter': 0.7}, 'down': way(0), 'up': way(1), 'others': [300000, 90000], 'line': line,
+            'regions': [['Sydney', 49.8], ['Melbourne', 53.1], ['Singapore', 58.4], ['Tokyo', 118.0], ['Mumbai', 131.5], ['Seoul', 139.2]], 'bytes': int(sum(rate) * 1.2), 'secs': 34}
+
+
+def line_status():
+    L, now = LINE, time.time()
+    if L['at'] and now - L['at'] >= L['secs']:
+        if L['kind'] == 'server':
+            L['error'] = 'no-server'
+        elif not L['error']:
+            L['tests'].insert(0, line_result(max(int(now), L['tests'][0]['t'] + 1 if L['tests'] else 0)))
+        L['at'], L['over'] = 0, now
+    run = None
+    if L['at']:
+        part = (now - L['at']) / L['secs']
+        n = int(part * 104)
+        run = {'t': int(L['at']), 'step': ['quiet', 'regions', 'download', 'download', 'upload', 'upload'][min(5, int(part * 6))], 'done': round(part * 34, 1), 'line': line_result(now)['line'][:n]}
+    elif L.get('over'):
+        run = {'t': int(L['over']), 'over': True, 'error': L['error']}
+    return {'ok': True, 'now': int(now), 'running': bool(L['at']), 'run': run, 'secs': 34, 'server': 'speed.cloudflare.com', 'tests': L['tests']}
+
+
+def line_mode():
+    L = LINE
+    return {'ok': True, 'on': bool(L['low']), 'down': L['last'][0], 'up': L['last'][1], 'since': int(time.time()) - 600, 'works': True if L['low'] else None, 'wan': {'key': 'wan', 'name': 'WAN'}, 'top': [54900000, 17000000],
+            'others': L['others']}
+
+
 ACTIVITY = {'state': 'back', 'calls': 0, 'fail': False, 'watch': ''}      # watch: '', 'here' or 'gone' (a camera and a printer)
 
 
@@ -638,6 +684,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(device_usage())
         if path.startswith('/api/unisense/networkmap/'):
             return self.labels_api(path[len('/api/unisense/networkmap/'):])
+        if path == '/api/unisense/linetest/status':
+            return self._json(line_status())
+        if path == '/api/unisense/linetest/mode':
+            return self._json(line_mode())
         if path.startswith('/api/unisense/activity/list'):
             return self._json(activity(int(path.rsplit('/', 1)[1])))
         if path == '/api/unisense/internet/ping':
@@ -1585,6 +1635,23 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get('Content-Length') or 0)
         self.body = self.rfile.read(length) if length else b''
+        if self.path == '/__line':           # tests: how the line behaves (LINE)
+            LINE.update(json.loads(self.body.decode() or '{}'))
+            return self._json({k: v for k, v in LINE.items() if k != 'tests'})
+        if self.path.startswith('/api/unisense/linetest/'):
+            req, what = json.loads(self.body.decode() or '{}'), self.path.rsplit('/', 1)[1]
+            if what == 'start':
+                LINE.update(at=time.time(), error='')
+            elif what == 'stop':
+                LINE.update(at=1, error='stopped')
+            elif what == 'set':
+                LINE['sets'].append([req['on'], req['down'], req['up']])
+                if req['on'] and LINE['refuse']:
+                    return self._json({'ok': False, 'error': LINE['refuse'], 'undone': True})
+                LINE['low'] = [req['down'], req['up']] if req['on'] else None
+                if req['on']:
+                    LINE['last'] = [req['down'], req['up']]
+            return self._json({'ok': True})
         if self.path == '/__slow':           # tests: answer saves like a busy firewall (2.5 s)
             Handler.SLOW['on'] = self.body == b'1'
             return self._json({'ok': True})

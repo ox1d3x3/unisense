@@ -1,0 +1,29 @@
+<model>
+    <mount>//OPNsense/unisense/lowping</mount>
+    <version>1.0.0</version>
+    <description>UniSense: low-ping mode, short queues for a full Internet line</description>
+    <items>
+        <on type="BooleanField">
+            <Required>Y</Required>
+            <Default>0</Default>
+        </on>
+        <!-- kbit/s the line is held to, a little below what it can do; kept while the mode is off -->
+        <down type="IntegerField">
+            <Required>Y</Required>
+            <Default>0</Default>
+            <MinimumValue>0</MinimumValue>
+            <MaximumValue>4000000</MaximumValue>
+        </down>
+        <up type="IntegerField">
+            <Required>Y</Required>
+            <Default>0</Default>
+            <MinimumValue>0</MinimumValue>
+            <MaximumValue>4000000</MaximumValue>
+        </up>
+        <!-- when it was switched on or changed last (Unix time) -->
+        <since type="IntegerField">
+            <Required>Y</Required>
+            <Default>0</Default>
+        </since>
+    </items>
+</model>

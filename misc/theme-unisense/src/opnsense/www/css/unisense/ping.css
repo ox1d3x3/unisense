@@ -39,7 +39,6 @@
 .upg-head > b { color: var(--upg-head); font-weight: 600; }
 .upg-help { margin-top: 18px; padding: 14px 16px; border-radius: 12px; background: var(--upg-soft); }
 .upg-help > b { color: var(--upg-head); font-weight: 600; }
-.upg-help ol { margin: 6px 0; padding-left: 20px; }
 .upg-note { margin-top: 14px !important; }
 .upg-note .fa { margin-right: 4px; color: var(--upg-dim); }
 .upg-foot { margin-top: 14px !important; color: var(--upg-dim); font-size: 12px; }

@@ -12,6 +12,9 @@
         <Shield VisibleName="Shield" order="2" url="/ui/unisense/shield" cssClass="fa fa-shield-halved fa-fw">
             <item url="/ui/unisense/shield/*" visibility="hidden"/>
         </Shield>
+        <SpeedPing VisibleName="Speed &amp; Ping" order="2" url="/ui/unisense/linetest" cssClass="fa fa-gauge-high fa-fw">
+            <item url="/ui/unisense/linetest/*" visibility="hidden"/>
+        </SpeedPing>
         <Activity VisibleName="Activity" order="3" url="/ui/unisense/activity" cssClass="fa fa-clock-rotate-left fa-fw">
             <item url="/ui/unisense/activity/*" visibility="hidden"/>
         </Activity>

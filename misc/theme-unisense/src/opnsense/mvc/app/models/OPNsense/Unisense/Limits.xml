@@ -1,6 +1,6 @@
 <model>
     <mount>//OPNsense/unisense/limits</mount>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <description>UniSense: speed limits for devices and Wi-Fi networks</description>
     <items>
         <limits>
@@ -49,6 +49,9 @@
                 <!-- the pipes in Firewall > Shaper that UniSense made for it -->
                 <pipe_down type="TextField"><Mask>/^([0-9a-f-]{36})?$/</Mask></pipe_down>
                 <pipe_up type="TextField"><Mask>/^([0-9a-f-]{36})?$/</Mask></pipe_up>
+                <!-- and the queues in them, which the rules name (since 1.59) -->
+                <queue_down type="TextField"><Mask>/^([0-9a-f-]{36})?$/</Mask></queue_down>
+                <queue_up type="TextField"><Mask>/^([0-9a-f-]{36})?$/</Mask></queue_up>
             </limit>
         </limits>
     </items>

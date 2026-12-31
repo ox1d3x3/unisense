@@ -4,7 +4,7 @@ name: On a real FreeBSD
 on:
   push:
     branches: [main, 'lab/**']
-    paths: ['tests/freebsd/**', '.github/workflows/freebsd.yml', 'misc/theme-unisense/src/etc/**', '**/Limits.*', '**/limits.py', '**/unisense/plugin.inc', '**/blockpage.py', '**/internet.py', '**/watch.py']
+    paths: ['tests/freebsd/**', '.github/workflows/freebsd.yml', 'misc/theme-unisense/src/etc/**', '**/Limits.*', '**/limits.py', '**/unisense/plugin.inc', '**/LowPing.*', '**/lowping.py', '**/linetest.py', '**/blockpage.py', '**/internet.py', '**/watch.py']
   workflow_dispatch:
 
 permissions:
@@ -12,9 +12,9 @@ permissions:
 
 jobs:
   limits:
-    name: Speed limits, block page, keep watch (FreeBSD ${{ matrix.release }})
+    name: Speed limits, low ping, line test, block page, keep watch (FreeBSD ${{ matrix.release }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -32,6 +32,7 @@ jobs:
             sh tests/freebsd/blockpage.sh
             sh tests/freebsd/limits.sh
             sh tests/freebsd/watch.sh
+            sh tests/freebsd/lowping.sh        # last: it loads ipfw
             # the boot time as internet.py takes it, without a program for it every minute
             cd misc/theme-unisense/src/opnsense/scripts/unisense
             python3 -B -c "import internet, time; a, b = internet.booted(time.time()), internet.boot_time(); print('boot', a, b); assert abs(a - b) < 5"

@@ -37,7 +37,9 @@ use OPNsense\TrafficShaper\TrafficShaper;
  * Speed limits, for the Internet, of single devices and of whole Wi-Fi networks.
  *
  * Each has a pf table with its addresses (unisense_limit_<slot>, filled by scripts/unisense/limits.py), a pipe each
- * way (Firewall > Shaper, marked "UniSense") and "match" rules that send the traffic of that table through them.
+ * way with a queue in it (Firewall > Shaper, marked "UniSense") and "match" rules that send the traffic of that table
+ * into the queues. Not into the pipes: what is sent to a pipe itself waits in one plain line of 50 packets, whatever
+ * scheduler it has, and a device that downloads loses its own game's packets there (tests/freebsd/lowping.sh).
  * A match rule neither allows nor blocks anything, so the other rules go on as they are, and packets that match none
  * never get near a pipe. OPNsense can't store such rules: scripts/unisense/plugin.inc adds them each time the rules are
  * loaded. That file is only in OPNsense's plugin folder while there is a limit.
@@ -56,14 +58,15 @@ class Limits extends BaseModel
     const HOME_NETS = ['10.0.0.0/8', '100.64.0.0/10', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16', '224.0.0.0/4', 'fc00::/7', 'fe80::/10', 'ff00::/8'];
 
     /**
-     * @return array of [slot, kind, who, down, up, pipe_down, pipe_up], by slot
+     * @return array of [slot, kind, who, down, up, pipe_down, pipe_up, queue_down, queue_up], by slot
      */
     public function rows()
     {
         $res = [];
         foreach ($this->limits->limit->iterateItems() as $uuid => $n) {
             $res[(int)(string)$n->slot] = ['uuid' => $uuid, 'slot' => (int)(string)$n->slot, 'kind' => (string)$n->kind, 'who' => (string)$n->who,
-                'down' => (int)(string)$n->down, 'up' => (int)(string)$n->up, 'pipe_down' => (string)$n->pipe_down, 'pipe_up' => (string)$n->pipe_up];
+                'down' => (int)(string)$n->down, 'up' => (int)(string)$n->up, 'pipe_down' => (string)$n->pipe_down, 'pipe_up' => (string)$n->pipe_up,
+                'queue_down' => (string)$n->queue_down, 'queue_up' => (string)$n->queue_up];
         }
         ksort($res);
         return $res;
@@ -135,6 +138,30 @@ class Limits extends BaseModel
         return ['changed' => $changed, 'errors' => []];
     }
 
+    /**
+     * What OPNsense finds wrong in its shaper. It looks up what a queue or a rule names in a list made before our own
+     * new pipes and queues were there, so that one question is answered here.
+     * @param TrafficShaper $shaper
+     * @return array of messages
+     */
+    public static function wrong($shaper)
+    {
+        $there = [];
+        foreach (['pipes' => 'pipe', 'queues' => 'queue'] as $box => $item) {
+            foreach ($shaper->$box->$item->iterateItems() as $uuid => $node) {
+                $there[$uuid] = true;
+            }
+        }
+        $errors = [];
+        foreach ($shaper->performValidation() as $msg) {
+            $names = preg_match('/^(queues\.queue\..+\.pipe|rules\.rule\..+\.target)$/D', $msg->getField()) ? $shaper->getNodeByReference($msg->getField()) : null;
+            if ($names === null || !isset($there[(string)$names])) {
+                $errors[] = $msg->getField() . ': ' . $msg->getMessage();
+            }
+        }
+        return $errors;
+    }
+
     private function pipes($names, &$errors)
     {
         $shaper = new TrafficShaper();
@@ -142,6 +169,12 @@ class Limits extends BaseModel
         foreach ($shaper->pipes->pipe->iterateItems() as $uuid => $node) {
             if (strpos((string)$node->description, 'UniSense: ') === 0) {
                 $have[$uuid] = $node;
+            }
+        }
+        $lines = [];                                // our queues
+        foreach ($shaper->queues->queue->iterateItems() as $uuid => $node) {
+            if (strpos((string)$node->description, 'UniSense: ') === 0) {
+                $lines[$uuid] = $node;
             }
         }
         $keep = [];
@@ -174,16 +207,34 @@ class Limits extends BaseModel
                     }
                 }
                 $keep[$uuid] = true;
+                $field = 'queue_' . $way;
+                $line = $lines[(string)$n->$field] ?? null;
+                if ($line === null) {
+                    $number = $shaper->newQueueNumber();
+                    $line = $shaper->queues->queue->Add();
+                    $line->number = (string)$number;
+                    $n->$field = $line->getAttribute('uuid');
+                    $changed = true;
+                }
+                foreach (['enabled' => '1', 'pipe' => $uuid, 'weight' => '100', 'mask' => 'none', 'description' => (string)$node->description] as $k => $v) {
+                    if ((string)$line->$k !== $v) {
+                        $line->$k = $v;
+                        $changed = true;
+                    }
+                }
+                $keep[(string)$n->$field] = true;
             }
+        }
+        foreach (array_diff_key($lines, $keep) as $uuid => $node) {
+            $shaper->queues->queue->del($uuid);
+            $changed = true;
         }
         foreach (array_diff_key($have, $keep) as $uuid => $node) {
             $shaper->pipes->pipe->del($uuid);
             $changed = true;
         }
         if ($changed) {
-            foreach ($shaper->performValidation() as $msg) {
-                $errors[] = $msg->getField() . ': ' . $msg->getMessage();
-            }
+            $errors = array_merge($errors, self::wrong($shaper));
             if (!count($errors)) {
                 $shaper->serializeToConfig(false, true);
             }
@@ -244,8 +295,9 @@ class Limits extends BaseModel
         foreach ($this->rows() as $slot => $r) {
             $table = '<' . self::TABLE . $slot . '>';
             $home = '<' . self::HOME . '>';
-            foreach (['in' => [$table, $home, 'to_not', 'pipe_up', 'pipe_down'], 'out' => [$home, $table, 'from_not', 'pipe_down', 'pipe_up']] as $direction => [$from, $to, $not, $first, $back]) {
-                // the first pipe: packets the way of the rule; the second: their answers
+            $to_what = $r['queue_down'] !== '' && $r['queue_up'] !== '' ? 'queue' : 'pipe';     // a limit from before 1.59
+            foreach (['in' => [$table, $home, 'to_not', $to_what . '_up', $to_what . '_down'], 'out' => [$home, $table, 'from_not', $to_what . '_down', $to_what . '_up']] as $direction => [$from, $to, $not, $first, $back]) {
+                // the first: packets the way of the rule; the second: their answers
                 $res[] = ['type' => 'match', 'direction' => $direction, 'ipprotocol' => 'inet46', 'quick' => false, 'log' => false, 'from' => $from, 'to' => $to, $not => true,
                     'shaper1' => $r[$first], 'shaper2' => $r[$back], 'descr' => sprintf('UniSense: speed limit %d', $slot)];
             }

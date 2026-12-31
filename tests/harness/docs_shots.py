@@ -4,6 +4,7 @@
 Usage: docs_shots.py --core /path/to/core [--chrome /usr/bin/google-chrome]
 """
 import argparse
+import time
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -170,6 +171,12 @@ def main():
         server.ACTIVITY['watch'] = 'here'
         shot(b, 'activity-dark', 'activity', 'dark', size=(1440, 1000), wait=2500)
         server.ACTIVITY['watch'] = ''
+        L = server.LINE
+        L['last'] = [49400, 16700]
+        L['tests'] = [server.line_result(time.time() - 86400 * 2), server.line_result(time.time() - 700)]
+        L['low'] = L['last']
+        L['tests'] = [server.line_result(time.time() - 600)] + L['tests'][::-1]
+        shot(b, 'linetest-dark', 'linetest', 'dark', size=(1660, 1090), wait=2500)
         shot(b, 'wifi-networks', 'wifi', 'dark', size=(1660, 1640), wait=8000)
 
         def wifi_guest(pg):

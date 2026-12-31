@@ -28,13 +28,14 @@
  */
 
 /*
- * UniSense speed limits, for the installer (see models/OPNsense/Unisense/Limits.php).
+ * UniSense speed limits and low-ping mode, for the installer (see models/OPNsense/Unisense/Limits.php, LowPing.php).
  *
- *   setup_limits.php remove   takes the limits with their aliases and pipes out, and the file that adds
- *                             their rules (uninstall); prints "changed" or "none"
+ *   setup_limits.php remove   takes the limits with their aliases and pipes out, the file that adds their
+ *                             rules, and the low-ping mode (uninstall); prints "changed" or "none"
+ *   setup_limits.php update   gives limits from before 1.59 their queues; prints "changed" or "none"
  *   setup_limits.php          the limits and the rules OPNsense gets for them, as JSON
  *
- * The caller loads the rules, then the pipes, when something changed. While UniSense is installed
+ * The caller loads the rules (Filter, IPFW), then the pipes (Shaper), when something changed. While UniSense is installed
  * scripts/unisense/limits.py does all of this.
  */
 require_once('script/load_phalcon.php');
@@ -50,6 +51,7 @@ if (@include_once(__DIR__ . '/devlog.inc')) {
 
 use OPNsense\Core\Config;
 use OPNsense\Unisense\Limits;
+use OPNsense\Unisense\LowPing;
 
 $plugin = getenv('UNISENSE_PLUGIN') ?: '/usr/local/etc/inc/plugins.inc.d/unisense.inc';
 $cnf = Config::getInstance();
@@ -60,10 +62,19 @@ try {
             unlink($plugin);
         }
         $cnf->lock();
+        $low = LowPing::there();
+        if ($low) {
+            $errors = (new LowPing())->put(false, 0, 0, '');
+            if (count($errors)) {
+                $cnf->unlock();
+                fwrite(STDERR, implode('; ', $errors) . PHP_EOL);
+                unisense_exit(1);
+            }
+        }
         $mdl = new Limits();
         if (!$there && !count($mdl->rows())) {
             $cnf->unlock();
-            echo 'none' . PHP_EOL;
+            echo $low ? 'changed' : 'none' . PHP_EOL;
             unisense_exit(0);
         }
         $res = $mdl->syncAndSave([], true, 'UniSense: removed the speed limits');
@@ -73,6 +84,19 @@ try {
             unisense_exit(1);
         }
         echo 'changed' . PHP_EOL;
+    } elseif (($argv[1] ?? '') === 'update') {
+        $cnf->lock();
+        $mdl = new Limits();
+        $old = array_filter($mdl->rows(), function ($r) {
+            return $r['queue_down'] === '' || $r['queue_up'] === '';
+        });
+        $res = count($old) ? $mdl->syncAndSave([], false, 'UniSense: queues for the speed limits') : ['errors' => []];
+        $cnf->unlock();
+        if (count($res['errors'])) {
+            fwrite(STDERR, implode('; ', $res['errors']) . PHP_EOL);
+            unisense_exit(1);
+        }
+        echo (count($old) ? 'changed' : 'none') . PHP_EOL;
     } else {
         $mdl = new Limits();
         echo json_encode(['limits' => array_values($mdl->rows()), 'rules' => $mdl->rules()]) . PHP_EOL;

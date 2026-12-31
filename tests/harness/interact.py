@@ -2737,6 +2737,94 @@ def main():
         check(not errs, 'links across networks: no console errors: ' + '; '.join(errs)); ctx.close()
         _LB.clear(); _LB.update(keep[0]); _LY.clear(); _LY.update(keep[1])
 
+        # ---- Speed & Ping: the line test and the low-ping mode
+        import server as _line
+        LN = _line.LINE
+
+        def line_page(w=1500, h=1000, **state):
+            LN.update(dict(kind='jumps', secs=1.2, at=0, tests=[], error='', low=None, sets=[], others=0, refuse='', last=[0, 0], over=0), **state)
+            c = b.new_context(viewport={'width': w, 'height': h})
+            q = c.new_page()
+            errs = []
+            q.on('pageerror', lambda e: errs.append(str(e)))
+            q.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
+            q.goto(f'{base}/linetest.html')
+            q.wait_for_selector('[data-ult=start]' if not state.get('at') else '[data-ult=stop]')
+            q.wait_for_timeout(400)
+            return c, q, errs
+
+        def set_up(q):
+            q.click('[data-ult=auto]')
+            q.wait_for_selector('.ult-steps')
+            q.wait_for_selector('.ult-say', timeout=30000)
+            return q.inner_text('.ult-say')
+        c, q, errs = line_page()
+        check(not LN['at'] and 'How good is your line?' in q.inner_text('.ult-hero') and not q.locator('.ult-verdict').count(), 'Speed & Ping: nothing runs until a button is pressed')
+        q.click('[data-ult=start]')
+        q.wait_for_selector('.ult-hero.is-run .ult-bar')
+        check(q.is_disabled('[data-ult=auto]'), '... while a test runs the set-up waits')
+        q.wait_for_function("document.querySelector('.ult-hero.is-run') && document.querySelectorAll('[data-ult-part=line] .uch-col').length > 5")
+        check(True, '... the ping is drawn while it is measured')
+        q.wait_for_selector('.ult-verdict')
+        words = q.locator('.ult-verdict').all_inner_texts()
+        check('Poor' in words[0] and '+192 ms when the line is busy' in words[0] and 'Good' in words[1] and '1 stream in 4K' in words[1] and 'Excellent' in words[2] and 'Fair' in words[3], 'the verdicts: games suffer, watching does not', words)
+        nums = q.inner_text('.ult-grid')
+        check(all(x in nums for x in ('9.4 ms', '+118 ms, at most 189 ms', '+171 ms, at most 269 ms', '± 0.7 ms', '52.4 Mb/s', '18.6 Mb/s')), 'the numbers behind them', nums)
+        check([x.split()[0] for x in q.locator('.ult-regions li').all_inner_texts()] == ['Sydney', 'Melbourne', 'Singapore', 'Tokyo', 'Mumbai', 'Seoul'], 'the nearest game regions')
+        q.wait_for_function("window.UniSenseLineTest.state.home !== null", timeout=15000)
+        check(q.evaluate('UniSenseLineTest.state.home.ms') < 100, 'this device to the firewall is measured by the page')
+        said = set_up(q)
+        check('It works: a full line now adds 7.2 ms to your ping instead of 192 ms.' in said and LN['sets'] == [[1, 49400, 16700]] and q.inner_text('.ult-state') == 'On',
+              'one press: test, on at 90% of the most the line carried today, test, and what it brought', [said, LN['sets']])
+        two = q.locator('.ult-two > div').all_inner_texts()
+        check('+192 ms' in two[0] and '+7.2 ms' in two[1], '... before and with it, side by side', two)
+        check(q.locator('.ult-table tbody tr').count() == 3, 'earlier tests are listed')
+        q.click('[data-ult-see="2"]')
+        check('Poor' in q.inner_text('.ult-verdict') and 'is-on' in (q.locator('.ult-table tbody tr').nth(2).get_attribute('class') or ''), '... and can be looked at again')
+        q.reload()
+        q.wait_for_selector('.ult-two')
+        check('+7.2 ms' in q.inner_text('.ult-two'), 'after a reload the comparison is still there')
+        q.click('[data-ult=off]')
+        q.wait_for_function("document.querySelector('.ult-state').textContent === 'Off'")
+        check(LN['sets'][-1][0] == 0 and LN['low'] is None, 'switched off again by one press')
+        q.click('[data-ult=edit]')
+        check([q.input_value(f'.ult-form [name={x}]') for x in ('down', 'up')] == ['49.4', '16.7'], 'the speeds can be entered: the last ones are there', q.input_value('.ult-form [name=down]'))
+        q.fill('.ult-form [name=down]', '44.5')
+        q.click('.ult-form button')
+        q.wait_for_function("document.querySelector('.ult-state').textContent === 'On'")
+        check(LN['sets'][-1] == [1, 44500, 16700], '... and are saved as entered', LN['sets'])
+        check(not errs, 'Speed & Ping: no script errors', errs[:3])
+        c.close()
+        for kind, want, sets in (('steady', 'You don’t need this', []), ('elsewhere', 'It is off again', [[1, 49400, 16700], [1, 44500, 15800], [0, 0, 0]]), ('evening', 'It works', [[1, 49400, 16700], [1, 44500, 15800]])):
+            c, q, errs = line_page(kind=kind)
+            said = set_up(q)
+            check(want in said and LN['sets'] == sets and not errs, f'one press, {kind}: {want}', [said, LN['sets'], errs])
+            c.close()
+        c, q, errs = line_page(refuse='no-answer')
+        said = set_up(q)
+        check('switched off again. Nothing has changed' in said and q.inner_text('.ult-state') == 'Off', 'the Internet does not answer with it: said, and off', said)
+        c.close()
+        c, q, errs = line_page(kind='server')
+        q.click('[data-ult=start]')
+        q.wait_for_selector('.utm-banner.is-warn')
+        check('test server did not answer' in q.inner_text('.utm-banner') and not q.locator('.ult-verdict').count(), 'no server: said, and no made-up numbers')
+        c.close()
+        c, q, errs = line_page(others=2)
+        check('already has rules' in q.inner_text('[data-ult-part=mode]') and not q.locator('[data-ult=auto]').count() and q.locator('a[href="/ui/trafficshaper"]').count() >= 1, 'somebody\'s own shaper for this line is left alone')
+        c.close()
+        c, q, errs = line_page(secs=60, at=time.time() - 20)
+        check(q.locator('.ult-hero.is-run').count() == 1, 'a test started elsewhere is shown when the page opens')
+        q.click('[data-ult=stop]')
+        q.wait_for_selector('[data-ult=start]')
+        check(not LN['tests'] and not q.locator('.utm-banner.is-warn').count(), '... and can be stopped')
+        c.close()
+        for w in (390, 768, 1280, 1923, 3840):
+            c, q, errs = line_page(w=w, h=1100, tests=[_line.line_result(time.time() - 90), _line.line_result(time.time() - 9000)])
+            r = q.evaluate("""() => ({ wide: document.documentElement.scrollWidth - innerWidth, lost: [...document.querySelectorAll('.ult-box > *, .ult-verdict div > *, .ult-regions span')].filter(x => x.scrollWidth > x.clientWidth + 1).map(x => x.textContent),
+                rows: [...document.querySelectorAll('.ult-grid')].map(g => new Set([...g.children].map(x => Math.round(x.getBoundingClientRect().top) + ':' + Math.round(x.getBoundingClientRect().height))).size)[0] })""")
+            check(r['wide'] <= 0 and not r['lost'] and r['rows'] == {390: 8, 768: 8, 1280: 4, 1923: 2, 3840: 2}[w], f'Speed & Ping at {w} px: nothing cut, boxes in even rows', r)
+            c.close()
+
         # ---- more on one screen (1.58.2): his screen, every section, both cards as wide as the page
         import server as _dash
         ALLP = ['system', 'internet', 'shield', 'netmap', 'info', 'interfaces', 'gateways', 'services', 'firewall']
@@ -2795,7 +2883,7 @@ def main():
         pg.click('[data-usn-i=latency]'); pg.wait_for_selector('.upg-top.is-bad', timeout=10000)
         rows = pg.evaluate("[...document.querySelectorAll('.upg-rows li')].map(x => x.innerText.replace(/\\s+/g, ' '))")
         check(rows[0].startswith('Quiet line') and 'While uploading' in rows[-1] and '18.0 Mb/s' in rows[-1] and '+8' in rows[-1], f'the ping of a quiet and of a busy line {rows}')
-        check(pg.locator('.upg .uch').count() == 2 and pg.locator('.upg-help a[href*="docs.opnsense.org"]').count() == 1 and pg.locator('.upg a[href="/ui/trafficshaper"]').count() == 1, 'with the day as two charts, and what helps')
+        check(pg.locator('.upg .uch').count() == 2 and 'Low-ping mode' in pg.inner_text('.upg-help') and pg.locator('.upg a[href="/ui/unisense/linetest"]').count() == 1, 'with the day as two charts, and what helps')
         left = pg.evaluate("[...document.querySelectorAll('.upg .uch-plot')].map(x => Math.round(x.getBoundingClientRect().left))")
         check(left[0] == left[1], f'both charts share one clock {left}')
         pg.wait_for_timeout(500); pg.click('.upg .modal-footer .btn-default'); pg.wait_for_selector('.upg', state='detached', timeout=8000)

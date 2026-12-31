@@ -39,6 +39,14 @@ or email.
 Plugin Changelog
 ================
 
+1.59.0
+
+* New page Speed & Ping: a line test for games, streaming and calls, and a
+  low-ping mode (OPNsense's shaper with FQ-CoDel) set up, proven or taken
+  back in one press
+* Speed limits use a queue in each pipe: a limited device no longer loses
+  its own packets
+
 1.58.4
 
 * Dashboard and Shield cards redesigned on one grid of equal boxes, in two

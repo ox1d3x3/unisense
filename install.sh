@@ -268,12 +268,14 @@ backend_off() {
 				# the rules first: one without its pipe would stop a device
 				"$CONFIGCTL" template reload OPNsense/Filter >/dev/null 2>&1
 				"$CONFIGCTL" filter reload >/dev/null 2>&1
+				"$CONFIGCTL" template reload OPNsense/IPFW >/dev/null 2>&1
+				"$CONFIGCTL" ipfw reload >/dev/null 2>&1
 				"$CONFIGCTL" template reload OPNsense/Shaper >/dev/null 2>&1
 				"$CONFIGCTL" shaper reload >/dev/null 2>&1
-				ok "speed limits removed from the firewall"
+				ok "speed limits and low-ping mode removed from the firewall"
 			fi
 		else
-			warn "could not remove the speed limits; delete the \"UniSense\" pipes under Firewall > Shaper by hand"
+			warn "could not remove the speed limits; delete the \"UniSense\" rules, queues and pipes under Firewall > Shaper by hand"
 		fi
 	fi
 	if [ -x "$PHP" ] && [ -f "$SETUPSHIELD" ]; then
@@ -533,6 +535,11 @@ do_install() {
 	refresh_gui
 	backend_on
 	keep_copy
+	# speed limits from before 1.59 get the queues their rules name now
+	if [ -x "$PHP" ] && [ -f "$SETUPLIMITS" ] && [ "$("$PHP" "$SETUPLIMITS" update 2>/dev/null)" = "changed" ] && [ -x "$CONFIGCTL" ]; then
+		"$CONFIGCTL" unisense limits apply >/dev/null 2>&1 || true
+		ok "speed limits brought up to date"
+	fi
 
 	if [ -z "$old" ]; then
 		ok "UniSense $new installed"
@@ -541,7 +548,7 @@ do_install() {
 	else
 		ok "UniSense updated: $old -> $new"
 	fi
-	[ -n "$old" ] || ok "Pages added under Lobby: Network Map, Wi-Fi, Traffic Map, Shield, Activity"
+	[ -n "$old" ] || ok "Pages added under Lobby: Network Map, Wi-Fi, Traffic Map, Shield, Speed & Ping, Activity"
 
 	if [ "$ACTIVATE" -eq 1 ]; then
 		if [ "$(current_theme)" = "unisense" ]; then

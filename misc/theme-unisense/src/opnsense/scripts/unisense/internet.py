@@ -40,6 +40,7 @@ CONFIG = os.environ.get('UNISENSE_CONFIG', '/conf/config.xml')
 GW_STATUS = '/usr/local/opnsense/scripts/routes/gateway_status.php'
 PF_STATS = '/usr/local/opnsense/scripts/filter/pfstatistics.py'
 RRD_DIR = os.environ.get('UNISENSE_RRD', '/var/db/rrd')
+ROUTE = os.environ.get('UNISENSE_ROUTE', '/sbin/route')
 RRDTOOL = '/usr/local/bin/rrdtool'
 KEEP = 24 * 3600 + 120
 KEEP_OUTS = 60 * 86400         # outages and restarts of the firewall, for the Activity page
@@ -74,9 +75,9 @@ def parse_route(text):
 
 
 def default_route():
-    dev, gw = parse_route(run(['/sbin/route', '-n', 'get', 'default']))
+    dev, gw = parse_route(run([ROUTE, '-n', 'get', 'default']))
     if not dev:
-        dev, gw = parse_route(run(['/sbin/route', '-n', 'get', '-inet6', 'default']))
+        dev, gw = parse_route(run([ROUTE, '-n', 'get', '-inet6', 'default']))
     return dev, gw
 
 
@@ -512,18 +513,29 @@ def day_of_ping(rows, now, step=900):
             for i, s in enumerate(slots)]
 
 
+def low_ping(path=CONFIG):
+    """[is the low-ping mode on, since when it is as it is]"""
+    try:
+        n = ET.parse(path).getroot().find('OPNsense/unisense/lowping')
+        return [n.findtext('on') == '1', int(n.findtext('since') or 0)] if n is not None else [False, 0]
+    except (OSError, ET.ParseError, ValueError):
+        return [False, 0]
+
+
 def cmd_ping():
     now = time.time()
     dev, gw_addr = default_route()
+    mode = low_ping()
     gw = pick_gateway(run_json(['/usr/local/bin/php', GW_STATUS]), gw_addr, dev)
     rows = [r for r in (load().get('m') or []) if r[0] > now - 86400]
-    out = dict({'ok': True, 'now': int(now)}, **under_load(rows))
+    # judged since the low-ping mode is as it is now: what was before says nothing about it
+    out = dict({'ok': True, 'now': int(now), 'mode': mode}, **under_load([r for r in rows if r[0] > mode[1] + 60]))
     out['slots'] = day_of_ping(rows, now)
     out['wan'] = {'name': wan_key(dev)[1], 'gateway': gw.get('name') if gw else '', 'monitored': monitored(gw)}
     json.dump(out, sys.stdout, separators=(',', ':'))
 
 
-def summarise(d, now, live=None):
+def summarise(d, now, live=None, after=0):
     rows = [r for r in (d.get('m') or []) if r[0] > now - 86400]
     out = {'ok': True, 'now': int(now), 'since': d.get('since'), 'samples': len(rows), 'collecting': len(rows) < 5}
     rx = sum(r[1] for r in rows)
@@ -556,7 +568,7 @@ def summarise(d, now, live=None):
         'states_max': max((r[7] for r in rows if r[7] is not None), default=None),
         'hours': hours,
     }
-    ping = under_load(rows)
+    ping = under_load([r for r in rows if r[0] > after + 60])       # since the low-ping mode is as it is now
     out['day']['busy'] = {'verdict': ping['verdict'], 'quiet': (ping['quiet'] or {}).get('ms'),
                           'ms': max((b['ms'] for b in ping['busy']), default=None)}
     last = rows[-1] if rows else None
@@ -586,7 +598,7 @@ def cmd_status():
     live = {'state': 2 if not dev else (gw_state(gw) if gw else 0),
             'delay': num(gw.get('delay')) if gw else None, 'loss': num(gw.get('loss')) if gw else None,
             'jitter': num(gw.get('stddev')) if gw else None}
-    out = summarise(d, now, live)
+    out = summarise(d, now, live, low_ping()[1])
     key, name = wan_key(dev)
     out['wan'] = {'dev': dev, 'if': key, 'name': name, 'gateway': gw.get('name') if gw else '',
                   'address': gw.get('address') if gw else gw_addr, 'monitored': monitored(gw),

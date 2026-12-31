@@ -6,6 +6,7 @@
 """
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -49,6 +50,9 @@ def main():
     server.ACTIVITY['watch'] = 'gone'
     server.Handler.SH['suri'] = 'ids'
     server.serve(a.core, HERE / 'site/pages', a.port)
+    bad_test = server.line_result(time.time() - 60)             # what a test server says about itself is its own text
+    bad_test['down']['error'] = 'broken' + BAD
+    server.LINE['tests'] = [bad_test]
     fails = []
 
     def check(ok, name, more=''):
@@ -57,7 +61,7 @@ def main():
 
     with sync_playwright() as p:
         b = p.chromium.launch()
-        for page, tabs, least in (('dashboard', [], 5), ('networkmap', [], 3), ('trafficmap', [], 3), ('activity', [], 5), ('shield', ['overview', 'privacy', 'profiles', 'requests', 'settings'], 3), ('devlogs', [], 0)):
+        for page, tabs, least in (('dashboard', [], 5), ('networkmap', [], 3), ('trafficmap', [], 3), ('activity', [], 5), ('linetest', [], 1), ('shield', ['overview', 'privacy', 'profiles', 'requests', 'settings'], 3), ('devlogs', [], 0)):
             pg = b.new_context(viewport={'width': 1500, 'height': 1000}).new_page()
             errs = []
             pg.on('pageerror', lambda e, errs=errs: errs.append(str(e)))
