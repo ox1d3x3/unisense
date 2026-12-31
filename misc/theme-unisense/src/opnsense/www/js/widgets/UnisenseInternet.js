@@ -1039,7 +1039,11 @@ export default class UnisenseInternet extends BaseWidget {
         }));
         root.on('click', '[data-usd="reset"]', () => this.customise(root, 'reset', ''));
         /* while customising, a box is something to move or remove, not a link */
-        root.on('click', '[data-usd-sec] a', (e) => this.arranging && e.preventDefault());
+        root.on('click', '[data-usd-sec] a', (e) => {
+            if (this.arranging) {
+                e.preventDefault();
+            }                       // and answer nothing: jQuery takes "false" for "swallow this click"
+        });
         this.bindDrag(root);
         root.on('click', '[data-usd="tidy"]', () => this.tidyAsk(root));
         root.on('click', '[data-usd="tidy-no"]', () => root.find('[data-usd="tidy-ask"]').prop('hidden', true).empty());

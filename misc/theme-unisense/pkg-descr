@@ -39,6 +39,10 @@ or email.
 Plugin Changelog
 ================
 
+1.60.1
+
+* Dashboard card: links work again (1.60.0 swallowed every click)
+
 1.60.0
 
 * Dashboard card: panels in as many even columns as fit; Customise removes,

@@ -176,6 +176,10 @@ def main():
             pg.click('#edit-grid'); pg.wait_for_timeout(300)
         urllib.request.urlopen(base.replace('/pages', '') + '/__dashreset', data=b'').read()
         pg.reload(); pg.wait_for_selector('.usi [data-usd="shield"] .usd-sh-main', timeout=20000)
+        # every link on both cards is a link (1.60.0 swallowed the click on all of the dashboard card's)
+        dead = "[...document.querySelectorAll('.usi a, .uss-widget a')].filter(a => a.offsetWidth).filter(a => { let ok = false; const see = e => { ok = !e.defaultPrevented; e.preventDefault(); }; window.addEventListener('click', see, { once: true }); (a.querySelector('b, small') || a).click(); window.removeEventListener('click', see); return !ok; }).map(a => a.getAttribute('href'))"
+        links = pg.evaluate("document.querySelectorAll('.usi a, .uss-widget a').length")
+        check(links > 40 and pg.evaluate(dead) == [], f'a click on any of the {links} links opens it {pg.evaluate(dead)[:6]}')
         # Customise (1.60): boxes and panels removed and added back, kept with the dashboard through the gear and a reload
         shown = """(() => ({ secs: [...document.querySelectorAll('.usi [data-usd-sec]')].filter(x => x.offsetWidth).map(x => x.dataset.usdSec),
             off: [...document.querySelectorAll('.usi [data-box]')].filter(x => x.classList.contains('is-off')).map(x => x.dataset.box).sort(),
