@@ -39,6 +39,13 @@ or email.
 Plugin Changelog
 ================
 
+1.63.0
+
+* Network Map: the port you point at or pick glows, with its cable and devices
+* Network Map: a port's card shows its speed, its data and a slow link
+* Appearance: Effects (Full, Light, Off) and Fewer live updates
+* Network Map: devices without a name are no longer shown as "*"
+
 1.62.0
 
 * Wi-Fi: a System card with each access point's processor, memory and

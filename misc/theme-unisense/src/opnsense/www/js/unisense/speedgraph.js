@@ -92,6 +92,9 @@
                 return;
             }
             var every = graph && !graph.visible ? 3000 : 1000;      // scrolled out of sight: the history goes on, with fewer questions
+            if (window.UniSense && window.UniSense.fx) {
+                every = Math.max(every, window.UniSense.fx.every(1000));      // Appearance > Fewer live updates
+            }
             timer = setTimeout(tick, every);
             if (document.hidden || inflight) {
                 return;
@@ -126,6 +129,10 @@
 
     /* ------------------------------------------------------------- graph */
     function reduceMotion() {
+        var fx = window.UniSense && window.UniSense.fx;     // Appearance > Effects, when the theme is on
+        if (fx) {
+            return fx.calm();
+        }
         return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     }
 
@@ -213,6 +220,7 @@
             self.loop();
         };
         document.addEventListener('visibilitychange', this._vis);
+        window.addEventListener('unisense:fx', this._vis);
         if (window.IntersectionObserver) {
             this.io = new IntersectionObserver(function (e) {
                 self.visible = e[0].isIntersecting;
@@ -535,6 +543,7 @@
         clearTimeout(this.timer);
         this.raf = this.timer = 0;
         document.removeEventListener('visibilitychange', this._vis);
+        window.removeEventListener('unisense:fx', this._vis);
         if (this.io) {
             this.io.disconnect();
         }

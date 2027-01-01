@@ -349,7 +349,8 @@
 .usn-mport i { width: 8px; height: 8px; border-radius: 50%; background: var(--usn-neutral-soft); box-shadow: inset 0 0 0 1px var(--usn-line); }
 .usn-mport.is-up i { background: var(--usn-sock, var(--usn-ok)); box-shadow: none; }
 .usn-mport small { opacity: .7; font-weight: 500; }
-.usn-mport.is-hl { outline: 2px solid var(--usn-sock, var(--usn-accent)); outline-offset: 1px; }
+.usn-mport { transition: box-shadow .2s ease, border-color .2s ease; }
+.usn-mport.is-hl { border-color: var(--usn-sock, var(--usn-accent)); box-shadow: 0 0 0 2px var(--usn-sock, var(--usn-accent)), 0 0 16px color-mix(in srgb, var(--usn-sock, var(--usn-accent)) 60%, transparent); }
 .usn-mlist { display: flex; flex-direction: column; gap: 8px; }
 .usn-mlist .usn-n,
 .usn-mlist .usn-tile { position: relative; width: 100%; height: auto; min-height: 52px; padding: 8px 10px; }
@@ -949,16 +950,39 @@
 .usn-port.is-busy-2 .usn-port-act { fill: #f5b030; animation: usn-flicker .6s steps(1) infinite; }
 .usn-port.is-busy-3 .usn-port-act { fill: #f5b030; animation: usn-flicker .22s steps(1) infinite; }
 .usn-port.is-wan .usn-port-label { fill: var(--usn-accent); }
-.usn-port:hover .usn-port-hole, .usn-port:focus-visible .usn-port-hole, .usn-port.is-hl .usn-port-hole { stroke: var(--usn-accent); stroke-width: 2; }
+/* the port you point at or pick: light around the socket (opacity only, so it costs nothing),
+   its plug in the cable's colour, one ring when it is picked */
+.usn-port { --usn-glow: var(--usn-sock, var(--usn-accent)); transition: opacity .2s ease; }
+.usn-port.is-wan { --usn-glow: var(--usn-accent); }
+.usn-port-glow { fill: var(--usn-glow); opacity: 0; transition: opacity .2s ease; pointer-events: none; }
+.usn-port-ping { fill: none; stroke: var(--usn-glow); stroke-width: 2; opacity: 0; pointer-events: none; transform-box: fill-box; transform-origin: center; }
+.usn-port-label { transition: fill .2s ease; }
+.usn-port.is-hint .usn-port-glow, .usn-port:focus-visible .usn-port-glow { opacity: .62; }
+.usn-port.is-hl .usn-port-glow { opacity: 1; animation: usn-glow 2.4s ease-in-out infinite; }
+.usn-port.is-hl .usn-port-ping { animation: usn-ping .7s cubic-bezier(.2, .6, .3, 1); }
+.usn-port.is-hint .usn-port-hole, .usn-port:focus-visible .usn-port-hole, .usn-port.is-hl .usn-port-hole { stroke: #fff; stroke-width: 1.8; }
+.usn-port.is-hl .usn-port-plug { fill: color-mix(in srgb, var(--usn-glow) 62%, #fff); stroke: #fff; }
+.usn-port.is-hl .usn-port-cord { fill: var(--usn-glow); }
+.usn-port.is-hint .usn-port-label, .usn-port.is-hl .usn-port-label { fill: #fff; }
+.usn-port-focus .usn-port:not(.is-hl):not(.is-hint) { opacity: .42; }
+@keyframes usn-glow { 0%, 100% { opacity: 1; } 50% { opacity: .58; } }
+@keyframes usn-ping { 0% { opacity: .95; transform: scale(1); } 100% { opacity: 0; transform: scale(1.9); } }
 
 /* cables into the ports: a gap where one crosses another */
 .usn-link-case { stroke: var(--usn-surface-2); stroke-width: 5.5; opacity: .95; }
 .usn-link.is-port .usn-link-base { stroke-width: 2.4; }
 .usn-link-hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
 .usn-link:hover .usn-link-base { stroke: color-mix(in srgb, var(--usn-accent) 60%, var(--usn-line)); }
-.usn-port-focus .usn-link { opacity: .25; transition: opacity .2s ease; }
+.usn-link { transition: opacity .2s ease; }
+.usn-port-focus .usn-link { opacity: .2; }
 .usn-port-focus .usn-link.is-port-hl { opacity: 1; }
-.usn-port-focus .usn-link.is-port-hl .usn-link-base { stroke: var(--usn-accent); }
+.usn-port-focus .usn-link.is-port-hl .usn-link-base { stroke: var(--usn-lit, var(--usn-accent)); }
+.usn-link-case { transition: stroke .2s ease, stroke-width .2s ease; }
+.usn-link.is-port-hl .usn-link-case { stroke: color-mix(in srgb, var(--usn-lit, var(--usn-accent)) 32%, transparent); stroke-width: 13; }
+.usn-link.is-port-hint .usn-link-case { stroke: color-mix(in srgb, var(--usn-cable, var(--usn-accent)) 30%, transparent); stroke-width: 10; }
+.usn-nodes .usn-tile, .usn-nodes .usn-n-internet { transition: border-color .2s ease, box-shadow .2s ease, opacity .2s ease; }
+.usn-port-focus .usn-nodes .usn-tile:not(.is-lit), .usn-port-focus .usn-nodes .usn-n-internet:not(.is-lit) { opacity: .38; }
+.usn-nodes .usn-tile.is-lit { border-color: var(--usn-lit, var(--usn-accent)); box-shadow: 0 0 0 1px var(--usn-lit, var(--usn-accent)), 0 0 20px color-mix(in srgb, var(--usn-lit, var(--usn-accent)) 34%, transparent); }
 
 /* the little card a socket or a cable opens */
 .usn-pop {
@@ -994,7 +1018,15 @@
   box-shadow: inset 0 -2px 0 #3a3e45;
 }
 .usn-pop-sock.is-up { box-shadow: inset 0 -2px 0 #44d36b; }
+.usn-pop-facts { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 10px 4px 8px; border-bottom: 1px solid var(--usn-line-2); }
+.usn-pop-facts span { display: flex; flex-direction: column; gap: 1px; }
+.usn-pop-facts small { color: var(--usn-text-3); font-size: 11px; }
+.usn-pop-facts b { color: var(--usn-heading); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usn-pop-facts em { font-style: normal; }
+.usn-pop-facts .is-dl { color: var(--usn-accent); }
+.usn-pop-facts .is-ul { color: var(--usn-ok-text, var(--usn-ok)); }
 .usn-pop-list { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; }
+.usn-pop-list.is-port { max-height: 178px; overflow-y: auto; }
 .usn-pop-list button {
   display: flex;
   align-items: center;

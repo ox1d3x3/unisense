@@ -1543,7 +1543,8 @@ export default class UnisenseInternet extends BaseWidget {
     startIfRates() {
         const want = this.has('interfaces') && this.visible !== false;
         if (want && !this.ifTimer) {
-            this.ifTimer = setInterval(() => this.ifRates(), 3000);
+            const fx = window.UniSense && window.UniSense.fx;       // Appearance > Fewer live updates
+            this.ifTimer = setInterval(() => this.ifRates(), fx ? fx.every(3000) : 3000);
         } else if (!want && this.ifTimer) {
             clearInterval(this.ifTimer);
             this.ifTimer = null;

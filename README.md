@@ -6,7 +6,7 @@
 
 **A clean, controller-style theme for the OPNsense web GUI.**
 
-Dark navigation rail · card layout · live dashboard meters · light, dark and auto modes · six accent colours · **Network Map** · **Traffic Map** · no external requests from the GUI.
+Dark navigation rail · card layout · live dashboard meters · light, dark and auto modes · six accent colours · effects you can turn down · **Network Map** · **Traffic Map** · no external requests from the GUI.
 
 [![Release](https://img.shields.io/github/v/release/ox1d3x3/unisense?color=006fff)](https://github.com/ox1d3x3/unisense/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/ox1d3x3/unisense/total?color=006fff&label=downloads)](https://github.com/ox1d3x3/unisense/releases)
@@ -114,7 +114,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
   </tr>
   <tr>
     <td align="center"><sub><b>Phones and tablets</b></sub></td>
-    <td align="center"><sub><b>Appearance menu: mode and accent</b></sub></td>
+    <td align="center"><sub><b>Appearance menu: mode, accent and effects</b></sub></td>
   </tr>
 </table>
 
@@ -140,6 +140,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - Record what every UniSense tool and page does for 1, 6 or 24 hours, then download one file to send for troubleshooting, with secrets masked and device addresses and names hidden by default
 
 **Network Map** (Lobby → Network Map)
+- **Ports that glow**: point at a port on the firewall, or click it, and the port, its cable and every device behind it light up; its card has the speed right now and the last 24 hours
 - An **Internet strip** at the top: the health grade, live download and upload with a small moving graph, data in the last 24 hours, peak, uptime (hover for the last reboot), connections, packets blocked and outages, each a link
 - **Does your ping jump when somebody downloads?** Click *Latency*: the ping of quiet and of busy minutes over the last 24 hours, and what helps when games lag
 - A live topology you can drag and zoom: Internet (a drawn gateway with live status lights) → the firewall (drawn as a fanless box with a socket for each of its ports) → its devices, left to right, every device with its own wire; devices of several networks come in groups under small headings, or in one list with the network on each card (*Group by network*); phones get a vertical tree

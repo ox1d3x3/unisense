@@ -143,6 +143,10 @@
     }
 
     function reduceMotion() {
+        var fx = window.UniSense && window.UniSense.fx;     // Appearance > Effects, when the theme is on
+        if (fx) {
+            return fx.calm();
+        }
         try {
             return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         } catch (e) {
@@ -1973,7 +1977,8 @@
             }
             if (S.live) {
                 /* the first call only sets the baseline: ask again soon */
-                S.timer = setTimeout(poll, d && d.ok && !d.interval ? 1200 : POLL_MS);
+                S.timer = setTimeout(poll, d && d.ok && !d.interval ? 1200 :
+                    window.UniSense && window.UniSense.fx ? window.UniSense.fx.every(POLL_MS) : POLL_MS);
             }
         });
     }
@@ -2018,6 +2023,7 @@
             scheduleDraw();
         }
     });
+    window.addEventListener('unisense:fx', scheduleDraw);          // Appearance > Effects
     /* colours follow the UniSense light/dark mode and accent */
     if (window.MutationObserver) {
         new MutationObserver(function () {

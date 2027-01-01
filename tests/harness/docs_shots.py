@@ -167,6 +167,7 @@ def main():
              clip={'x': 280, 'y': 505, 'width': 690, 'height': 248})
         Handler.APS.update(aps=[], wifi={})
         shot(b, 'networkmap-light', 'networkmap', 'light', wait=7000)
+        shot(b, 'networkmap-port', 'networkmap', 'dark', size=(1440, 1250), wait=7000, action=lambda pg: (pg.click('[data-usn-port="igc1"] .usn-port-hole'), pg.wait_for_timeout(900)))
         server.INTERNET['ping'] = 'lots'
         shot(b, 'ping-dark', 'networkmap#ping', 'dark', size=(1000, 1120), wait=5000, clip={'x': 200, 'y': 82, 'width': 600, 'height': 982})
         server.INTERNET['ping'] = None
@@ -204,7 +205,7 @@ def main():
         shot(b, 'sidebar-collapsed', 'cron', 'dark', init="localStorage.setItem('toggle_sidebar_preset','1');", action=flyout)
         shot(b, 'dialog-light', 'cron', 'light', action=dialog)
         shot(b, 'legacy-dark', 'legacy', 'dark')
-        shot(b, 'appearance', 'legacy', 'light', action=appearance, clip={'x': 560, 'y': 0, 'width': 880, 'height': 330})
+        shot(b, 'appearance', 'legacy', 'light', action=appearance, clip={'x': 480, 'y': 0, 'width': 960, 'height': 560})
         shot(b, 'login-dark', 'login', 'dark', size=(1200, 800))
         shot(b, 'login-light', 'login', 'light', size=(1200, 800))
         shot(b, 'mobile-dashboard', 'dashboard', 'dark', size=(390, 844), wait=3500, mobile=True)

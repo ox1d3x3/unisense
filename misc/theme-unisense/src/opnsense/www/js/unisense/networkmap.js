@@ -68,6 +68,12 @@
     };
 
     /* cable colours: yours, or its socket's */
+    /* what a device that gives no name is called in the leases and the neighbour table */
+    function hostOf(v) {
+        var h = String(v === undefined || v === null ? '' : v).trim().replace(/\.$/, '');
+        return /^([*?\-]|unknown|localhost|\(null\))$/i.test(h) ? '' : h;
+    }
+
     var CABLE_COLORS = { blue: '#3b82f6', purple: '#a855f7', teal: '#14b8a6', amber: '#f59e0b', pink: '#ec4899',
         green: '#22c55e', red: '#ef4444', slate: '#64748b' };
     var CABLE_NAMES = { blue: 'Blue', purple: 'Purple', teal: 'Teal', amber: 'Amber', pink: 'Pink', green: 'Green', red: 'Red', slate: 'Slate' };
@@ -301,6 +307,7 @@
         ports: [],          // the firewall's physical ports, in order: ETH0, ETH1...
         portMacs: {},       // mac -> port, learned by the bridges
         pop: null,          // the open popover: {kind: 'cable'|'port', key}
+        hint: '',           // the port you point at: on the box, in a card or in the device's settings
         inet: null,         // the Internet strip's data (false: not available here)
         netOnCard: false,
         view: null,         // {x, y, k}: where the map is panned and zoomed to
@@ -479,7 +486,7 @@
                 var d = devFor(mac);
                 d.online = true;
                 addIp(d, a.ip);
-                d.hostname = d.hostname || String(a.hostname || '');
+                d.hostname = d.hostname || hostOf(a.hostname);
                 d.vendor = d.vendor || String(a.manufacturer || '');
                 if (a.intf && byDevice[a.intf]) {
                     d.ifid = byDevice[a.intf].id;
@@ -499,9 +506,7 @@
                 if (!known) {
                     addIp(d, l[ipKey]);
                 }
-                if (l[hostKey] && !d.hostname) {
-                    d.hostname = String(l[hostKey]).replace(/\.$/, '');
-                }
+                d.hostname = d.hostname || hostOf(l[hostKey]);
                 if (vendorKey && l[vendorKey] && !d.vendor) {
                     d.vendor = String(l[vendorKey]);
                 }
@@ -738,6 +743,11 @@
             .map(function (i) { return i.id; });
     }
 
+    /* Appearance > Fewer live updates */
+    function pace(ms) {
+        return window.UniSense && window.UniSense.fx ? window.UniSense.fx.every(ms) : ms;
+    }
+
     function pollTraffic() {
         clearTimeout(trafficTimer);
         trafficTimer = null;
@@ -750,7 +760,7 @@
             return;
         }
         trafficBusy = true;
-        var again = 4000;
+        var again = pace(4000);
         liveRates(ids).then(function (rates) {
             if (rates === null) {
                 again = 1200;           // a first reading: nothing to compare with yet; keep what is shown
@@ -827,11 +837,7 @@
 
     function pulseLive() {
         var dot = root.querySelector('.usn-live-dot');
-        var reduce = false;
-        try {
-            reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        } catch (e) { /* ignore */ }
-        if (dot && typeof dot.animate === 'function' && !reduce) {
+        if (dot && typeof dot.animate === 'function' && !reduceMotion()) {
             dot.animate([{ opacity: 0.2 }, { opacity: 1 }], { duration: 700, easing: 'ease-out' });
         }
     }
@@ -1172,6 +1178,10 @@
                 openDevice(hitTile.getAttribute('data-mac'));
             }
         });
+        ['pointerover', 'focusin', 'change'].forEach(function (ev) {
+            root.addEventListener(ev, function (e) { hintPort(portUnder(e.target)); });
+        });
+        root.addEventListener('pointerleave', function () { hintPort(''); });
         root.querySelector('[data-usn="topo"]').addEventListener('keydown', function (e) {
             var sock = e.target.closest ? e.target.closest('[data-usn-port]') : null;
             if (sock && (e.key === 'Enter' || e.key === ' ')) {
@@ -1484,6 +1494,10 @@
     }
 
     function reduceMotion() {
+        var fx = window.UniSense && window.UniSense.fx;     // Appearance > Effects, when the theme is on
+        if (fx) {
+            return fx.calm();
+        }
         try {
             return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         } catch (e) {
@@ -1496,6 +1510,10 @@
         var speed = S.live ? flowSpeed(bps) : 0;
         path.classList.toggle('is-on', speed > 0);
         if (reduceMotion() || typeof path.animate !== 'function') {
+            if (path.__usnAnim) {               // switched off while it ran
+                path.__usnAnim.cancel();
+                path.__usnAnim = null;
+            }
             return;
         }
         if (!path.__usnAnim) {
@@ -2347,6 +2365,11 @@
             var sc = p === wan ? 'slate' : socketColor(p);
             return '<g class="usn-port' + (p === wan ? ' is-wan' : '') + '"' + (sc ? ' style="--usn-sock:' + CABLE_COLORS[sc] + '"' : '') + ' data-usn-port="' + esc(p.name) + '" tabindex="0" role="button" aria-label="' +
                 esc(portTitle(p)) + '"><title>' + esc(portTitle(p) + (p === wan ? ' · WAN' : '')) + '</title>' +
+                '<g class="usn-port-glow" aria-hidden="true">' + [[6, .2], [3.5, .38], [1.5, .9]].map(function (o) {
+                    return '<rect x="' + (g.x - o[0]).toFixed(1) + '" y="' + (44 - o[0]) + '" width="' + (g.w + 2 * o[0]).toFixed(1) + '" height="' + (24 + 2 * o[0]) +
+                        '" rx="' + (2.5 + o[0]) + '" opacity="' + o[1] + '"/>';
+                }).join('') + '</g>' +
+                '<rect class="usn-port-ping" x="' + x + '" y="44" width="' + w + '" height="24" rx="2.5" aria-hidden="true"/>' +
                 '<text class="usn-hw-txt usn-port-label" x="' + g.cx.toFixed(1) + '" y="41" text-anchor="middle">' + esc(p.label) + '</text>' +
                 '<rect class="usn-port-hole" x="' + x + '" y="44" width="' + w + '" height="24" rx="2.5"/>' +
                 '<rect class="usn-port-jack" x="' + (g.x + 3).toFixed(1) + '" y="48" width="' + (g.w - 6).toFixed(1) + '" height="11" rx="1"/>' +
@@ -2415,6 +2438,8 @@
             per[wan.name] = tot;
             plugged[wan.name] = true;
         }
+        S.portRates = per;
+        updatePortCard();
         fw.querySelectorAll('[data-usn-port]').forEach(function (g) {
             var p = portByName(g.getAttribute('data-usn-port'));
             if (!p) {
@@ -2452,9 +2477,7 @@
         S.pop = null;
         el.hidden = true;
         el.innerHTML = '';
-        root.querySelectorAll('.usn-link.is-port-hl, [data-usn-port].is-hl').forEach(function (x) {
-            x.classList.remove('is-port-hl', 'is-hl');
-        });
+        S.hint = '';
         markPop();
         if (focusBack && was.kind === 'port') {
             var g = root.querySelector('[data-usn-port="' + was.key.replace(/"/g, '') + '"]');
@@ -2482,6 +2505,29 @@
         var w = el.offsetWidth, h = el.offsetHeight;
         el.style.left = Math.max(8, Math.min(x, c.width - w - 8)) + 'px';
         el.style.top = Math.max(8, Math.min(y, c.height - h - 8)) + 'px';
+    }
+
+    /* a port's card goes under the box and its cables, or to its left, so the cable that glows stays in sight */
+    function underBox(el) {
+        var fw = root.querySelector('[data-usn-node="fw"]');
+        if (!fw) {
+            return false;
+        }
+        var c = canvasEl().getBoundingClientRect(), b = fw.getBoundingClientRect();
+        el.hidden = false;
+        var w = el.offsetWidth, h = el.offsetHeight;
+        var y = b.bottom - c.top + 72 * S.view.k;
+        var x = Math.max(8, Math.min(b.left - c.left, c.width - w - 8));
+        if (y + h > c.height - 8) {         // no room there: beside the box, over the Internet's side
+            x = b.left - c.left - w - 14;
+            y = Math.max(8, Math.min(b.top - c.top + (b.height - h) / 2, c.height - h - 8));
+        }
+        if (x < 8) {
+            return false;
+        }
+        el.style.left = x + 'px';
+        el.style.top = y + 'px';
+        return true;
     }
 
     function rootDevicesOn(p) {
@@ -2522,24 +2568,77 @@
             '<span><b>' + esc(wan ? t('portWan', 'Internet (WAN)') : (nets.join(' · ') || t('portFree', 'Not in use'))) + '</b><small>' +
             esc(p.name + ' · ' + (p.up ? t('portUp', 'connected') : t('portDown', 'no cable')) + (p.speed ? ' · ' + speedText(p.speed) : '')) + '</small></span>' +
             '<button type="button" class="usn-pop-x" data-usn-pop="close" aria-label="' + esc(t('close', 'Close')) + '"><i class="fa fa-xmark"></i></button></header>' +
-            (devs.length ? '<div class="usn-pop-list">' + devs.map(function (d) {
+            '<div class="usn-pop-facts" data-usn="port-facts">' + portFacts(p, wan, devs) + '</div>' +
+            (devs.length ? '<div class="usn-pop-list is-port">' + devs.map(function (d) {
+                var more = countUnder(d.mac);
                 return '<button type="button" data-usn-goto="' + esc(d.mac) + '"><i class="fa ' + ICONS[iconKey(d)] + '" aria-hidden="true"></i>' +
-                    '<span>' + esc(label(d)) + '</span><small>' + esc(d.ips[0] || d.mac) + '</small></button>';
+                    '<span>' + esc(label(d)) + '</span><small>' + esc(more ? t('portBehind', '%s behind it').replace('%s', more) : d.ips[0] || d.mac) + '</small></button>';
             }).join('') + '</div>' : '<p class="usn-pop-empty">' + esc(wan ? t('portWanHint', 'Your gateway (modem) is plugged in here.') :
                 p.up ? t('portUnknown', 'Something is plugged in. Pick this port for a device in its panel, or click its cable.') :
                     t('portEmpty', 'Nothing is plugged in here.')) + '</p>') +
-            '<p class="usn-pop-tip">' + esc(t('portTip', 'Moved a cable? Click it on the map to pick its new port.')) + '</p>';
-        root.querySelectorAll('.usn-link[data-usn-port-of="' + name.replace(/"/g, '') + '"]').forEach(function (w) { w.classList.add('is-port-hl'); });
+            '<p class="usn-pop-tip">' + esc(slowPort(p) ? t('portSlow', 'This link runs at %s only. Most often that is an old or damaged cable: try another one.').replace('%s', speedText(p.speed)) :
+                t('portTip', 'Moved a cable? Click it on the map to pick its new port.')) + '</p>';
         var g = root.querySelector('[data-usn-port="' + name.replace(/"/g, '') + '"]');
-        if (g) {
-            g.classList.add('is-hl');
+        markPop();
+        if (S.mobile || !underBox(el)) {
+            placePop(el, e, g);
         }
-        root.classList.add('usn-port-focus');
-        placePop(el, e, g);
         var first = el.querySelector('button[data-usn-goto], .usn-pop-x');
         if (first && !e) {
             first.focus({ preventScroll: true });
         }
+    }
+
+    /* 10 or 100 Mb/s on a port: a cable with a broken pair, or a very old device */
+    function slowPort(p) {
+        return p.up && /^10(0)?base/i.test(p.speed);
+    }
+
+    function portFacts(p, wan, devs) {
+        var r = (S.portRates || {})[p.name] || { in: 0, out: 0 };
+        var n = wan ? 0 : devs.reduce(function (s, d) { return s + 1 + countUnder(d.mac); }, 0);
+        var day = [0, 0];
+        var add = function (m) {
+            var u = (S.usage || {})[m];
+            day[0] += u && u.day ? +u.day[0] || 0 : 0;
+            day[1] += u && u.day ? +u.day[1] || 0 : 0;
+        };
+        if (wan) {
+            Object.keys(S.usage || {}).forEach(add);
+        } else {
+            behind(devs).forEach(add);
+        }
+        var cell = function (name, v) {
+            return '<span><small>' + esc(name) + '</small><b>' + v + '</b></span>';
+        };
+        var two = function (a, b) {
+            return '<em class="is-dl">↓ ' + esc(a) + '</em> <em class="is-ul">↑ ' + esc(b) + '</em>';
+        };
+        return cell(t('portNow', 'Right now'), S.live ? two(fmtBits(r.in), fmtBits(r.out)) : '–') +
+            (S.usage ? cell(t('portDay', 'Internet, 24 h'), two(fmtBytesLong(day[0]), fmtBytesLong(day[1]))) : '') +
+            (n > 1 ? cell(t('devices', 'Devices'), String(n)) : '');
+    }
+
+    /* the speeds in an open port card follow the map's */
+    function updatePortCard() {
+        var p = S.pop && S.pop.kind === 'port' ? portByName(S.pop.key) : null;
+        if (p) {
+            setHtml(root.querySelector('[data-usn="port-facts"]'), portFacts(p, wanPort() === p, rootDevicesOn(p)));
+        }
+    }
+
+    /* these devices and everything that connects through them */
+    function behind(devs) {
+        var out = [], seen = {};
+        var walk = function (m) {
+            if (!seen[m] && S.devices[m]) {
+                seen[m] = true;
+                out.push(m);
+                (S.kids[m] || []).forEach(walk);
+            }
+        };
+        devs.forEach(function (d) { walk(d.mac); });
+        return out;
     }
 
     /* a cable: its colour, the port it is in, disconnect / reconnect, the device */
@@ -2560,19 +2659,70 @@
         }
     }
 
+    /* What glows. Picked (its card is open, or its cable's): the port, its cable and all that
+       connects over it, the rest steps back. Pointed at: the port and its cable, a little.
+       Only classes change, so it costs no redraw; every redraw of the map asks for it again. */
     function markPop() {
-        root.classList.toggle('usn-port-focus', !!S.pop && S.pop.kind !== 'nat');
-        if (!S.pop || S.pop.kind === 'nat') {
-            return;
+        var pop = S.pop && S.pop.kind !== 'nat' ? S.pop : null;
+        var mac = pop && pop.kind === 'cable' ? pop.key : '';
+        var po = mac && !S.devices[drawnUnder(mac)] ? portOf(mac) : null;
+        var port = pop && pop.kind === 'port' ? portByName(pop.key) : po && po.p;
+        var hint = S.hint && portByName(S.hint) && !(port && port.name === S.hint) ? S.hint : '';
+        var lit = {};
+        if (mac) {
+            lit[mac] = true;
+        } else if (port) {
+            behind(rootDevicesOn(port)).forEach(function (m) { lit[m] = true; });
         }
-        var sel = S.pop.kind === 'cable' ? '[data-usn-cable="' + S.pop.key.replace(/"/g, '') + '"]' :
-            '.usn-link[data-usn-port-of="' + S.pop.key.replace(/"/g, '') + '"]';
-        root.querySelectorAll(sel).forEach(function (w) { w.classList.add('is-port-hl'); });
-        if (S.pop.kind === 'port') {
-            var g = root.querySelector('[data-usn-port="' + S.pop.key.replace(/"/g, '') + '"]');
-            if (g) {
-                g.classList.add('is-hl');
-            }
+        var wan = !!port && !mac && port === wanPort();
+        root.classList.toggle('usn-port-focus', !!pop);
+        var c = port && (port === wanPort() ? '' : mac ? cableColor(mac) : socketColor(port));
+        if (c) {
+            root.style.setProperty('--usn-lit', CABLE_COLORS[c]);
+        } else {
+            root.style.removeProperty('--usn-lit');
+        }
+        root.querySelectorAll('[data-usn-port]').forEach(function (g) {
+            var n = g.getAttribute('data-usn-port');
+            g.classList.toggle('is-hl', !!port && n === port.name);
+            g.classList.toggle('is-hint', n === hint);
+        });
+        root.querySelectorAll('.usn-link').forEach(function (w) {
+            var of = w.getAttribute('data-usn-port-of'), k = w.getAttribute('data-usn-wire') || '';
+            w.classList.toggle('is-port-hl', k.indexOf('dev:') === 0 ? !!lit[k.slice(4)] : k === 'wan' && wan);
+            w.classList.toggle('is-port-hint', !!hint && of === hint);
+        });
+        root.querySelectorAll('[data-usn="map"] [data-mac]').forEach(function (e) {
+            e.classList.toggle('is-lit', !!lit[e.getAttribute('data-mac')]);
+        });
+        var gw = root.querySelector('[data-usn-node="internet"]');
+        if (gw) {
+            gw.classList.toggle('is-lit', wan);
+        }
+    }
+
+    /* the port under the pointer or the keyboard's focus: a socket, a choice in a cable's card,
+       or the list in the device's settings; '' when it is none of them */
+    function portUnder(el) {
+        if (!el || !el.closest) {
+            return '';
+        }
+        var x = el.closest('[data-usn-port], [data-usn-setport], #usn-port');
+        if (!x) {
+            return '';
+        }
+        if (x.hasAttribute('data-usn-port')) {
+            return x.getAttribute('data-usn-port');
+        }
+        var mac = x.id ? S.selected : S.pop && S.pop.key;
+        var auto = mac && S.devices[mac] ? detectedPort(S.devices[mac]) : null;
+        return (x.id ? x.value : x.getAttribute('data-usn-setport')) || (auto ? auto.p.name : '');
+    }
+
+    function hintPort(name) {
+        if (S.hint !== name) {
+            S.hint = name;
+            markPop();
         }
     }
 
@@ -2961,6 +3111,9 @@
             } else {
                 applyView(false);
             }
+        }
+        if (mobile) {
+            markPop();
         }
         if (mobile && S.arrange) {
             S.arrange = false;              // phones keep their list; moves made so far stay unsaved until Done
@@ -4534,6 +4687,12 @@
             refreshTimer = setTimeout(function () { refresh(false); }, 30000);
         });
     }
+
+    window.addEventListener('unisense:fx', function () {
+        if (S.loaded) {
+            updateRates();
+        }
+    });
 
     document.addEventListener('visibilitychange', function () {
         if (!document.hidden) {

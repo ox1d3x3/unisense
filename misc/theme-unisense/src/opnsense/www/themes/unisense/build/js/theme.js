@@ -20,11 +20,13 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.62.0';   /* stamped from VERSION by scripts/build.mjs */
+    var VERSION = '1.63.0';   /* stamped from VERSION by scripts/build.mjs */
     var REPO_URL = 'https://github.com/ox1d3x3/unisense';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
     var ACCENT_KEY = 'unisense.accent';
+    var FX_KEY = 'unisense.effects';    /* 'light' or 'off'; nothing saved: full */
+    var PACE_KEY = 'unisense.pace';     /* 'relaxed': live numbers are asked for less often */
     var MODES = ['auto', 'light', 'dark'];
     var ACCENTS = [
         { name: 'Blue', value: '#006fff' },
@@ -109,7 +111,55 @@
         }
     }
 
+    /* ---------------------------------------------------------- effects
+     * For slower computers, kept per browser. full: everything; light: nothing that moves
+     * without an end (traffic, blinking lights, sliding graphs); off: nothing moves at all.
+     * The pages ask UniSense.fx.calm() before they start an animation of their own and hear
+     * 'unisense:fx' when it changes; the styles for it are in _motion.scss. */
+    var EFFECTS = ['full', 'light', 'off'];
+
+    function savedFx() {
+        var v = read(FX_KEY);
+        return EFFECTS.indexOf(v) === -1 ? 'full' : v;
+    }
+
+    function applyFx(v) {
+        if (v === 'full') {
+            root.removeAttribute('data-us-fx');
+        } else {
+            root.setAttribute('data-us-fx', v);
+        }
+        if (window.jQuery && window.jQuery.fx) {
+            window.jQuery.fx.off = v === 'off';
+        }
+    }
+
+    function fxChanged() {
+        applyFx(savedFx());
+        updateMenuState();
+        window.dispatchEvent(new CustomEvent('unisense:fx'));
+    }
+
+    var Fx = {
+        level: savedFx,
+        calm: reducedMotion,
+        /* how long to wait between two live readings: three times as long when relaxed */
+        every: function (ms) { return read(PACE_KEY) === 'relaxed' ? ms * 3 : ms; },
+        relaxed: function () { return read(PACE_KEY) === 'relaxed'; },
+        set: function (v) {
+            if (EFFECTS.indexOf(v) !== -1) {
+                write(FX_KEY, v === 'full' ? null : v);
+                fxChanged();
+            }
+        },
+        setRelaxed: function (on) {
+            write(PACE_KEY, on ? 'relaxed' : null);
+            fxChanged();
+        }
+    };
+
     /* apply before first paint */
+    applyFx(savedFx());
     installChartPlugin();
     patchSmoothie();
     applyMode(savedMode());
@@ -993,6 +1043,9 @@
     }
 
     function reducedMotion() {
+        if (savedFx() !== 'full') {
+            return true;
+        }
         try {
             return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         } catch (e) {
@@ -1097,6 +1150,8 @@
         } else if (e.key === ACCENT_KEY) {
             applyAccent(savedAccent());
             modeChanged();
+        } else if (e.key === FX_KEY || e.key === PACE_KEY) {
+            fxChanged();
         }
     });
 
@@ -1141,6 +1196,16 @@
             if (mx) {
                 mx.setAttribute('aria-checked', menuExpanded() ? 'true' : 'false');
                 mx.classList.toggle('is-active', menuExpanded());
+            }
+            menuPanel.querySelectorAll('[data-us-fx-set]').forEach(function (b) {
+                var is = b.getAttribute('data-us-fx-set') === savedFx();
+                b.setAttribute('aria-checked', is ? 'true' : 'false');
+                b.classList.toggle('is-active', is);
+            });
+            var pace = menuPanel.querySelector('[data-us-pace]');
+            if (pace) {
+                pace.setAttribute('aria-checked', Fx.relaxed() ? 'true' : 'false');
+                pace.classList.toggle('is-active', Fx.relaxed());
             }
             var acc = savedAccent();
             var sw = menuPanel.querySelectorAll('[data-us-accent]');
@@ -1192,7 +1257,15 @@
             html += '<button type="button" role="menuitemradio" data-us-accent="' + a.value + '" title="' + a.name +
                 '" aria-label="' + a.name + '" style="--us-swatch:' + a.value + '"></button>';
         });
-        html += '</div><div class="us-appearance-title">Menu</div>' +
+        html += '</div><div class="us-appearance-title">Effects</div><div class="us-appearance-modes is-text">' +
+            [['full', 'Full', 'Everything moves'], ['light', 'Light', 'Nothing that moves all the time: for a slower computer'],
+                ['off', 'Off', 'Nothing moves']].map(function (x) {
+                return '<button type="button" role="menuitemradio" data-us-fx-set="' + x[0] + '" title="' + x[2] + '"><span>' + x[1] + '</span></button>';
+            }).join('') + '</div>' +
+            '<button type="button" class="us-appearance-switch" role="menuitemcheckbox" data-us-pace' +
+            ' title="Live speeds and graphs ask the firewall a third as often: for a small firewall or a slow connection">' +
+            '<span>Fewer live updates</span><i class="us-sw" aria-hidden="true"></i></button>' +
+            '<div class="us-appearance-title us-appearance-gap">Menu</div>' +
             '<button type="button" class="us-appearance-switch" role="menuitemcheckbox" data-us-menu="expanded">' +
             '<span>Keep all sections open</span><i class="us-sw" aria-hidden="true"></i></button>' +
             '<div class="us-update" data-us-update hidden></div>';
@@ -1220,6 +1293,10 @@
                 setMode(t.getAttribute('data-us-mode'));
             } else if (t.hasAttribute('data-us-accent')) {
                 setAccent(t.getAttribute('data-us-accent'));
+            } else if (t.hasAttribute('data-us-fx-set')) {
+                Fx.set(t.getAttribute('data-us-fx-set'));
+            } else if (t.hasAttribute('data-us-pace')) {
+                Fx.setRelaxed(!Fx.relaxed());
             } else if (t.hasAttribute('data-us-menu')) {
                 setMenuExpanded(!menuExpanded());
             } else if (t.hasAttribute('data-us-update-go')) {
@@ -2536,6 +2613,7 @@
                 setAccent(a.toLowerCase());
             }
         },
+        fx: Fx,
         shieldBadge: shieldBadge,
         version: VERSION,
         update: Updater,

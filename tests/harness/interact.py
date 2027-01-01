@@ -2969,6 +2969,71 @@ def main():
         check(q.evaluate("document.querySelector('.usi').getAnimations({ subtree: true }).filter(a => a.animationName).length") == 0, 'with "reduce motion" nothing moves by itself')
         c.close(); _dash.Handler.DASH_SAVED = None; _dash.big_box(False)
 
+        # ---- the port you point at or pick glows (1.63), names and effects
+        import server as _sv
+        _sv.big_box(True)
+        his = {'ports': [{'name': 'igc%d' % i, 'mac': '02:00:00:00:0a:0%d' % i, 'up': True, 'speed': s, 'carries': ['igc%d' % i, c]} for i, (s, c) in enumerate(
+                   [('2500Base-T', 'pppoe1'), ('2500Base-T', 'bridge0'), ('100baseTX', 'bridge0'), ('1000baseT', 'bridge0')])],
+               'macs': {'02:00:00:00:00:01': 'igc1', '02:00:00:00:01:02': 'igc2', '02:00:00:00:01:00': 'igc3'}}
+        for mode in ('dark', 'light'):
+            ctx = b.new_context(viewport={'width': 1700, 'height': 1250}, color_scheme=mode); q = ctx.new_page(); errs = []
+            q.on('pageerror', lambda e: errs.append(str(e)))
+            ctx.add_init_script("try { localStorage.setItem('unisense.accent', '#f2700f') } catch (e) {}")
+            q.route('**/api/unisense/networkmap/ports', lambda r, _q=None: r.fulfill(status=200, content_type='application/json', body=json.dumps(his)))
+            q.route('**/api/unisense/networkmap/rates', lambda r, _q=None: r.fulfill(status=200, content_type='application/json', body=json.dumps(
+                {'ok': True, 'ts': 1, 'interval': 4, 'rates': {}, 'macs': {'02:00:00:00:00:01': [84e6, 3.1e6], '02:00:00:00:01:02': [2.4e6, 9e5], '02:00:00:00:01:00': [1.2e6, 4e5]}})))
+            q.goto(f'{base}/networkmap.html'); q.wait_for_selector('.usn-port.is-plugged', timeout=20000); q.wait_for_timeout(1500)
+            glow = lambda n: float(q.evaluate(f"getComputedStyle(document.querySelector('[data-usn-port={n}] .usn-port-glow')).opacity"))
+            lit = lambda: q.evaluate("({ hl: [...document.querySelectorAll('[data-usn-port].is-hl')].map(x => x.dataset.usnPort), hint: [...document.querySelectorAll('[data-usn-port].is-hint')].map(x => x.dataset.usnPort), tiles: [...document.querySelectorAll('.is-lit')].map(x => x.dataset.mac || x.dataset.usnNode), wires: [...document.querySelectorAll('.is-port-hl')].map(x => x.dataset.usnWire) })")
+            if mode == 'dark':
+                names = q.evaluate("[...document.querySelectorAll('.usn-tile-label')].map(x => x.textContent.trim())")
+                check('*' not in names and len(names) >= 6, f'a device that gives no name is shown by its maker or address, never as * {names}')
+            q.mouse.move(5, 5); q.wait_for_timeout(300)
+            check(glow('igc1') == 0, 'no port glows until you point at one')
+            q.hover('[data-usn-port=igc1] .usn-port-hole'); q.wait_for_timeout(350)
+            check(glow('igc1') > .5 and lit()['hint'] == ['igc1'] and not q.evaluate("document.querySelector('.usn').classList.contains('usn-port-focus')"), f'{mode}: a port under the pointer glows, nothing else steps back {lit()}')
+            q.click('[data-usn-port=igc1] .usn-port-hole'); q.wait_for_timeout(700)
+            l = lit()
+            check(l['hl'] == ['igc1'] and l['tiles'] == ['02:00:00:00:00:01'] and l['wires'] == ['dev:02:00:00:00:00:01'] and
+                  float(q.evaluate("getComputedStyle(document.querySelector('[data-usn-port=igc3]')).opacity")) < .5, f'{mode}: picked, the port, its cable and its device glow and the rest steps back {l}')
+            if mode == 'dark':
+                facts = q.inner_text('[data-usn=port-facts]')
+                check('Right now' in facts and 'Internet, 24 h' in facts, f"the port's card has its speed now and its data {facts!r}")
+                q.evaluate("window.UniSenseNetworkMap.state.labels = Object.assign({}, window.UniSenseNetworkMap.state.labels)"); q.wait_for_timeout(5000)
+                check(lit()['hl'] == ['igc1'], 'it stays lit while the speeds go on')
+                q.keyboard.press('Escape'); q.mouse.move(5, 5); q.wait_for_timeout(300)
+                check(lit() == {'hl': [], 'hint': [], 'tiles': [], 'wires': []}, f'closed: nothing glows any more {lit()}')
+                q.click('[data-usn-port=igc2] .usn-port-hole'); q.wait_for_timeout(300)
+                check('100 Mb/s only' in q.inner_text('[data-usn=pop]'), 'a link that runs at 100 Mb/s says what to try')
+                q.keyboard.press('Escape')
+                q.click('[data-usn-port=igc0] .usn-port-hole'); q.wait_for_timeout(300)
+                check('internet' in lit()['tiles'] and lit()['wires'] == ['wan'], f'the Internet port lights its cable and the gateway {lit()}')
+                q.keyboard.press('Escape')
+                # the ports in a cable's card
+                q.evaluate("(() => { const p = document.querySelector('[data-usn-wire=\"dev:02:00:00:00:00:01\"] .usn-link-hit'); const m = p.getPointAtLength(p.getTotalLength() * .8).matrixTransform(p.getScreenCTM()); p.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: m.x, clientY: m.y })); })()")
+                q.wait_for_selector('[data-usn-setport=igc3]', timeout=4000)
+                check(lit()['hl'] == ['igc1'], f"a cable's card lights the port it is in {lit()}")
+                q.hover('[data-usn-setport=igc3]'); q.wait_for_timeout(300)
+                check(lit()['hint'] == ['igc3'] and glow('igc3') > .5, f'pointing at a port to choose lights it on the box {lit()}')
+                q.keyboard.press('Escape')
+                # Effects
+                q.click('.us-appearance-btn'); q.click('[data-us-fx-set=light]'); q.wait_for_timeout(300)
+                run = lambda: q.evaluate("document.getAnimations().filter(a => a.playState === 'running' && a.effect.getComputedTiming().iterations === Infinity).length")
+                q.wait_for_timeout(7500)
+                check(run() == 0 and q.evaluate("document.querySelectorAll('.usn-link-flow.is-on').length") > 0, f'Effects, Light: nothing moves without an end, traffic is still marked {run()}')
+                q.click('[data-us-fx-set=off]'); q.wait_for_timeout(200)
+                check(q.evaluate("getComputedStyle(document.querySelector('.usn-port-glow')).transitionDuration") == '0s', 'Off: no transitions either')
+                n = []; q.on('request', lambda r: n.append(r.url) if 'networkmap/rates' in r.url else None)
+                q.click('[data-us-pace]'); q.wait_for_timeout(13000)
+                check(len(n) <= 2, f'Fewer live updates: speeds every 12 seconds instead of 4 ({len(n)} in 13 s)')
+                q.reload(); q.wait_for_selector('.usn-port.is-plugged', timeout=20000)
+                check(q.evaluate("document.documentElement.getAttribute('data-us-fx')") == 'off', 'kept for the next page, from its first picture')
+                q.click('.us-appearance-btn'); q.click('[data-us-fx-set=full]'); q.click('[data-us-pace]'); q.wait_for_timeout(5500)
+                check(run() > 0, 'Full: it moves again at once')
+            check(not errs, f'{mode}: no script errors {errs}')
+            ctx.close()
+        _sv.big_box(False)
+
         # ---- firewall updates from the dashboard (1.61): OPNsense's updater, followed by UniSense's window
         from server import Firmware as FW
         import server as _dash
