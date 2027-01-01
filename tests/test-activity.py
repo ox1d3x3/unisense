@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 TMP = tempfile.mkdtemp()
-os.environ.update(UNISENSE_DB=TMP, UNISENSE_AP_DIR=TMP + '/ap', UNISENSE_CONFIG_XML=TMP + '/config.xml', UNISENSE_CONFIG=TMP + '/config.xml',
+os.environ.update(UNISENSE_DB=TMP, UNISENSE_DB_DIR=TMP, UNISENSE_AP_DIR=TMP + '/ap', UNISENSE_CONFIG_XML=TMP + '/config.xml', UNISENSE_CONFIG=TMP + '/config.xml',
                   UNISENSE_PROFILES_DIR=TMP + '/profiles', UNISENSE_PROFILES_STATE=TMP + '/profiles/state.json', UNISENSE_SHIELD_DIR=TMP + '/shield',
                   UNISENSE_DNSMASQ_LEASES=TMP + '/leases')
 LIB = Path(__file__).resolve().parents[1] / 'misc/theme-unisense/src/opnsense/scripts/unisense'
