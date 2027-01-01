@@ -226,6 +226,9 @@ PORTS = {   # a four-port box: WAN, the LAN with its VLANs, a homelab port, the 
         {'name': 'igc3', 'mac': '00:0d:b9:aa:00:03', 'up': False, 'speed': '', 'carries': ['igc3']}],
     'macs': {'f0:2f:74:44:55:66': 'igc2'},   # zimaos: learned behind igc2
 }
+STORIES = []                 # the devices whose last 24 hours were asked for
+
+
 class PortLog:
     """the real ports.py over a store made here: a week in which ETH1 was unplugged once, ETH2 loses its link for moments and was slower for an hour"""
     mod = None
@@ -1020,6 +1023,16 @@ class Handler(SimpleHTTPRequestHandler):
                 body = {}
         if name == 'ports':
             return self._json(PORTS)
+        if name == 'story':
+            arg = arg.replace('%3A', ':')
+            STORIES.append(arg)
+            now = int(time.time())
+            first = now // 3600 * 3600 - 23 * 3600
+            wifi = arg == '3c:5a:b4:77:88:99'
+            return self._json({'ok': True, 'now': now, 'mac': arg, 'missing': [], 'data': [[first + i * 3600, int(4e8 * abs((i % 12) - 6)), int(5e7 * ((i * 7) % 5))] for i in range(24)],
+                               'signal': [[-58 - (i % 9) * 2.5, -61 - (i % 9) * 3] if i > 6 else None for i in range(48)] if wifi else [],
+                               'events': [{'t': now - 1800, 'kind': 'alert'}] + ([{'t': now - 7200, 'kind': 'moved', 'ap': 'Attic &amp; <b>roof</b>', 'from': 'Hall', 'band': '5'}, {'t': now - 9000, 'kind': 'joined', 'ap': 'Hall', 'from': 'Home', 'band': '5'},
+                                          {'t': now - 30000, 'kind': 'left', 'ap': 'Hall', 'from': 'Home', 'band': '5'}] if wifi else [])})
         if name == 'porthistory':
             return self._json((PortLog.mod or PortLog.use()).history(int(arg or 1)))
         if name == 'portkeep':

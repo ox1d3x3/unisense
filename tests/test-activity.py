@@ -208,6 +208,25 @@ for f in ('internet.json', 'update.json', 'profiles/state.json', 'shield/state.j
     t(f + ' may be damaged', ok is True, ok)
     p.write_bytes(keep)
 
+print('one device')
+import trafficmap as tm  # noqa: E402
+hour = NOW // 3600 * 3600
+stored = tm.load_devices()
+keep = Path(tm.DEVICES_FILE).read_bytes() if Path(tm.DEVICES_FILE).exists() else None
+Path(tm.DEVICES_FILE).parent.mkdir(parents=True, exist_ok=True)
+Path(tm.DEVICES_FILE).write_text(json.dumps({'since': 1, 'm': {MAC: {'h': [[hour - 30 * H, 9, 9], [hour - 2 * H, 500, 40], [hour, 7, 1]], 't': [516, 50]}}}))
+wifilog.fresh(lambda con: (con.executemany('INSERT OR REPLACE INTO sample VALUES (?, ?, ?, ?, ?, ?, ?)', [(MAC, hour + k * 60, U1, '5', -60 - k, 1, 1) for k in range(3)]),
+                           wifilog.add_event(con, NOW - 50, 'moved', MAC, U1, U2, '5'), wifilog.add_event(con, NOW - 40, 'left', 'aa:bb:cc:00:00:99', U1, 'Home', '5')))
+r = activity.device(MAC, NOW)
+t('its data, hour by hour, and nothing older', len(r['data']) == 24 and r['data'][21][1:] == [500, 40] and r['data'][23][1:] == [7, 1] and sum(x[1] for x in r['data']) == 507, r['data'])
+t('its signal: average and weakest', [x for x in r['signal'] if x] == [[-61, -62]] and len(r['signal']) == 48, r['signal'])
+t('its own moves only, with the names of the access points', r['events'][0]['kind'] == 'moved' and r['events'][0]['ap'] and U1 not in json.dumps(r) and not any(e['t'] == NOW - 40 for e in r['events']) and not r['missing'], r)
+t('no site, no list, no secret', 'blocked.example' not in json.dumps(r) and '"x"' not in json.dumps(r) and all(set(e) <= {'t', 'end', 'kind', 'ap', 'from', 'band'} for e in r['events']), r['events'][:5])
+t('a device nobody knows', activity.device('aa:bb:cc:00:00:77', NOW)['events'] == [] and activity.device('aa:bb:cc:00:00:77', NOW)['data'] == [])
+x = subprocess.run([sys.executable, str(LIB / 'activity.py'), 'device', MAC + ';id'], capture_output=True, text=True)
+t('only a MAC address is a device', x.returncode == 2)
+Path(tm.DEVICES_FILE).write_bytes(keep) if keep else Path(tm.DEVICES_FILE).unlink()
+
 print('as the page calls it')
 for arg, days in (([], 7), (['30'], 30), (['999'], 30), (['0'], 1), (['7; id'], 7)):
     x = subprocess.run([sys.executable, str(LIB / 'activity.py'), 'list'] + arg, capture_output=True, text=True)

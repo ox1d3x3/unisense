@@ -981,6 +981,10 @@
 .usn-link.is-port-hl .usn-link-case { stroke: color-mix(in srgb, var(--usn-lit, var(--usn-accent)) 32%, transparent); stroke-width: 13; }
 .usn-link.is-port-hint .usn-link-case { stroke: color-mix(in srgb, var(--usn-cable, var(--usn-accent)) 30%, transparent); stroke-width: 10; }
 .usn-nodes .usn-tile, .usn-nodes .usn-n-internet { transition: border-color .2s ease, box-shadow .2s ease, opacity .2s ease; }
+.usn-spot .usn-link { opacity: .45; }
+.usn-spot .usn-link.is-port-hl { opacity: 1; }
+.usn-spot .usn-nodes .usn-tile:not(.is-lit):not(:hover) { opacity: .6; }
+.usn-link.is-port-hint .usn-link-base { opacity: 1; stroke-width: 3; }
 .usn-port-focus .usn-nodes .usn-tile:not(.is-lit), .usn-port-focus .usn-nodes .usn-n-internet:not(.is-lit) { opacity: .38; }
 .usn-nodes .usn-tile.is-lit { border-color: var(--usn-lit, var(--usn-accent)); box-shadow: 0 0 0 1px var(--usn-lit, var(--usn-accent)), 0 0 20px color-mix(in srgb, var(--usn-lit, var(--usn-accent)) 34%, transparent); }
 
@@ -1018,6 +1022,16 @@
   box-shadow: inset 0 -2px 0 #3a3e45;
 }
 .usn-pop-sock.is-up { box-shadow: inset 0 -2px 0 #44d36b; }
+.usn-story { --uch-h: 84px; }
+.usn-story .uch-tip span:last-child { white-space: nowrap; }
+.usn-story-sig { margin: 10px 0 0; color: var(--usn-text-2); font-size: 12.5px; line-height: 1.45; }
+.usn-story-sig b { color: var(--usn-heading); font-weight: 600; }
+.usn-story ul { margin: 10px 0 0; padding: 0; list-style: none; }
+.usn-story li { display: flex; align-items: center; gap: 9px; padding: 5px 0; color: var(--usn-text-2); font-size: 12.5px; }
+.usn-story li + li { border-top: 1px solid var(--usn-line-2); }
+.usn-story li .fa { flex: none; width: 15px; color: var(--usn-text-3); text-align: center; }
+.usn-story li span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.usn-story li time { flex: none; color: var(--usn-text-3); font-variant-numeric: tabular-nums; }
 .usn-pop-facts { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 10px 4px 8px; border-bottom: 1px solid var(--usn-line-2); }
 .usn-pop-facts span { display: flex; flex-direction: column; gap: 1px; }
 .usn-pop-facts small { color: var(--usn-text-3); font-size: 11px; }

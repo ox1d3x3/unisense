@@ -2,6 +2,7 @@
 """UniSense: Activity, what happened on the network.
 
     activity.py list [days]     outages, restarts, new devices, alerts, Wi-Fi changes and updates (JSON)
+    activity.py device <mac>    one device's last 24 hours: data by the hour, signal, what happened (JSON)
 
 Nothing runs for this page and nothing is asked of the network: it reads what the every-minute jobs
 already keep (Internet samples, the Wi-Fi history, watched devices, Shield, profiles, updates) and puts it in order.
@@ -191,9 +192,69 @@ def collect(days, now=None):
             'blocked': {d: n for d, n in blocked.items() if d >= first}, 'channels': sorted(profiles.channels(cfg)), 'missing': missing}
 
 
+def device(mac, now=None):
+    """for the Network Map's panel. Alerts are only counted in: what they were about is Shield's to tell"""
+    now = int(time.time() if now is None else now)
+    start, first = now - 86400, now // 3600 * 3600 - 23 * 3600
+    missing = []
+
+    def part(name, work, empty):
+        try:
+            return work()
+        except Exception as e:                  # noqa: BLE001
+            missing.append(name)
+            print('activity, device, %s: %s: %s' % (name, type(e).__name__, e), file=sys.stderr)
+            return empty
+
+    def data():
+        out = [[first + i * 3600, 0, 0] for i in range(24)]
+        got = (tm.load_devices().get('m') or {}).get(mac) or {}
+        for b in got.get('h') or []:
+            i = (int(b[0]) - first) // 3600
+            if 0 <= i < 24:
+                out[i][1] += int(b[1])
+                out[i][2] += int(b[2])
+        return out if got else []
+
+    def signal():
+        sums = {}
+        for t, sig in wifilog.rows('SELECT t, sig FROM sample WHERE mac = ? AND t >= ? ORDER BY t', (mac, first)):
+            if num(sig):
+                a = sums.setdefault(min(47, (int(t) - first) // 1800), [0, 0, 0])
+                a[0] += sig
+                a[1] += 1
+                a[2] = min(a[2], sig)
+        return [[round(sums[i][0] / sums[i][1]), sums[i][2]] if i in sums else None for i in range(48)] if sums else []
+
+    def wifi():
+        root = sh.config_root()
+        aps = ap.settings(root)
+        known = ap.load()['aps'] if aps else {}
+        names = {a['id']: ap.shown_name(root, a, known.get(a['id'], {}).get('info')) for a in aps}
+        return [{'t': int(t), 'kind': k, 'ap': names.get(i, ''), 'from': names.get(a, a) if k == 'moved' else str(a or '')[:64], 'band': str(b or '')}
+                for t, k, i, a, b in wifilog.rows("SELECT t, kind, ap, a, b FROM event WHERE mac = ? AND t >= ? AND kind IN ('joined', 'moved', 'band', 'left') ORDER BY id DESC LIMIT 200", (mac, start))]
+
+    def others():
+        root = sh.config_root()
+        cfg, st = profiles.settings(root), profiles.load_state()
+        ev = [{'t': a, 'end': b, 'kind': 'gone'} for a, b in
+              [[int(o[0]), int(num(o[1]))] for o in ((watch.load()['devs'].get(mac) or {}).get('outs') or []) if isinstance(o, list) and len(o) == 2 and num(o[0])]] if mac in cfg['watched'] else []
+        ev += [{'t': e['t'], 'kind': 'new'} for e in from_devices(cfg, st) if e['mac'] == mac]
+        ips = set((st.get('devices', {}).get(mac) or {}).get('ips', {}))
+        seen = tm.load_json(sh.STATE_FILE, {}, sh.STATE_SHAPE).get('events') or []
+        ev += [{'t': int(e['ts']), 'kind': 'alert'} for e in seen if isinstance(e, dict) and e.get('kind') in ('alert', 'ids') and e.get('device') in ips and num(e.get('ts'))]
+        return [e for e in ev if (e.get('end', e['t']) or now) >= start]
+    ev = part('wifi', wifi, []) + part('events', others, [])
+    return {'ok': True, 'now': now, 'mac': mac, 'data': part('data', data, []), 'signal': part('signal', signal, []),
+            'events': sorted(ev, key=lambda e: e['t'], reverse=True)[:60], 'missing': missing}
+
+
 def main(argv):
+    if len(argv) == 2 and argv[0] == 'device' and wifilog.MAC.match(argv[1]):
+        json.dump(device(argv[1]), sys.stdout, separators=(',', ':'), ensure_ascii=False)
+        return 0
     if not argv or argv[0] != 'list':
-        print('usage: activity.py list [days]', file=sys.stderr)
+        print('usage: activity.py list [days] | device <mac>', file=sys.stderr)
         return 2
     try:
         days = max(1, min(DAYS_MAX, int(argv[1])))

@@ -3076,6 +3076,34 @@ def main():
             check(not errs, f'{mode} {size[0]}: no script errors {errs}')
             ctx.close()
 
+        # ---- a device's way and its last 24 hours (1.65)
+        from server import STORIES
+        for mode, size in (('dark', (1500, 1200)), ('light', (1500, 1200)), ('dark', (390, 844))):
+            phone = size[0] < 500
+            ctx = b.new_context(viewport={'width': size[0], 'height': size[1]}, color_scheme=mode, has_touch=phone, is_mobile=phone); q = ctx.new_page(); errs = []
+            q.on('pageerror', lambda e: errs.append(str(e)))
+            q.goto(f'{base}/networkmap.html'); q.wait_for_selector('.usn-tile[data-mac="3c:5a:b4:77:88:99"]', timeout=20000); q.wait_for_timeout(1500)
+            lit = lambda c='is-lit', w='is-port-hl': q.evaluate(f"[[...document.querySelectorAll('.{c}')].map(x => x.dataset.mac).sort(), [...document.querySelectorAll('.{w}')].map(x => x.dataset.usnWire).sort(), [...document.querySelectorAll('[data-usn-port].is-hl, [data-usn-port].is-hint')].map(x => x.dataset.usnPort)]")
+            way = ['3c:5a:b4:77:88:99', 'b4:fb:e4:12:34:56']
+            if not phone and mode == 'dark':
+                q.hover('.usn-tile[data-mac="3c:5a:b4:77:88:99"]'); q.wait_for_timeout(300)
+                check(lit(w='is-port-hint') == [[], ['dev:' + m for m in way], ['igc1']] and not q.evaluate("document.querySelector('.usn').classList.contains('usn-spot')"), f"pointing at a device lights its way: its Wi-Fi, its access point's cable and the port {lit(w='is-port-hint')}")
+            STORIES.clear()
+            q.click('.usn-tile[data-mac="3c:5a:b4:77:88:99"]'); q.wait_for_selector('.usn-story li', timeout=8000); q.wait_for_timeout(500)
+            if not phone:
+                check(lit()[:2] == [way, ['dev:' + m for m in way]] and lit()[2][:1] == ['igc1'], f'{mode}: open, its whole way glows {lit()}')
+            story = ' '.join(q.inner_text('.usn-story').split())
+            check('Last 24 hours' in story and 'moved to Attic & <b>roof</b>' in story and 'left the Wi-Fi' in story and 'an alert in Shield' in story and 'weakest -85 dBm' in story and q.evaluate("document.querySelectorAll('.usn-story b b').length") == 0, f'{mode} {size[0]}: its last 24 hours: data, signal and what happened {story}')
+            if not phone: check(q.evaluate("document.querySelector('.usn-tile[data-mac=\"3c:5a:b4:77:88:99\"]').getBoundingClientRect().right <= document.querySelector('.usn-panel').getBoundingClientRect().left"), 'the panel does not cover it')
+            check(q.evaluate("(() => { const s = document.querySelector('.usn-story'); return s.scrollWidth - s.clientWidth; })()") <= 1, 'it fits its panel')
+            if not phone and mode == 'dark':
+                q.wait_for_timeout(4500)
+                check(lit()[0] == way and STORIES == [way[0]], f'it stays lit, and its day is asked for once {STORIES}')
+                q.click('[data-usn-act=close]'); q.mouse.move(5, 5); q.wait_for_timeout(400)
+                check(lit() == [[], [], []], f'closed: everything as before {lit()}')
+            check(not errs, f'{mode} {size[0]}: no script errors {errs}')
+            ctx.close()
+
         # ---- firewall updates from the dashboard (1.61): OPNsense's updater, followed by UniSense's window
         from server import Firmware as FW
         import server as _dash

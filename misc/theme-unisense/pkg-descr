@@ -39,6 +39,11 @@ or email.
 Plugin Changelog
 ================
 
+1.65.0
+
+* Network Map: the way to a device lights up, from its Wi-Fi to the port
+* Network Map: a device's last 24 hours, data, signal and what happened
+
 1.64.0
 
 * Network Map: Port history, what each port did in the last 24 hours or 7

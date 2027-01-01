@@ -68,6 +68,17 @@ class NetworkmapController extends ApiMutableModelControllerBase
         return is_array($out) ? $out : ['ok' => false, 'ports' => (object)[]];
     }
 
+    /** GET: one device's last 24 hours: data by the hour, Wi-Fi signal, what happened */
+    public function storyAction($mac = '')
+    {
+        $mac = strtolower(rawurldecode((string)$mac));
+        if (!preg_match('/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/D', $mac)) {
+            return ['ok' => false, 'error' => 'invalid MAC address'];
+        }
+        $out = json_decode(trim((new Backend())->configdpRun('unisense activity device', [$mac])), true);
+        return is_array($out) ? $out : ['ok' => false];
+    }
+
     /** POST {on: true|false}: keep that history, or stop and delete it */
     public function portkeepAction()
     {
