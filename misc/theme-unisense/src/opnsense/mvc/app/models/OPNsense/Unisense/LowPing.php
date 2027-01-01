@@ -61,13 +61,41 @@ class LowPing extends BaseModel
      */
     public static function others($interface)
     {
-        $n = 0;
-        foreach ((new TrafficShaper())->rules->rule->iterateItems() as $node) {
-            if (!self::ours($node) && (string)$node->enabled === '1' && in_array($interface, [(string)$node->interface, (string)$node->interface2])) {
-                $n++;
-            }
+        return count(self::theirs(new TrafficShaper(), $interface));
+    }
+
+    /** uuid => rule, switched on and not ours */
+    private static function theirs($shaper, $interface)
+    {
+        return array_filter(iterator_to_array($shaper->rules->rule->iterateItems()), function ($node) use ($interface) {
+            return !self::ours($node) && (string)$node->enabled === '1' && in_array($interface, [(string)$node->interface, (string)$node->interface2], true);
+        });
+    }
+
+    /**
+     * the same rules as the page shows them: where each sends its traffic, and how fast that is
+     * @return array [{name, way: in|out|'', queue: bool, scheduler, kbit}], twelve at most
+     */
+    public static function found($interface)
+    {
+        $shaper = new TrafficShaper();
+        $pipes = iterator_to_array($shaper->pipes->pipe->iterateItems());
+        $queues = iterator_to_array($shaper->queues->queue->iterateItems());
+        $unit = ['bit' => 0.001, 'Kbit' => 1, 'Mbit' => 1000, 'Gbit' => 1000000];
+        $out = [];
+        foreach (array_slice(self::theirs($shaper, $interface), 0, 12, true) as $node) {
+            $to = (string)$node->target;
+            $pipe = $pipes[isset($queues[$to]) ? (string)$queues[$to]->pipe : $to] ?? null;
+            $out[] = ['name' => (string)$node->description, 'way' => (string)$node->direction, 'queue' => isset($queues[$to]), 'scheduler' => $pipe ? (string)$pipe->scheduler : '',
+                'kbit' => $pipe ? (int)round((float)(string)$pipe->bandwidth * ($unit[(string)$pipe->bandwidthMetric] ?? 1)) : 0];
         }
-        return $n;
+        return $out;
+    }
+
+    /** how many of them wait, switched off, until the mode is off again */
+    public function waiting()
+    {
+        return count(array_filter(explode(',', (string)$this->paused)));
     }
 
     /**
@@ -76,9 +104,10 @@ class LowPing extends BaseModel
      * @param int $down kbit/s
      * @param int $up kbit/s
      * @param string $interface wan, opt1...
+     * @param bool $replace on: the person's own rules for this interface are switched off (not deleted) until the mode is off again
      * @return array what is wrong; empty when all is well
      */
-    public function put($on, $down, $up, $interface)
+    public function put($on, $down, $up, $interface, $replace = false)
     {
         if ($on && (min($down, $up) < self::LEAST || max($down, $up) > self::MOST)) {
             return ['Use speeds between 0.5 and 4000 Mbit/s.'];
@@ -92,6 +121,21 @@ class LowPing extends BaseModel
                 }
             }
         }
+        $wait = array_filter(explode(',', (string)$this->paused));
+        if ($on && $replace) {
+            foreach (self::theirs($shaper, $interface) as $uuid => $node) {
+                $node->enabled = '0';
+                $wait[] = $uuid;
+            }
+        } elseif (!$on) {
+            foreach (iterator_to_array($shaper->rules->rule->iterateItems()) as $uuid => $node) {
+                if (in_array($uuid, $wait, true)) {
+                    $node->enabled = '1';
+                }
+            }
+            $wait = [];
+        }
+        $this->paused = implode(',', array_unique($wait));
         if ($on) {
             $first = 1;
             foreach ($shaper->rules->rule->iterateItems() as $node) {

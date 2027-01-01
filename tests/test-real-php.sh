@@ -1751,6 +1751,24 @@ $own->setNodes(['interface' => 'wan', 'sequence' => '9', 'target' => array_key_f
 $s->serializeToConfig(false, true);
 Config::getInstance()->save();
 $say('others', [LowPing::others('wan'), LowPing::others('lan')]);
+$say('found', [LowPing::found('wan'), LowPing::found('lan')]);
+$mine = function () {
+    foreach ((new TrafficShaper())->rules->rule->iterateItems() as $x) {
+        if ((string)$x->description === 'my own rule') {
+            return (string)$x->enabled;
+        }
+    }
+    return 'gone';
+};
+
+$m = new LowPing();
+$r = [$m->put(true, 40000, 3000, 'wan', true), $mine(), LowPing::others('wan'), (new LowPing())->waiting()];
+$m = new LowPing();
+$r2 = [$m->put(true, 38000, 2800, 'wan', true), $mine(), (new LowPing())->waiting()];
+$m = new LowPing();
+$say('replace', [$r, $r2, $m->put(false, 0, 0, ''), $mine(), (new LowPing())->waiting(), LowPing::there()]);
+$m = new LowPing();
+$m->put(true, 40000, 3000, 'wan');
 $m = new LowPing();
 $say('off', [$m->put(false, 0, 0, ''), $have(), (string)$m->on, (string)$m->down, LowPing::there()]);
 $s = new TrafficShaper();
@@ -1784,6 +1802,8 @@ t "a speed limit set after it leaves it alone" 'printf "%s\n" "$out" | grep "^th
 t "other speeds: made again, not twice; its own rules are not somebody else's" 'printf "%s\n" "$out" | grep "^again \[\[\]," | grep "\"limits\":{\"pipes\":6,\"queues\":6}" | grep -q "\"low\":{\"pipes\":2,\"queues\":2,\"rules\":2}},0,0\]"' show
 t "... and a limit taken away too" 'printf "%s\n" "$out" | grep "^limit-gone \[\[\]," | grep "\"limits\":{\"pipes\":4,\"queues\":4}" | grep -q "\"low\":{\"pipes\":2,\"queues\":2,\"rules\":2}"' show
 t "a rule of the person's own for this interface is noticed" 'lm "others [1,0]"' show
+t "what each of them does is told" 'printf "%s\n" "$out" | grep "^found " | grep -q "\"name\":\"my own rule\",\"way\":\"\",\"queue\":false" && printf "%s\n" "$out" | grep "^found " | grep -q ",\[\]\]$"' show
+t "set up instead: theirs waits, twice as well, and comes back with off" 'lm "replace [[[],\"0\",0,1],[[],\"0\",1],[],\"1\",0,false]"' show
 t "off: all of it goes, the person's own rule stays, the speeds are remembered" 'printf "%s\n" "$out" | grep "^off \[\[\]," | grep "\"own\":{\"pipes\":1,\"queues\":1,\"rules\":1}" | grep -v "\"low\"" | grep -q "\"0\",\"40000\",false\]"' show
 t "limits from before 1.59 work on, with their pipes" 'printf "%s\n" "$out" | grep "^old-limits " | grep "\"limits\":{\"pipes\":4}" | grep -q "\[1\]\]$"' show
 t "no PHP warnings" '! printf "%s" "$out" | grep -qiE "warning|notice|deprecated|fatal"' show

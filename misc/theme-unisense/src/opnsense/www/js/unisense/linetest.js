@@ -22,7 +22,7 @@
         'no-server': 'The test server did not answer, so the line was never full. Try again in a minute.',
         failed: 'The test broke off. Try again; if it happens twice, record it with Dev Logs.',
         stopped: 'Stopped.',
-        others: 'Firewall › Shaper already has rules for this connection. Two shapers for one line would fight: remove those first, or keep them and leave this off.',
+        others: 'Firewall › Shaper has rules of your own for this connection, and two shapers for one line would fight. Press "Set it up for me instead", or remove them first.',
         'not-there': 'OPNsense did not load the queues, so it was switched off again. Nothing has changed.',
         'no-answer': 'The Internet did not answer with it, so it was switched off again. Nothing has changed.'
     };
@@ -190,6 +190,24 @@
         }).join('') + '<button type="submit" class="btn btn-default btn-sm">' + (m.on ? 'Save' : 'Switch on') + '</button></form><p class="ult-dim">About 90% of what the line can do. If it is set higher than the line, it does nothing.</p>';
     }
 
+    /* your own shaper rules: what each does, and why the ping jumps in spite of it */
+    function ownRules(m) {
+        var t = S.d.tests[0], list = m.found || [], a = t && added(t), WAY = { 'in': 'downloads', out: 'uploads', '': 'both ways' };
+        var carried = function (r) { return !t ? 0 : r.way === 'in' ? t.down.bits : r.way === 'out' ? t.up.bits : Math.min(t.down.bits, t.up.bits); };
+        var why = function (r) {
+            return !r.queue ? 'It sends the traffic into a pipe itself, where everything waits in one line. It has to go to a queue.' :
+                ['fq_codel', 'fq_pie'].indexOf(r.scheduler) === -1 ? 'Its pipe doesn’t use FQ-CoDel, so the queue isn’t kept short.' :
+                    r.kbit && carried(r) && r.kbit * 1000 > carried(r) * 0.98 ? 'It allows as much as your line carries (' + mbit(carried(r)) + ') or more, so the queue still builds up in the modem.' : '';
+        };
+        var late = a !== null && a !== undefined && a > 30, up = late && t.up.ms !== null && t.up.ms - t.quiet.ms > 30, none = up && !list.some(function (r) { return r.way !== 'in'; });
+        return '<div class="ult-say is-warn"><i class="fa fa-circle-info" aria-hidden="true"></i> ' + (late ? 'Your firewall has its own shaper rules, but a full line still adds ' + esc(ms(a)) + '. They don’t keep the ping low:' :
+            'Your firewall has its own shaper rules for this connection. Two shapers for one line would fight, so only one can be on.') + '</div><ul class="ult-own">' + list.map(function (r) {
+            var w = why(r);
+            return '<li><b>' + esc(r.name || 'Rule without a name') + '</b><span>' + esc(WAY[r.way] || r.way) + (r.kbit ? ', ' + esc(mbit(r.kbit * 1000)) : '') + '</span>' + (w ? '<small>' + esc(w) + '</small>' : '') + '</li>';
+        }).join('') + (none ? '<li><b>No rule for uploads</b><small>That is where your ping jumps.</small></li>' : '') + '</ul>' +
+            '<p>UniSense can measure your line and use its own rules instead. Yours are switched off, not deleted. They come back if it doesn’t help, or when you switch low-ping mode off.</p>';
+    }
+
     /* kbit/s to hold the line to: a share of the most it was seen to carry, in the test or in a whole minute today;
        now: of what the test found, for a line that does less in the evening */
     function held(t, rate, now) {
@@ -217,10 +235,12 @@
             }).join('') + '</div>' : m.on ? '<p>Holds the line to ↓ ' + esc(mbit(m.down * 1000)) + ' and ↑ ' + esc(mbit(m.up * 1000)) + ', so the queue is kept short here. Test again to see what it does.</p>' :
                 '<p>When somebody fills the line, your modem lets everything wait in one long queue: that is the lag. This keeps the queue in the firewall, short and fair, so a game’s packets pass the downloads. Big downloads get up to a tenth slower.</p>';
             if (m.others) {
-                html += '<p class="ult-say is-warn"><i class="fa fa-circle-info" aria-hidden="true"></i> ' + esc(ERRORS.others) + '</p>';
+                html += m.on ? '<p class="ult-say is-warn"><i class="fa fa-circle-info" aria-hidden="true"></i> Somebody switched on other shaper rules for this connection. Set it up again, and they wait until this is off.</p>' : ownRules(m);
+            } else if (m.on && m.waiting) {
+                html += '<p class="ult-dim">' + (m.waiting === 1 ? 'Your own shaper rule is' : 'Your ' + m.waiting + ' own shaper rules are') + ' switched off while this is on, and come back with “Switch off”.</p>';
             }
             html += '<div class="ult-acts">' + (m.on ? '<button type="button" class="btn btn-default btn-sm" data-ult="off">Switch off</button>' : '') +
-                (m.others && !m.on ? '<a class="btn btn-default btn-sm" href="/ui/trafficshaper">Open the shaper</a>' : '<button type="button" class="btn ' + (m.on ? 'btn-default' : 'btn-primary') + ' btn-sm" data-ult="auto"' + (busy ? ' disabled' : '') + '>' +
+                (m.others && !m.on ? '<button type="button" class="btn btn-primary btn-sm" data-ult="auto"' + (busy ? ' disabled' : '') + '>Set it up for me instead</button><a class="btn btn-default btn-sm" href="/ui/trafficshaper">Open the shaper</a>' : '<button type="button" class="btn ' + (m.on ? 'btn-default' : 'btn-primary') + ' btn-sm" data-ult="auto"' + (busy ? ' disabled' : '') + '>' +
                     (m.on ? 'Set it up again' : 'Set it up for me') + '</button><button type="button" class="btn btn-link btn-sm" data-ult="edit" aria-expanded="' + S.edit + '">Enter the speeds</button>') + '</div>' + (S.edit ? form() : '');
         }
         return html + '</div>';
@@ -350,8 +370,8 @@
         });
     }
 
-    function set(on, speeds) {
-        return call('set', { on: on ? 1 : 0, down: speeds ? speeds[0] : 0, up: speeds ? speeds[1] : 0 }).then(function (r) {
+    function set(on, speeds, replace) {
+        return call('set', { on: on ? 1 : 0, replace: replace ? 1 : 0, down: speeds ? speeds[0] : 0, up: speeds ? speeds[1] : 0 }).then(function (r) {
             return loadMode().then(function () { return r || { ok: false, error: 'The firewall does not answer.' }; });
         });
     }
@@ -364,14 +384,14 @@
 
     /* the one press: test, on, test again, and what the numbers say */
     function auto() {
-        var before, off = function (text) {
+        var before, replace = !!(S.mode.others || S.mode.waiting), off = function (text) {
             return set(false).then(function (r) { say(r.ok ? 'info' : 'warn', text + (r.ok ? '' : ' It could not be switched off: ' + (ERRORS[r.error] || r.error))); });
         };
         var trial = function (rate, again) {
             var speeds = held(before, rate, !again), top = (S.mode.top || [])[0] || 0;
             S.auto = { step: 'on', speeds: speeds };
             draw();
-            return set(true, speeds).then(function (r) {
+            return set(true, speeds, replace).then(function (r) {
                 if (!r.ok) {
                     return say('warn', ERRORS[r.error] || r.error);
                 }

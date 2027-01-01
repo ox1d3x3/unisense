@@ -254,6 +254,8 @@
 .uwf-air-head b { color: var(--utm-heading); }
 .uwf-air-head span { color: var(--utm-text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 .uwf-air .uwf-chart { height: 130px; }
+.uwf-full { display: flex; gap: 8px; align-items: baseline; margin: 10px 0 6px; color: var(--utm-text-2); font-size: 12.5px; line-height: 1.45; }
+.uwf-full .fa { flex: none; color: var(--utm-warn-text, #a8690a); }
 .uwf-area { fill: var(--utm-accent-soft); }
 .uwf-count { fill: none; stroke: var(--utm-text-3); stroke-width: 1.5; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 .uwf-key-line { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--utm-text-3); font-size: 12px; font-weight: 400; }

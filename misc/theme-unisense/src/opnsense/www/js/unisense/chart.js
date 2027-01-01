@@ -12,6 +12,7 @@
  *       o.first    first point to draw (counting began there), o.sofar: the last one is not over yet
  *       o.tip(i)   the read-out of a point, as HTML
  *       o.dots(i)  [[class, value]] marks that always show; o.strip(i): class of a slim mark below
+ *       o.range    [low, high]: the scale, for values that stay far from zero (left out: from 0 to a round top)
  *       o.y(n)     the text of a value on the scale (left out: no scale)
  *       o.ticks    [[point, text]] below the chart; o.label: what a screen reader says
  *   UniSenseChart.spark(vals, cls)      the tiny one, for a tile or a row
@@ -20,7 +21,7 @@
  */
 (function () {
     'use strict';
-    var API = 1;                     /* bump when the interface changes: a page with an older copy loads this one */
+    var API = 2;                     /* bump when the interface changes: a page with an older copy loads this one */
     if (window.UniSenseChart && window.UniSenseChart.v >= API) {
         return;
     }
@@ -86,9 +87,13 @@
     function lines(o) {
         var n = o.series[0].vals.length, last = n - 1, first = Math.max(0, Math.min(o.first || 0, last - 1));
         var step = 100 / Math.max(1, last), fade = 'uch-' + o.id;
-        var top = niceTop(Math.max.apply(null, o.series.reduce(function (a, s) { return a.concat(s.vals); }, []).map(Number).concat([0])));
+        var top = niceTop(Math.max.apply(null, o.series.reduce(function (a, s) { return a.concat(s.vals); }, []).map(Number).concat([0]))), low = 0;
+        if (o.range) {
+            low = o.range[0];
+            top = o.range[1];
+        }
         var x = function (i) { return i * step; };
-        var y = function (v) { return 100 - 100 * v / top; };
+        var y = function (v) { return 100 - 100 * (v - low) / (top - low); };
         var dot = function (cls, v) { return '<i class="uch-dot ' + cls + '" style="top:' + y(v).toFixed(2) + '%"></i>'; };
         var svg = '', cols = '', strip = '';
         o.series.forEach(function (s) {
@@ -109,7 +114,7 @@
             }
         }
         return '<div class="uch' + (o.y ? '' : ' is-bare') + '" role="img" aria-label="' + esc(o.label) + '">' +
-            (o.y ? '<div class="uch-y" aria-hidden="true"><span>' + esc(o.y(top)) + '</span><span>' + esc(o.y(top / 2)) + '</span><span>0</span></div>' : '') +
+            (o.y ? '<div class="uch-y" aria-hidden="true"><span>' + esc(o.y(top)) + '</span><span>' + esc(o.y((top + low) / 2)) + '</span><span>' + (low ? esc(o.y(low)) : 0) + '</span></div>' : '') +
             '<div class="uch-plot" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><defs><linearGradient id="' + fade + '" x1="0" y1="0" x2="0" y2="1">' +
             '<stop offset="0"/><stop offset="1"/></linearGradient></defs><path class="uch-grid" d="M0 100H100' + (o.y ? 'M0 0H100M0 50H100' : '') + '"/>' + svg + '</svg>' + cols + '</div>' +
             (strip ? '<div class="uch-strip" aria-hidden="true">' + strip + '</div>' : '') +

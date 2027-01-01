@@ -665,7 +665,8 @@ def line_status():
 def line_mode():
     L = LINE
     return {'ok': True, 'on': bool(L['low']), 'down': L['last'][0], 'up': L['last'][1], 'since': int(time.time()) - 600, 'works': True if L['low'] else None, 'wan': {'key': 'wan', 'name': 'WAN'}, 'top': [54900000, 17000000],
-            'others': L['others']}
+            'others': L['others'] if not (L['low'] and L.get('waits')) else 0, 'waiting': L['others'] if L['low'] and L.get('waits') else 0, 'found': [
+                {'name': 'WAN & <b>up</b>', 'way': 'out', 'queue': False, 'scheduler': 'fq_codel', 'kbit': 20000}, {'name': 'Download', 'way': 'in', 'queue': True, 'scheduler': 'fq_codel', 'kbit': 900000}][:L['others']]}
 
 
 ACTIVITY = {'state': 'back', 'calls': 0, 'fail': False, 'watch': ''}      # watch: '', 'here' or 'gone' (a camera and a printer)
@@ -1888,9 +1889,12 @@ class Handler(SimpleHTTPRequestHandler):
                 LINE.update(at=1, error='stopped')
             elif what == 'set':
                 LINE['sets'].append([req['on'], req['down'], req['up']])
+                if req['on'] and LINE['others'] and not req.get('replace'):
+                    return self._json({'ok': False, 'error': 'others'})
                 if req['on'] and LINE['refuse']:
                     return self._json({'ok': False, 'error': LINE['refuse'], 'undone': True})
                 LINE['low'] = [req['down'], req['up']] if req['on'] else None
+                LINE['waits'] = bool(req['on'] and req.get('replace'))
                 if req['on']:
                     LINE['last'] = [req['down'], req['up']]
             return self._json({'ok': True})

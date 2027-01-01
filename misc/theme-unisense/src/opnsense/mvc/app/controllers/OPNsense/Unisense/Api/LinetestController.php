@@ -63,6 +63,8 @@ class LinetestController extends ApiControllerBase
         $res = $this->runJson('unisense lowping status');
         if (!empty($res['wan']['key'])) {
             $res['others'] = LowPing::others($res['wan']['key']);
+            $res['found'] = LowPing::found($res['wan']['key']);
+            $res['waiting'] = (new LowPing())->waiting();
         }
         return $res;
     }
@@ -77,7 +79,7 @@ class LinetestController extends ApiControllerBase
         return $this->request->isPost() ? $this->runJson('unisense linetest stop') : ['ok' => false, 'error' => 'POST required'];
     }
 
-    /** POST {on: 0|1, down, up}: kbit/s. Switched off again at once when the Internet does not answer with it */
+    /** POST {on: 0|1, down, up, replace: 0|1}: kbit/s; replace: the person's own rules wait meanwhile. Switched off again at once when the Internet does not answer with it */
     public function setAction()
     {
         if (!$this->request->isPost()) {
@@ -93,10 +95,11 @@ class LinetestController extends ApiControllerBase
         if ($on && $wan === '') {
             return ['ok' => false, 'error' => 'no-internet'];
         }
-        if ($on && LowPing::others($wan)) {
+        $replace = in_array($this->input('replace'), [1, '1', true, 'true'], true);
+        if ($on && !$replace && LowPing::others($wan)) {
             return ['ok' => false, 'error' => 'others'];
         }
-        $res = $this->change($on, $speeds, $wan);
+        $res = $this->change($on, $speeds, $wan, $replace);
         if (!$on || $res['ok'] || empty($res['undo'])) {
             return $res;
         }
@@ -104,12 +107,12 @@ class LinetestController extends ApiControllerBase
         return ['ok' => false, 'error' => $res['error'], 'undone' => $back['ok']];
     }
 
-    private function change($on, $speeds, $wan)
+    private function change($on, $speeds, $wan, $replace = false)
     {
         $cnf = Config::getInstance();
         $cnf->lock();
         try {
-            $errors = (new LowPing())->put($on, $speeds[0], $speeds[1], $wan);
+            $errors = (new LowPing())->put($on, $speeds[0], $speeds[1], $wan, $replace);
             $cnf->unlock();
         } catch (\Throwable $e) {
             $cnf->unlock();

@@ -92,22 +92,39 @@ def main():
         pg.wait_for_selector((SYS % 'Garage') + ' .uch-col')
         look = """s => [...document.querySelectorAll(s + ' .uwf-gauge')].map(g => [g.querySelector('.uwf-gauge-now > span:last-child b').textContent, g.querySelector('.uwf-dial b').textContent, g.querySelector('.uwf-gauge-now > span:last-child').innerText.split('\\n').slice(1), g.querySelectorAll('.uch-col').length])"""
         g = pg.evaluate(look, SYS % 'Upstairs AP')
-        check([x[0] for x in g] == ['Processor', 'Memory', 'Temperature'] and g[0][1] == '7%' and g[2][1] == '58°' and [x[3] for x in g] == [48, 48, 48], f'each access point: processor, memory and temperature, with their day ({g})')
+        check([x[0] for x in g] == ['Processor', 'Memory', 'Temperature'] and g[0][1] == '7%' and g[2][1] == '58°' and [x[3] for x in g] == [96, 96, 96], f'each access point: processor, memory and temperature, with their day ({g})')
         check(g[0][2][1].startswith('Average') and 'peak' in g[0][2][1] and 'free' in g[1][2][0] and g[2][2][1].startswith('Peak') and 'up for' in pg.inner_text((SYS % 'Garage') + ' h4') and '61 MB of 96 MB storage free' in pg.inner_text((SYS % 'Garage') + ' h4'), 'in words too, how long it has been up, and its storage')
         check(pg.locator((SYS % 'Garage') + ' .uwf-gauge').first.locator('.uch-area').count() == 1 and 'no answer' in ' '.join(pg.locator((SYS % 'Garage') + ' .uwf-gauge').first.locator('.uch-tip').all_text_contents()), 'the time it was off is a gap, not a zero')
         pg.locator('.uwf-system').scroll_into_view_if_needed()
         pg.screenshot(path=str(out / 'wifi-system.png'))
         n = len(R['calls'])
         pg.click('[data-uwf-span="week"]')
-        check(until(lambda: pg.locator((SYS % 'Garage') + ' .uwf-gauge >> nth=0 >> .uch-col').count() == 56) and '7 days ago' in pg.inner_text(SYS % 'Garage'), 'seven days with one press')
+        check(until(lambda: pg.locator((SYS % 'Garage') + ' .uwf-gauge >> nth=0 >> .uch-col').count() == 96) and '7 days ago' in pg.inner_text(SYS % 'Garage'), 'seven days with one press')
         pg.screenshot(path=str(out / 'wifi-system-week.png'))
         pg.click('[data-uwf-span="day"]')
-        check(until(lambda: pg.locator((SYS % 'Garage') + ' .uwf-gauge >> nth=0 >> .uch-col').count() == 48), '... and back')
+        check(until(lambda: pg.locator((SYS % 'Garage') + ' .uwf-gauge >> nth=0 >> .uch-tip >> nth=0').text_content().count(',') == 0), '... and back')
         for w in (1000, 390, 1440):
             pg.set_viewport_size({'width': w, 'height': 1000})
             pg.wait_for_timeout(400)
             bad = pg.evaluate("[...document.querySelectorAll('.uwf-system, .uwf-gauge, .uwf-gauge-now > span, .uwf-machines h4')].filter(x => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).display !== 'inline').map(x => x.className + x.textContent.slice(0, 40))")
             check(not bad and pg.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'the system card fits {w} px', bad)
+        # the first hours: the charts show those, not an empty day with a little line at its end
+        young = b.new_context(viewport={'width': 1440, 'height': 1000}).new_page()
+        def few(route):  # noqa: E306
+            d = route.fetch().json()
+            d['machine'] = [r for r in d['machine'] if r[1] > d['t'] - 9000]
+            d['rows'] = [[*r[:4], 97 if 40000 < d['t'] - r[2] < 52000 else r[4], r[5]] if r[1] == '2.4' else r for r in d['rows']]
+            route.fulfill(json=d)
+        young.route('**/wifi/load/24', few)
+        young.goto(url)
+        young.wait_for_selector((SYS % 'Garage') + ' .uch-col')
+        t = young.locator((SYS % 'Garage') + ' .uwf-gauge').nth(2)
+        x = [t.locator('.uch-col').count(), t.locator('.uch-x').inner_text(), t.locator('.uch-y').inner_text().split()]
+        check(20 <= x[0] <= 30 and '24 h ago' not in x[1] and re.search(r'\d:\d\d', x[1]) and x[2][-1] != '0', f'the first hours fill the chart, and a temperature is not drawn from zero ({x})')
+        full = young.locator('.uwf-full')
+        check(full.count() >= 1 and 'Nearly full from' in full.first.inner_text(), 'a channel that was full for hours: when, and what to do', full.all_inner_texts())
+        young.screenshot(path=str(out / 'wifi-young.png'), full_page=True)
+        young.context.close()
         pg.evaluate('scrollTo(0, 0)')
 
         print('editing')

@@ -96,6 +96,14 @@
   .ult-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
   .ult-regions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+/* your own shaper rules */
+.ult-own { margin: 12px 0; padding: 0; list-style: none; }
+.ult-own li { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; padding: 9px 0; border-top: 1px solid var(--us-line, #e3e6e9); }
+.ult-own li:last-child { border-bottom: 1px solid var(--us-line, #e3e6e9); }
+.ult-own b { color: var(--us-heading, #14161a); font-weight: 600; }
+.ult-own span { color: var(--us-text-2, #50565e); font-variant-numeric: tabular-nums; }
+.ult-own small { flex: 1 0 100%; color: var(--us-text-3, #808893); font-size: 12.5px; }
+
 @media (prefers-reduced-motion: reduce) {
   .ult-bar i { transition: none; }
 }

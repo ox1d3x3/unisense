@@ -710,8 +710,30 @@
             var said = x.b + ' GHz' + (aps().length > 1 ? ' at ' + x.a.name : '');
             return '<div class="uwf-air" data-uwf-air="' + esc(x.a.id) + '" data-band="' + esc(x.b) + '"><div class="uwf-air-head"><b>' + esc(said) + '</b><span data-air-read>Channel ' + esc(x.ch) + (day ? ' · ' + esc(day.avg) + '% busy on average, ' + esc(day.top) + '% at most' : '') + '</span></div>' +
                 '<div class="uwf-chart"><svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="' + esc(said) + ' in the last 24 hours' + (day ? ', busy ' + esc(day.avg) + '% on average' : '') + '"><path class="uwf-grid" d="M0 ' + H / 2 + 'H' + W + '"/><path class="uwf-area" d="' + area + '"/><path class="uwf-count" d="' + n + '"/><path class="uwf-line" d="' + line + '"/></svg>' +
-                '<i class="uwf-cross" hidden></i><span class="uwf-ytop">100%</span><span class="uwf-ylow">0%</span></div><div class="uwf-x"><span>24 h ago</span><span>18 h</span><span>12 h</span><span>6 h</span><span>now</span></div></div>';
+                '<i class="uwf-cross" hidden></i><span class="uwf-ytop">100%</span><span class="uwf-ylow">0%</span></div><div class="uwf-x"><span>24 h ago</span><span>18 h</span><span>12 h</span><span>6 h</span><span>now</span></div>' + fullText(rows, x.b) + '</div>';
         }).join('') + '</div></div>';
+    }
+
+    /* when a channel was nearly full for half an hour or longer: [[from, to]] */
+    function fullTimes(rows) {
+        var out = [], cur = null;
+        rows.forEach(function (r) {
+            if (r[4] !== null && r[4] >= 75) {
+                if (cur && r[2] - cur[1] <= 1800) {
+                    cur[1] = r[2];
+                } else {
+                    cur = [r[2], r[2]];
+                    out.push(cur);
+                }
+            }
+        });
+        return out.filter(function (x) { return x[1] - x[0] >= 1800; });
+    }
+
+    function fullText(rows, band) {
+        var hm = function (t) { return new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }, f = fullTimes(rows);
+        return !f.length ? '' : '<p class="uwf-full"><i class="fa fa-triangle-exclamation" aria-hidden="true"></i><span>Nearly full ' + esc(list(f.slice(-4).map(function (x) { return 'from ' + hm(x[0]) + ' to ' + hm(x[1]); }))) +
+            ': everything on ' + esc(band) + ' GHz had to wait. Something was sending all that time, one of your devices or a neighbour. If it happens often, try another channel under Radios.</span></p>';
     }
 
     function rateText(mac) {
@@ -795,39 +817,63 @@
     }
 
     /* what the access point itself said of the last day or week: [average or null, most or null] for each piece of time */
-    function machineRows(id, col, most) {
-        var d = S.week ? S.weekLoad : S.load, span = S.week ? 604800 : 86400, n = S.week ? 56 : 48, out = [];
-        if (!d || !d.machine) {
+    /* the time an access point's charts show: a day or a week, or what there is of it so far. A day of
+       which three hours are known is not an empty chart with a little line at its end */
+    function machineSpan(id) {
+        var d = S.week ? S.weekLoad : S.load, span = S.week ? 604800 : 86400, mine = d && d.machine ? d.machine.filter(function (r) { return r[0] === id; }) : [];
+        if (!mine.length) {
             return null;
         }
-        for (var i = 0; i < n; i++) {
+        var first = mine.reduce(function (a, r) { return Math.min(a, r[1]); }, d.t), all = first <= d.t - span * 0.94;
+        var from = all ? d.t - span : Math.min(first, d.t - 3600);
+        return { from: from, to: d.t, all: all, n: Math.max(8, Math.min(96, Math.floor((d.t - from) / Math.max(300, d.step)))) };
+    }
+
+    function machineRows(id, col, most, now) {
+        var d = S.week ? S.weekLoad : S.load, w = machineSpan(id), out = [];
+        if (!w) {
+            return null;
+        }
+        for (var i = 0; i < w.n; i++) {
             out.push([]);
         }
         d.machine.forEach(function (r) {
-            var at = Math.floor((r[1] - d.t + span) / span * n);
+            var at = Math.floor((r[1] - w.from) / (w.to - w.from) * w.n);
             if (r[0] === id && r[col] !== null && at >= 0) {
-                out[Math.min(n - 1, at)].push([r[col], r[most]]);
+                out[Math.min(w.n - 1, at)].push([r[col], r[most]]);
             }
         });
-        return out.map(function (l) {
+        /* the end of the line is what the rings say now, so it moves with them between two looks at the history */
+        if (now !== null && now !== undefined) {
+            out[w.n - 1].push([now, now]);
+        }
+        var got = out.map(function (l) {
             return l.length ? [Math.round(l.reduce(function (a, x) { return a + x[0]; }, 0) / l.length), Math.max.apply(null, l.map(function (x) { return x[1]; }))] : null;
+        });
+        return got.map(function (x, k) {            // one missed reading is no gap in the line
+            return x || !got[k - 1] || !got[k + 1] ? x : [Math.round((got[k - 1][0] + got[k + 1][0]) / 2), Math.max(got[k - 1][1], got[k + 1][1])];
         });
     }
 
     /* one figure of an access point: a ring with what it is now, a line of words, and its last day */
     function gauge(a, o) {
-        var CH = window.UniSenseChart, rows = o.col ? machineRows(a.id, o.col, o.most) : null, seen = (rows || []).filter(Boolean), draws = CH && seen.length > 1, line = '', n = rows ? rows.length : 0;
+        var CH = window.UniSenseChart, rows = o.col ? machineRows(a.id, o.col, o.most, o.now) : null, seen = (rows || []).filter(Boolean), draws = CH && seen.length > 1, line = '', n = rows ? rows.length : 0;
         var top = seen.length ? Math.max.apply(null, seen.map(function (r) { return r[1]; })) : 0, avg = seen.length ? Math.round(seen.reduce(function (x, r) { return x + r[0]; }, 0) / seen.length) : 0;
         if (draws) {
-            var d = S.week ? S.weekLoad : S.load, span = S.week ? 604800 : 86400;
+            var w = machineSpan(a.id), low = Math.min.apply(null, seen.map(function (r) { return r[0]; }));
+            var at = function (i) {
+                var t = new Date((w.from + i * (w.to - w.from) / n) * 1000), hm = { hour: '2-digit', minute: '2-digit' };
+                return w.to - w.from > 90000 ? t.toLocaleDateString([], { weekday: 'short', day: 'numeric' }) : t.toLocaleTimeString([], hm);
+            };
             line = CH.lines({ id: 'ap-' + o.key + '-' + a.id, label: o.name + ' of ' + a.name + (S.week ? ', the last 7 days' : ', the last 24 hours') + ': ' + avg + o.unit + ' on average, ' + top + o.unit + ' at most', y: function (v) { return Math.round(v) + o.unit; },
                 first: rows.findIndex(Boolean), series: [{ vals: rows.map(function (r) { return r && (o.peak ? r[1] : r[0]); }), cls: 'is-1', area: true }],
+                range: o.near ? [Math.max(0, Math.floor((low - 4) / 10) * 10), Math.ceil((top + 4) / 10) * 10] : null,
                 tip: function (i) {
-                    var t = new Date((d.t - span + (i + 0.5) * span / n) * 1000), r = rows[i];
+                    var t = new Date((w.from + (i + 0.5) * (w.to - w.from) / n) * 1000), r = rows[i];
                     return '<b>' + esc(S.week ? t.toLocaleDateString([], { weekday: 'short', day: 'numeric' }) + ', ' : '') + esc(t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) + '</b>' +
                         (r ? CH.row('is-1', (o.peak ? r[1] : r[0]) + o.unit, o.peak ? 'at most' : 'average') + (!o.peak && r[1] > r[0] ? CH.row('', r[1] + o.unit, 'at most') : '') : '<span>no answer</span>');
                 },
-                ticks: S.week ? [[0, '7 days ago'], [n - 1, 'now']] : [[0, '24 h ago'], [n / 2, '12 h'], [n - 1, 'now']] });
+                ticks: w.all ? S.week ? [[0, '7 days ago'], [n - 1, 'now']] : [[0, '24 h ago'], [n / 2, '12 h'], [n - 1, 'now']] : [[0, at(0)], [n - 1, 'now']] });
         }
         return '<div class="uwf-gauge' + (o.hot ? ' is-' + o.hot : '') + '"><div class="uwf-gauge-now"><span class="uwf-dial"><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15"></circle>' +
             (o.pct > 0 ? '<circle class="is-now" cx="18" cy="18" r="15" pathLength="100" style="stroke-dasharray:' + Math.min(100, Math.round(o.pct)) + ' 100"></circle>' : '') + '</svg><b>' + esc(o.now) + '<small>' + esc(o.short) + '</small></b></span>' +
@@ -842,10 +888,10 @@
         }
         if (a.mem && a.mem[0]) {
             used = Math.round((1 - a.mem[1] / a.mem[0]) * 100);
-            out += gauge(a, { key: 'mem', name: 'Memory', col: 4, most: 4, pct: used, now: used, short: '%', unit: '%', hot: used > 90 ? 'crit' : used >= 80 ? 'warn' : '', text: bytesText(a.mem[1]) + ' of ' + bytesText(a.mem[0]) + ' free' });
+            out += gauge(a, { key: 'mem', name: 'Memory', near: true, col: 4, most: 4, pct: used, now: used, short: '%', unit: '%', hot: used > 90 ? 'crit' : used >= 80 ? 'warn' : '', text: bytesText(a.mem[1]) + ' of ' + bytesText(a.mem[0]) + ' free' });
         }
         if (y.temp) {
-            out += gauge(a, { key: 'temp', name: 'Temperature', col: 5, most: 5, peak: true, pct: y.temp, now: y.temp, short: '°', unit: '°', hot: y.temp >= HOT ? 'crit' : y.temp >= HOT - 10 ? 'warn' : '', text: y.temp >= HOT ? 'Too hot' : y.temp >= HOT - 10 ? 'Warm' : 'Fine' });
+            out += gauge(a, { key: 'temp', name: 'Temperature', near: true, col: 5, most: 5, peak: true, pct: y.temp, now: y.temp, short: '°', unit: '°', hot: y.temp >= HOT ? 'crit' : y.temp >= HOT - 10 ? 'warn' : '', text: y.temp >= HOT ? 'Too hot' : y.temp >= HOT - 10 ? 'Warm' : 'Fine' });
         }
         return out ? '<div class="uwf-gauges">' + out + '</div>' : '';
     }

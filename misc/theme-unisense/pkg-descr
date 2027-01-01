@@ -39,6 +39,14 @@ or email.
 Plugin Changelog
 ================
 
+1.67.0
+
+* Speed & Ping: shows your own shaper rules and why they don't keep the ping
+  low, and can set low-ping mode up instead (yours wait, and come back)
+* Wi-Fi: the access point's charts fill with the time there is so far, end at
+  the value of now, and show small changes
+* Wi-Fi: says when a channel was nearly full for a long time
+
 1.66.0
 
 * Network Map: the moving traffic is one canvas, half the work for the

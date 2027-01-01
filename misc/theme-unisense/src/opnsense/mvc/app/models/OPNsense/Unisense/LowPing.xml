@@ -1,6 +1,6 @@
 <model>
     <mount>//OPNsense/unisense/lowping</mount>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <description>UniSense: low-ping mode, short queues for a full Internet line</description>
     <items>
         <on type="BooleanField">
@@ -20,6 +20,10 @@
             <MinimumValue>0</MinimumValue>
             <MaximumValue>4000000</MaximumValue>
         </up>
+        <!-- rules of the person's own that wait, switched off, while the mode is on (their uuids) -->
+        <paused type="TextField">
+            <Mask>/^([0-9a-f-]{36}(,[0-9a-f-]{36}){0,199})?$/</Mask>
+        </paused>
         <!-- when it was switched on or changed last (Unix time) -->
         <since type="IntegerField">
             <Required>Y</Required>
