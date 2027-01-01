@@ -60,6 +60,25 @@ class NetworkmapController extends ApiMutableModelControllerBase
         return is_array($out) ? $out : ['ports' => [], 'macs' => []];
     }
 
+    /** GET: what each port did in the last 1 to 7 days: link, speed, data, errors */
+    public function porthistoryAction($days = '1')
+    {
+        $days = preg_match('/^[1-7]$/', (string)$days) ? (string)$days : '1';
+        $out = json_decode(trim((new Backend())->configdpRun('unisense networkmap porthistory', [$days])), true);
+        return is_array($out) ? $out : ['ok' => false, 'ports' => (object)[]];
+    }
+
+    /** POST {on: true|false}: keep that history, or stop and delete it */
+    public function portkeepAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['ok' => false, 'error' => 'POST required'];
+        }
+        $on = in_array($this->input('on'), [true, '1', 1, 'true'], true) ? 'on' : 'off';
+        $out = json_decode(trim((new Backend())->configdpRun('unisense networkmap portkeep', [$on])), true);
+        return is_array($out) ? $out : ['ok' => false];
+    }
+
     /**
      * Internet data per device: the last 24 hours and all time, by MAC
      */

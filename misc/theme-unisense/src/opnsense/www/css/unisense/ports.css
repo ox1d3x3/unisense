@@ -1,0 +1,76 @@
+/*
+ * UniSense for OPNsense — the port history window (ports.js)
+ * (c) ox1d3x3 — BSD 2-Clause License
+ */
+@media (min-width: 800px) { .upo .modal-dialog { width: 760px; } }
+.upo .modal-title .fa { margin-right: 6px; color: var(--usn-accent); }
+.upo .modal-body { color: var(--usn-text-2); font-size: 13.5px; }
+.upo-wait { margin: 0; padding: 60px 0; text-align: center; }
+.upo button { font: inherit; }
+
+.upo-top { display: grid; grid-template-columns: 300px minmax(0, 1fr); align-items: center; gap: 24px; }
+.upo-art svg { display: block; width: 100%; height: auto; overflow: visible; }
+.upo-art .usn-fw-heat, .upo-art .usn-fw-led.is-disk, .upo-art .usn-port-act { animation: none; }
+.upo-art .usn-port-plug, .upo-art .usn-port-cord { transition: opacity .15s ease; }
+.upo-sum { display: flex; flex-direction: column; align-items: flex-start; }
+.upo-time { margin-top: 12px; color: var(--usn-heading); font-size: 22px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.upo-state { color: var(--usn-text-2); font-variant-numeric: tabular-nums; }
+.upo-range { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--usn-surface-3); }
+.upo-range button { padding: 4px 12px; border: 0; border-radius: 7px; background: none; color: var(--usn-text-2); font-size: 12.5px; font-weight: 600; }
+.upo-range button[aria-pressed="true"] { background: var(--usn-surface); color: var(--usn-heading); box-shadow: var(--usn-shadow); }
+
+.upo-tip { display: flex; align-items: baseline; gap: 9px; margin: 16px 0 0; padding: 10px 14px; border-radius: 10px; background: var(--upo-bg); line-height: 1.45; }
+.upo-tip + .upo-tip { margin-top: 8px; }
+.upo-tip .fa { flex: none; color: var(--upo-fg); }
+.upo-tip b { color: var(--usn-heading); font-weight: 600; }
+.upo-tip.is-ok { --upo-bg: var(--usn-ok-soft); --upo-fg: var(--usn-ok-text); }
+.upo-tip.is-warn { --upo-bg: var(--usn-warn-soft); --upo-fg: var(--usn-warn-text); }
+.upo-tip.is-bad { --upo-bg: var(--usn-crit-soft); --upo-fg: var(--usn-crit-text); }
+
+/* one line per port; the moment you look at runs through all of them */
+.upo-lines { --upo-l: 148px; --upo-r: 96px; --upo-g: 14px; --upo-at: 1; position: relative; margin-top: 16px; }
+.upo-row, .upo-slide { display: grid; grid-template-columns: var(--upo-l) minmax(0, 1fr) var(--upo-r); align-items: center; gap: var(--upo-g); width: 100%; }
+.upo-row { padding: 9px 8px; border: 0; border-top: 1px solid var(--usn-line-2); border-radius: 0; background: none; color: inherit; text-align: left; transition: background-color .15s ease; }
+.upo-row:hover { background: var(--usn-hover); }
+.upo-row[aria-pressed="true"] { background: color-mix(in srgb, var(--upo-c, var(--usn-accent)) 11%, transparent); box-shadow: inset 3px 0 0 var(--upo-c, var(--usn-accent)); }
+.upo-name { min-width: 0; line-height: 1.3; }
+.upo-name b, .upo-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upo-name b { color: var(--usn-heading); font-weight: 600; }
+.upo-name small, .upo-then small { color: var(--usn-text-3); font-size: 11.5px; }
+.upo-line { position: relative; display: block; height: 34px; }
+.upo-line .uch-spark { --uch-c: var(--upo-c, var(--usn-accent)); display: block; width: 100%; height: 100%; }
+.upo-line .uch-spark > i { display: none; }
+.upo-gap { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 3px; background: color-mix(in srgb, var(--usn-crit-text) 30%, transparent); }
+.upo-gap.is-all { top: auto; height: 2px; background: var(--usn-line); }
+.upo-line::after { content: ""; position: absolute; top: -9px; bottom: -9px; left: calc(100% * var(--upo-at)); width: 1px; background: var(--usn-heading); opacity: .5; }
+.upo-then { line-height: 1.3; text-align: right; font-variant-numeric: tabular-nums; }
+.upo-then b { display: block; color: var(--usn-heading); font-weight: 600; white-space: nowrap; }
+.upo-then small { display: block; min-height: 15px; white-space: nowrap; }
+.upo-then.is-never b { color: var(--usn-text-3); font-weight: 500; }
+.upo-then.is-off b { color: var(--usn-crit-text); }
+.upo-slide { padding: 4px 8px 0; border-top: 1px solid var(--usn-line-2); }
+.upo-slide input[type="range"] { width: calc(100% + 16px); margin: 0 -8px; accent-color: var(--usn-accent); cursor: ew-resize; touch-action: pan-y; }
+.upo-back { min-height: 26px; text-align: right; }
+.upo-back button { padding: 3px 0; border: 0; background: none; color: var(--usn-accent); font-size: 12.5px; font-weight: 600; }
+
+.upo-h { margin: 16px 0 6px; color: var(--usn-heading); font-size: 13.5px; font-weight: 600; }
+.upo-ev { margin: 0 0 8px; padding: 0; list-style: none; }
+.upo-ev button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: inherit; text-align: left; }
+.upo-ev button:hover { background: var(--usn-hover); }
+.upo-ev i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--usn-text-3); }
+.upo-ev .is-bad i { background: var(--usn-crit-text); }
+.upo-ev .is-warn i { background: var(--usn-warn-text); }
+.upo-ev .is-ok i { background: var(--usn-ok); }
+.upo-ev b { flex: none; min-width: 44px; color: var(--usn-heading); font-weight: 600; }
+.upo-ev span { flex: 1 1 auto; min-width: 0; }
+.upo-ev time { flex: none; color: var(--usn-text-3); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+.upo-keep { float: left; margin: 7px 0 0; color: var(--usn-text-2); font-weight: 500; }
+.upo-keep input { margin: 0 6px 0 0; vertical-align: -2px; }
+
+@media (max-width: 620px) {
+  .upo-top { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .upo-art { max-width: 260px; }
+  .upo-lines { --upo-l: 84px; --upo-r: 78px; --upo-g: 10px; }
+  .upo-row, .upo-slide { padding-left: 4px; padding-right: 4px; }
+}

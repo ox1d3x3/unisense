@@ -1009,6 +1009,8 @@
             '    <button type="button" class="btn btn-default btn-sm usn-arrange-btn" data-usn="arrange" aria-pressed="false" title="' +
             esc(t('arrangeHint', 'Move devices on the map: drag them, or use the arrow keys')) + '"><i class="fa fa-up-down-left-right"></i> <span>' +
             esc(t('arrange', 'Arrange')) + '</span></button>' +
+            (window.UniSensePorts ? '    <button type="button" class="btn btn-default btn-sm usn-aps-btn" data-usn="ports" hidden><i class="fa fa-clock-rotate-left" aria-hidden="true"></i> ' +
+                esc(t('portHistory', 'Port history')) + '</button>' : '') +
             '    <button type="button" class="btn btn-default btn-sm usn-aps-btn" data-usn="aps" hidden title="' +
             esc(t('apsHint', 'Connect OpenWrt access points: Wi-Fi devices then find their own place')) + '"><i class="fa fa-wifi"></i> <span>' + esc(t('aps', 'Access points')) + '</span></button>' +
             '    <button type="button" class="btn btn-default btn-sm" data-usn="refresh" title="' + esc(t('refresh', 'Refresh')) + '" aria-label="' + esc(t('refresh', 'Refresh')) + '"><i class="fa fa-arrows-rotate"></i></button>' +
@@ -1082,6 +1084,9 @@
             refresh(true);
         });
         root.querySelector('[data-usn="aps"]').addEventListener('click', openAps);
+        if (window.UniSensePorts) {
+            root.querySelector('[data-usn="ports"]').addEventListener('click', function () { openPorts(''); });
+        }
         root.querySelector('[data-usn="arrange"]').addEventListener('click', function () {
             setArrange(!S.arrange);
         });
@@ -2577,7 +2582,9 @@
                 p.up ? t('portUnknown', 'Something is plugged in. Pick this port for a device in its panel, or click its cable.') :
                     t('portEmpty', 'Nothing is plugged in here.')) + '</p>') +
             '<p class="usn-pop-tip">' + esc(slowPort(p) ? t('portSlow', 'This link runs at %s only. Most often that is an old or damaged cable: try another one.').replace('%s', speedText(p.speed)) :
-                t('portTip', 'Moved a cable? Click it on the map to pick its new port.')) + '</p>';
+                t('portTip', 'Moved a cable? Click it on the map to pick its new port.')) + '</p>' +
+            (window.UniSensePorts ? '<div class="usn-pop-acts"><button type="button" class="usn-pop-btn" data-usn-pop="history"><i class="fa fa-clock-rotate-left" aria-hidden="true"></i>' +
+                esc(t('portHistory', 'Port history')) + '</button></div>' : '');
         var g = root.querySelector('[data-usn-port="' + name.replace(/"/g, '') + '"]');
         markPop();
         if (S.mobile || !underBox(el)) {
@@ -2587,6 +2594,18 @@
         if (first && !e) {
             first.focus({ preventScroll: true });
         }
+    }
+
+    /* what every port did, with the box as it was at any moment (ports.js) */
+    function openPorts(name) {
+        var wan = wanPort();
+        window.UniSensePorts.open({
+            port: name, art: boxSvg,
+            ports: S.ports.map(function (p) {
+                var devs = sortDevices(rootDevicesOn(p)), c = p === wan ? '' : socketColor(p);
+                return { name: p.name, label: p.label, color: c ? CABLE_COLORS[c] : '', title: p === wan ? t('internet', 'Internet') : devs.length === 1 ? label(devs[0]) : ifNames(p).join(' · ') || t('portFree', 'Not in use') };
+            })
+        });
     }
 
     /* 10 or 100 Mb/s on a port: a cable with a broken pair, or a very old device */
@@ -2797,6 +2816,10 @@
         }
         if (b.getAttribute('data-usn-pop') === 'close') {
             closePop(true);
+        } else if (b.getAttribute('data-usn-pop') === 'history') {
+            var of = S.pop && S.pop.key;
+            closePop();
+            openPorts(of);
         } else if (b.hasAttribute('data-usn-goto')) {
             var m = b.getAttribute('data-usn-goto');
             closePop();
@@ -4661,6 +4684,9 @@
         }).then(function () {
             placeAps();
             aps.then(function (ok) {
+                if (window.UniSensePorts) {
+                    root.querySelector('[data-usn="ports"]').hidden = !S.ports.length;
+                }
                 root.querySelector('[data-usn="aps"]').hidden = !(AP && S.canAps);
                 if (ok && S.aps.length) {
                     renderAll();

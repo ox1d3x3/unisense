@@ -46,7 +46,8 @@ def main():
     H = [c for c in vars(server).values() if isinstance(c, type) and hasattr(c, '_json')][0]
     real = H._json
     # not the list of cards and the news of opnsense.org: OPNsense's own texts, no name from the network is in them
-    H._json = lambda self, obj, code=200: real(self, obj if 'core/dashboard/' in self.path else spoil(obj), code)
+    # nor the firewall's own ports: their names come from its drivers
+    H._json = lambda self, obj, code=200: real(self, obj if 'core/dashboard/' in self.path or 'networkmap/port' in self.path else spoil(obj), code)
     server.ACTIVITY['watch'] = 'gone'
     server.Handler.SH['suri'] = 'ids'
     server.serve(a.core, HERE / 'site/pages', a.port)
@@ -86,6 +87,13 @@ def main():
                 check(not r['ran'] and not r['img'] and not r['twice'], f'{what} dialog: names are shown as they are, once', r)
             # the ping dialog names the gateway when its monitoring is off
             if page == 'networkmap':
+                pg.evaluate("document.querySelectorAll('.modal').forEach(e => jQuery(e).modal('hide')); document.querySelector('[data-usn=ports]').click()")
+                pg.wait_for_selector('.upo-row')
+                pg.wait_for_timeout(500)
+                r = pg.evaluate(SEEN)
+                check('<' in pg.inner_text('.upo-lines') and not r['ran'] and not r['img'] and not r['twice'], 'port history: names are shown as they are, once', [r, pg.inner_text('.upo-lines')])
+                pg.evaluate("document.querySelectorAll('.modal').forEach(e => jQuery(e).modal('hide'))")
+                pg.wait_for_timeout(500)
                 server.INTERNET['ping'] = 'off'
                 pg.evaluate("document.querySelectorAll('.modal').forEach(e => jQuery(e).modal('hide')); UniSensePing.open()")
                 pg.wait_for_selector('.upg-top')

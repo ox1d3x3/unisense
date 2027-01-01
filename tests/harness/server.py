@@ -226,6 +226,41 @@ PORTS = {   # a four-port box: WAN, the LAN with its VLANs, a homelab port, the 
         {'name': 'igc3', 'mac': '00:0d:b9:aa:00:03', 'up': False, 'speed': '', 'carries': ['igc3']}],
     'macs': {'f0:2f:74:44:55:66': 'igc2'},   # zimaos: learned behind igc2
 }
+class PortLog:
+    """the real ports.py over a store made here: a week in which ETH1 was unplugged once, ETH2 loses its link for moments and was slower for an hour"""
+    mod = None
+
+    @classmethod
+    def use(cls, kind='week'):
+        import importlib.util
+        import math
+        import tempfile
+        if not cls.mod:
+            spec = importlib.util.spec_from_file_location('unisense_ports', str(Path(__file__).resolve().parents[2] / 'misc/theme-unisense/src/opnsense/scripts/unisense/ports.py'))
+            cls.mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(cls.mod)
+            cls.mod.STORE = os.path.join(tempfile.mkdtemp(prefix='usn-ports-'), 'ports.json')
+        now = int(time.time())
+        last = {'igc%d' % i: {'up': i != 3, 'speed': v} for i, v in enumerate(('1000baseT', '2500Base-T', '1000baseT', ''))}
+        if kind == 'calm':
+            last['igc3'] = {'up': True, 'speed': '1000baseT'}
+        rows = {}
+        for i, top in enumerate((3e9, 2e9, 6e8, 1e8)):
+            if last['igc%d' % i]['up']:
+                mine = rows['igc%d' % i] = []
+                for k in range(287, -1, -1):
+                    step = 600 if k < 144 else 3600
+                    t = now - (k * 600 if k < 144 else 86400 + (k - 144) * 3600)
+                    day = max(0, math.sin((t % 86400) / 86400 * 2 * math.pi + i)) ** 2
+                    if i == 1 and 38000 < now - t < 46600:
+                        continue
+                    mine.append([t, int(top * step / 600 * (.05 + day)), int(top * step / 6000 * (.05 + day)), 40 if kind == 'week' and i == 2 and k % 12 == 0 else 0, step])
+        ev = [] if kind == 'calm' else [[now - 46600, 'igc1', 'down', ''], [now - 38080, 'igc1', 'up', ''], [now - 30000, 'igc2', 'speed', '1000baseT>100baseTX'], [now - 26400, 'igc2', 'speed', '100baseTX>1000baseT'],
+                                         [now - 5 * 86400, 'igc3', 'down', '']] + [[now - 20000 + k * 900 + o, 'igc2', w, ''] for k in range(7) for o, w in ((0, 'down'), (4, 'up'))]
+        cls.mod.save({'off': kind == 'off', 'since': now - 7 * 86400 if kind != 'young' else now - 7200, 'flush': now, 'log': ['', 0], 'last': last, 'rows': rows, 'ev': sorted(ev)})
+        return cls.mod
+
+
 def _internet_mod():
     import importlib.util
     spec = importlib.util.spec_from_file_location('unisense_internet', str(Path(__file__).resolve().parents[2] /
@@ -985,6 +1020,10 @@ class Handler(SimpleHTTPRequestHandler):
                 body = {}
         if name == 'ports':
             return self._json(PORTS)
+        if name == 'porthistory':
+            return self._json((PortLog.mod or PortLog.use()).history(int(arg or 1)))
+        if name == 'portkeep':
+            return self._json((PortLog.mod or PortLog.use()).keep(body.get('on') is True))
         if name == 'search_device':
             return self._json(grid([dict(uuid=u, **v) for u, v in sorted(LABELS.items())]))
         if name == 'forgotten':      # last seen only when asked (?seen=1), like the controller

@@ -420,6 +420,11 @@ def cmd_sample():
         now = time.time()
         add_sample(d, now, dev, counters(dev), gw, blocked, cur, *bridges(blocked), boot=booted(now))
         save(d)
+    try:                        # what each port did: a job of its own would start another Python every minute
+        import ports
+        ports.sample()
+    except Exception as e:      # noqa: BLE001
+        print('internet sample, ports: %s: %s' % (type(e).__name__, e), file=sys.stderr)
 
 
 # ----------------------------------------------------------------- status

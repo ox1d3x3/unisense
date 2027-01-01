@@ -49,6 +49,14 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
     <td align="center"><sub><b>Collapsed icon rail with fly-out menus</b></sub></td>
   </tr>
   <tr>
+    <td width="50%"><img src="docs/screenshots/networkmap-port.png" alt="A port picked on the Network Map, with its cables and devices lit"></td>
+    <td width="50%"><img src="docs/screenshots/port-history.png" alt="Port history"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Network Map: pick a port and see what is behind it</b></sub></td>
+    <td align="center"><sub><b>Port history: lost links, speeds and damaged packets</b></sub></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="docs/screenshots/networkmap-dark.png" alt="Network Map"></td>
     <td width="50%"><img src="docs/screenshots/networkmap-device.png" alt="A device's panel on the Network Map"></td>
   </tr>
@@ -141,6 +149,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 
 **Network Map** (Lobby → Network Map)
 - **Ports that glow**: point at a port on the firewall, or click it, and the port, its cable and every device behind it light up; its card has the speed right now and the last 24 hours
+- **Port history**: what each port did in the last 24 hours or 7 days (lost links, speed, data, damaged packets) and what to try; move the time line to see the firewall as it was then
 - An **Internet strip** at the top: the health grade, live download and upload with a small moving graph, data in the last 24 hours, peak, uptime (hover for the last reboot), connections, packets blocked and outages, each a link
 - **Does your ping jump when somebody downloads?** Click *Latency*: the ping of quiet and of busy minutes over the last 24 hours, and what helps when games lag
 - A live topology you can drag and zoom: Internet (a drawn gateway with live status lights) → the firewall (drawn as a fanless box with a socket for each of its ports) → its devices, left to right, every device with its own wire; devices of several networks come in groups under small headings, or in one list with the network on each card (*Group by network*); phones get a vertical tree

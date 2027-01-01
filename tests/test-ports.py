@@ -132,5 +132,86 @@ t('nothing to read: empty', ports.build({}, {}, {}) == {'ports': [], 'macs': {}}
 loop = ports.parse_ifconfig("bridge1: flags=1 mtu 1500\n\tmember: bridge2 flags=0\nbridge2: flags=1 mtu 1500\n\tmember: bridge1 flags=0\n")
 t('a loop of bridges ends', ports.build(loop, {}, {}) == {'ports': [], 'macs': {}})
 
+# ---------------------------------------------------------------- the history
+import os  # noqa: E402
+import shutil  # noqa: E402
+import time  # noqa: E402
+box = Path(tempfile.mkdtemp())
+ports.STORE, ports.LOG_DIR = str(box / 'db' / 'ports.json'), str(box / 'log')
+(box / 'log').mkdir()
+NOW = 1767340800                # a fixed moment, 08:00 UTC
+STAMP = lambda ts: time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime(ts))  # noqa: E731
+state = {'igc1': ('1000baseT <full-duplex>', True), 'igc2': ('2500Base-T <full-duplex>', True)}
+count = {'igc1': [1000, 2000, 191258], 'igc2': [5, 5, 0]}
+asked = []
+
+
+def fake(cmd):
+    asked.append(cmd[1])
+    if cmd[0] == ports.IFCONFIG:
+        return ''.join('%s: flags=1 metric 0 mtu 1500\n\tether 7c:2b:e1:00:00:0%s\n\tmedia: Ethernet autoselect%s\n\tstatus: %s\n' % (
+            n, n[-1], ' (%s)' % m if up else '', 'active' if up else 'no carrier') for n, (m, up) in state.items()) + 'bridge0: flags=1 mtu 1500\n\tether 7c:2b:e1:00:00:0f\n'
+    return 'Name    Mtu Network       Address              Ipkts Ierrs Idrop     Ibytes    Opkts Oerrs     Obytes  Coll\n' + ''.join(
+        '%s   1500 <Link#%s>      7c:2b:e1:00:00:0%s  10 %d 0 %d 10 0 %d 0\n%s - 10.0.0.0/24 10.0.0.1 1 - - 7 1 - 7 -\n' % (n, n[-1], n[-1], c[2], c[0], c[1], n) for n, c in count.items())
+
+
+def log(ts, text, day='20260102'):
+    with open(box / 'log' / ('system_%s.log' % day), 'a') as f:
+        f.write('<13>1 %s X1Firewall.lan kernel - - [meta sequenceId="7"] <6>%s\n' % (STAMP(ts), text))
+
+
+ports.run = fake
+log(NOW - 90000, 'igc2: link state changed to DOWN', '20260101')
+log(NOW - 81480, 'igc2: link state changed to UP', '20260101')
+log(NOW - 30000, 'igc1_vlan20: link state changed to DOWN')
+ports.sample(NOW)
+h = ports.history(7, NOW)
+t('the first look finds what the log still has', h['ports']['igc2']['ev'] == [[NOW - 90000, 'down', ''], [NOW - 81480, 'up', '']] and h['ports']['igc1']['ev'] == [], h)
+t('before the first change it was the opposite', h['ports']['igc2']['first'] is True and h['ports']['igc2']['up'] is True)
+t('a day back starts with the state of then', ports.history(1, NOW)['ports']['igc2']['first'] is False, ports.history(1, NOW))
+wrote = os.path.getmtime(ports.STORE), os.stat(ports.STORE).st_ino
+asked.clear()
+ports.sample(NOW + 60)
+t('a quiet minute: one ifconfig, nothing written', asked == ['-a'] and os.stat(ports.STORE).st_ino == wrote[1], asked)
+log(NOW + 100, 'igc1: link state changed to DOWN')
+log(NOW + 103, 'igc1: link state changed to UP')
+ports.sample(NOW + 120)
+t('a drop of three seconds between two looks is kept', ports.history(1, NOW + 120)['ports']['igc1']['ev'] == [[NOW + 100, 'down', ''], [NOW + 103, 'up', '']])
+state['igc1'] = ('100baseTX <full-duplex>', True)
+state['igc2'] = ('', False)
+ports.sample(NOW + 180)
+h = ports.history(1, NOW + 180)['ports']
+t('no word in the log: the look itself counts', h['igc2']['ev'][-1] == [NOW + 180, 'down', ''] and not h['igc2']['up'], h)
+t('a slower link is told with both speeds', h['igc1']['ev'][-1] == [NOW + 180, 'speed', '1000baseT>100baseTX'] and h['igc1']['speed'] == '100baseTX', h)
+ports.sample(NOW + 240)
+t('and nothing is told twice', ports.history(1, NOW + 240)['ports'] == h)
+count['igc1'] = [601000, 302000, 191260]
+count['igc2'] = [1, 1, 0]                    # the counters started again
+ports.sample(NOW + 600)
+h = ports.history(1, NOW + 600)['ports']
+t('ten minutes later: data and new errors only, never the old total', h['igc1']['rows'] == [[NOW + 600, 600000, 300000, 2, 600]], h['igc1']['rows'])
+t('counters that start again are no negative data', h['igc2']['rows'] == [[NOW + 600, 1, 1, 0, 600]], h['igc2']['rows'])
+ports.sample(NOW + 600 + 7200)
+t('two hours without a look: a gap, not one big step', len(ports.history(1, NOW + 7800)['ports']['igc1']['rows']) == 1)
+long = ports.thin([[NOW - 7 * 86400 - 5 + i * 600, 10, 1, 0, 600] for i in range(1009)], NOW)
+t('a week stays small: hours, and ten minutes for the last day', len(long) < 300 and sum(r[1] for r in long) in (10070, 10080), (len(long), sum(r[1] for r in long)))
+log(NOW + 86400, 'igc2: link state changed to UP', '20260103')
+with open(box / 'log' / 'system_20260103.log', 'a') as f:
+    f.write('<13>1 2026-01-03T09:00:00+00:00 half a li')
+state['igc2'] = ('2500Base-T <full-duplex>', True)
+ports.sample(NOW + 86460)
+t('the next day has a file of its own, and a half-written line waits', ports.history(1, NOW + 86460)['ports']['igc2']['ev'][-1] == [NOW + 86400, 'up', ''])
+Path(ports.STORE).write_text('{"last": {"igc1": 3, "igc2": {"up": true, "c": "x"}}, "rows": {"igc2": [1, [1, 2], ["a", 1, 1, 1, 1]]}, "ev": [[], "x", [null, "igc2", "up", ""]], "log": [3, "x"]}')
+ports.sample(NOW + 90000)
+t('a damaged store is mended', ports.history(1, NOW + 90000)['ok'] and ports.history(1, NOW + 90000)['ports']['igc2']['rows'] == [])
+ports.keep(False)
+asked.clear()
+ports.sample(NOW + 90060)
+t('switched off: nothing is asked, the history is gone', asked == [] and ports.history(7, NOW + 90060)['ports'] == {} and ports.history(7, NOW + 90060)['on'] is False)
+ports.keep(True)
+ports.sample(NOW + 90120)
+t('switched on again it starts again', ports.history(7, NOW + 90120)['on'] and 'igc1' in ports.history(7, NOW + 90120)['ports'])
+shutil.rmtree(box)
+
 print(f'\n{PASS} passed, {FAIL} failed')
 sys.exit(1 if FAIL else 0)

@@ -28,6 +28,7 @@
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/alerts.css') }}">
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/chart.css') }}">
 <link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/ping.css') }}">
+<link rel="stylesheet" type="text/css" href="{{ cache_safe('/ui/css/unisense/ports.css') }}">
 
 <div id="usn" class="usn"
      data-t-devices="{{ lang._('Devices') }}"
@@ -72,4 +73,5 @@
 <script src="{{ cache_safe('/ui/js/unisense/alerts.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/chart.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/ping.js') }}"></script>
+<script src="{{ cache_safe('/ui/js/unisense/ports.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/networkmap.js') }}"></script>

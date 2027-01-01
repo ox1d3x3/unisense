@@ -39,6 +39,12 @@ or email.
 Plugin Changelog
 ================
 
+1.64.0
+
+* Network Map: Port history, what each port did in the last 24 hours or 7
+  days: lost links, speed, data and damaged packets, with what to try
+* Port history can be switched off, which also deletes it
+
 1.63.0
 
 * Network Map: the port you point at or pick glows, with its cable and devices

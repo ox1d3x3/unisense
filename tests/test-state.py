@@ -19,7 +19,8 @@ S = ROOT / 'misc/theme-unisense/src/opnsense/scripts/unisense'
 U = '11111111-2222-3333-4444-555555555555'
 JOBS = [('profiles.py', 'tick'), ('profiles.py', 'status'), ('profiles.py', 'seen', 'aa:bb:cc:00:00:01'), ('internet.py', 'sample'),
         ('internet.py', 'status'), ('internet.py', 'ping'), ('trafficmap.py', 'sample'), ('trafficmap.py', 'history'), ('trafficmap.py', 'devices'),
-        ('trafficmap.py', 'rates'), ('shield.py', 'status'), ('shield.py', 'alerts'), ('shield.py', 'apply'), ('update.py', 'status')]
+        ('trafficmap.py', 'rates'), ('shield.py', 'status'), ('shield.py', 'alerts'), ('shield.py', 'apply'), ('update.py', 'status'),
+        ('ports.py', 'history')]
 
 
 def main():
@@ -34,7 +35,7 @@ def main():
         return str(w / name)
     no, ok = shim('no', 'exit 1\n'), shim('ok', 'exit 0\n')
     arp = shim('arp', 'echo "? (10.0.0.5) at aa:bb:cc:00:00:01 on igc1 expires in 900 seconds [ethernet]"\n')
-    ifc = shim('ifconfig', 'printf "igc1: flags=8863<UP> metric 0 mtu 1500\\n\\tinet 10.0.0.1 netmask 0xffffff00 broadcast 10.0.0.255\\n"\n')
+    ifc = shim('ifconfig', 'printf "igc1: flags=8863<UP> metric 0 mtu 1500\\n\\tinet 10.0.0.1 netmask 0xffffff00 broadcast 10.0.0.255\\n\\tether 7c:2b:e1:00:00:01\\n\\tmedia: Ethernet autoselect (1000baseT)\\n\\tstatus: active\\n"\n')
     (w / 'config.xml').write_text(f'''<opnsense><interfaces><lan><if>igc1</if><ipaddr>10.0.0.1</ipaddr><subnet>24</subnet><enable>1</enable></lan></interfaces>
 <OPNsense><unisense><shield><enabled>1</enabled></shield><privacy><provider>unbound</provider></privacy><profiles><profiles>
 <profile uuid="{U}"><name>Kids</name><enabled>1</enabled><devices>aa:bb:cc:00:00:01</devices><strict>1</strict></profile></profiles></profiles>

@@ -3034,6 +3034,48 @@ def main():
             ctx.close()
         _sv.big_box(False)
 
+        # ---- what the ports did (1.64)
+        from server import PortLog
+        PortLog.use()
+        for mode, size in (('dark', (1500, 1200)), ('light', (1500, 1200)), ('dark', (390, 844))):
+            phone = size[0] < 500
+            ctx = b.new_context(viewport={'width': size[0], 'height': size[1]}, color_scheme=mode, has_touch=phone, is_mobile=phone); q = ctx.new_page(); errs = []
+            q.on('pageerror', lambda e: errs.append(str(e))); asked = []
+            q.on('request', lambda r: asked.append(r.url.split('/networkmap/')[1]) if '/networkmap/port' in r.url else None)
+            q.goto(f'{base}/networkmap.html'); q.wait_for_selector('.usn-port.is-plugged', timeout=20000, state='attached'); q.wait_for_selector('[data-usn=ports]:not([hidden])', timeout=8000); q.wait_for_timeout(600)
+            text = lambda s: ' '.join(q.inner_text(s).split())
+            box = lambda: q.evaluate("Object.fromEntries([...document.querySelectorAll('.upo-art [data-usn-port]')].map(g => [g.dataset.usnPort, g.classList.contains('is-plugged')]))")
+            if phone:
+                q.click('[data-usn=ports]')
+            else:
+                q.click('[data-usn-port=igc2] .usn-port-hole'); q.click('[data-usn-pop=history]')
+            q.wait_for_selector('.upo-row', timeout=8000); q.wait_for_timeout(600)
+            fit = q.evaluate("(() => { const m = document.querySelector('.upo .modal-content'); return [m.scrollWidth - m.clientWidth, [...m.querySelectorAll('.upo-row, .upo-ev button, .upo-tip')].filter(e => e.scrollWidth > e.clientWidth + 1).length]; })()")
+            check(fit == [0, 0], f'{mode} {size[0]}: nothing sticks out of the window {fit}')
+            if mode == 'dark' and not phone:
+                check('ETH2 keeps losing its link. 7 times in 24 hours' in text('.upo') and 'ETH2 gets damaged packets. 480 in 24 hours' in text('.upo'), f"it says what is wrong and what to try {text('.upo')[:400]}")
+                check(q.evaluate("document.querySelectorAll('.upo-row').length") == 4 and box() == {'igc0': True, 'igc1': True, 'igc2': True, 'igc3': False} and text('[data-po=time]') == 'Now' and
+                      q.get_attribute('[data-po-port=igc2]', 'aria-pressed') == 'true' and text('[data-po=state]') == 'ETH2: 1 Gb/s', f"it opens now, with the port you came from {box()} {text('[data-po=state]')}")
+                q.evaluate("(() => { const s = document.querySelector('[data-po=slide]'); s.value = 1000 * (1 - 42000 / 86400); s.dispatchEvent(new Event('input', { bubbles: true })); })()")
+                check(box() == {'igc0': True, 'igc1': False, 'igc2': True, 'igc3': False} and 'no link' in text('[data-po-then=igc1]') and text('[data-po=time]') != 'Now', f"back in time the box is as it was: ETH1 unplugged {box()} {text('[data-po=time]')}")
+                q.evaluate("(() => { const s = document.querySelector('[data-po=slide]'); s.value = 1000 * (1 - 28000 / 86400); s.dispatchEvent(new Event('input', { bubbles: true })); })()")
+                check(text('[data-po-then=igc2]').startswith('100 Mb/s'), f"and with the speed of then {text('[data-po-then=igc2]')}")
+                n = len(asked)
+                q.click('[data-po-port=igc1]'); ev = text('[data-po=list]')
+                check('What changed on ETH1' in ev and 'no link for 2 h 22 min' in ev, f'a port: only what happened to it {ev}')
+                q.click('[data-po-go]'); check(box()['igc1'] is False, 'a press on what happened goes to that moment')
+                q.click('[data-po=now]'); check(text('[data-po=time]') == 'Now' and len(asked) == n, 'and back to now; none of it asks the firewall again')
+                q.click('[data-po-days="7"]'); q.wait_for_function("document.querySelector('.upo') && /in 7 days/.test(document.querySelector('.upo').textContent)", timeout=8000)
+                check(asked[-1] == 'porthistory/7', 'seven days are asked for only when you want them')
+                q.click('.upo-keep input'); q.wait_for_selector('.upo-wait:has-text("No history is kept")', timeout=8000)
+                check(PortLog.mod.history(1)['on'] is False and PortLog.mod.history(1)['ports'] == {}, 'switched off: nothing is kept any more')
+                q.click('.upo-keep input'); q.wait_for_timeout(600); check(PortLog.mod.history(1)['on'], 'and on again')
+                PortLog.use('calm'); q.click('.upo .modal-footer .btn'); q.wait_for_selector('.upo', state='detached', timeout=5000); q.click('[data-usn=ports]'); q.wait_for_selector('.upo-tip.is-ok', timeout=8000)
+                check('Every link held for the last 24 hours' in text('.upo-tip'), f"a quiet day says so {text('.upo-tip')}")
+                PortLog.use()
+            check(not errs, f'{mode} {size[0]}: no script errors {errs}')
+            ctx.close()
+
         # ---- firewall updates from the dashboard (1.61): OPNsense's updater, followed by UniSense's window
         from server import Firmware as FW
         import server as _dash

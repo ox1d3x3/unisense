@@ -167,6 +167,8 @@ def main():
              clip={'x': 280, 'y': 505, 'width': 690, 'height': 248})
         Handler.APS.update(aps=[], wifi={})
         shot(b, 'networkmap-light', 'networkmap', 'light', wait=7000)
+        shot(b, 'port-history', 'networkmap', 'dark', size=(1440, 1250), wait=5000, clip={'x': 330, 'y': 70, 'width': 800, 'height': 920}, action=lambda pg: (
+            pg.click('[data-usn-port="igc2"] .usn-port-hole'), pg.click('[data-usn-pop=history]'), pg.wait_for_selector('.upo-row'), pg.wait_for_timeout(900)))
         shot(b, 'networkmap-port', 'networkmap', 'dark', size=(1440, 1250), wait=7000, action=lambda pg: (pg.click('[data-usn-port="igc1"] .usn-port-hole'), pg.wait_for_timeout(900)))
         server.INTERNET['ping'] = 'lots'
         shot(b, 'ping-dark', 'networkmap#ping', 'dark', size=(1000, 1120), wait=5000, clip={'x': 200, 'y': 82, 'width': 600, 'height': 982})
