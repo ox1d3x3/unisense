@@ -1056,6 +1056,12 @@ export default class UnisenseInternet extends BaseWidget {
             this.paintFirmware(root, e.detail);
         };
         document.addEventListener('unisense:firmware', this.onFirmware);
+        this.onFx = () => {                    // Appearance > Fewer live updates
+            clearInterval(this.ifTimer);
+            this.ifTimer = null;
+            this.startIfRates();
+        };
+        window.addEventListener('unisense:fx', this.onFx);
         root.on('click', '[data-usd="tidy"]', () => this.tidyAsk(root));
         root.on('click', '[data-usd="tidy-no"]', () => root.find('[data-usd="tidy-ask"]').prop('hidden', true).empty());
         root.on('click', '[data-usd="tidy-go"]', () => this.tidyGo(root));
@@ -1839,6 +1845,7 @@ export default class UnisenseInternet extends BaseWidget {
             this.unfit();
         }
         document.removeEventListener('unisense:firmware', this.onFirmware);
+        window.removeEventListener('unisense:fx', this.onFx);
         if (this.colSeen) {
             this.colSeen.disconnect();
         }

@@ -155,6 +155,11 @@
     var S = { settings: null, info: null, sum: null, log: null, names: {}, filter: 'all', search: '', dev: '', timer: null, busy: false,
         live: false, liveTimer: null, fresh: {}, open: '', why: {}, shown: [] };
     var LIVE_MS = 3000;
+
+    /* Appearance > Fewer live updates */
+    function liveEvery() {
+        return window.UniSense && window.UniSense.fx ? window.UniSense.fx.every(LIVE_MS) : LIVE_MS;
+    }
     /* #privacy&dev=10.10.0.20 (from the Network Map): open the query log on that device */
     var hashDev = /[#&]dev=([0-9a-fA-F:.]{2,45})(?:&|$)/.exec(location.hash);
     if (hashDev) {
@@ -411,7 +416,7 @@
             return;
         }
         if (document.hidden || root.offsetParent === null) {
-            S.liveTimer = setTimeout(liveTick, LIVE_MS);
+            S.liveTimer = setTimeout(liveTick, liveEvery());
             return;
         }
         fetchJson(API + 'log/200/' + (S.newest || 0), 15000).then(function (d) {
@@ -433,7 +438,7 @@
                     renderLog();
                 }
             }
-            S.liveTimer = setTimeout(liveTick, LIVE_MS);
+            S.liveTimer = setTimeout(liveTick, liveEvery());
         });
     }
 

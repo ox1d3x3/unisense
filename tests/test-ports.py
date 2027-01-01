@@ -211,6 +211,19 @@ t('switched off: nothing is asked, the history is gone', asked == [] and ports.h
 ports.keep(True)
 ports.sample(NOW + 90120)
 t('switched on again it starts again', ports.history(7, NOW + 90120)['on'] and 'igc1' in ports.history(7, NOW + 90120)['ports'])
+import threading  # noqa: E402
+quick, sure = ports.run, threading.Event()
+def slow(cmd):  # noqa: E302
+    sure.set()
+    time.sleep(.3)
+    return quick(cmd)
+ports.run = slow
+w = threading.Thread(target=ports.sample, args=(NOW + 99000,))
+w.start()
+sure.wait(5)
+ports.keep(False)
+w.join()
+t('switched off in the middle of a look: it stays off', ports.history(1, NOW + 99000)['on'] is False)
 shutil.rmtree(box)
 
 print(f'\n{PASS} passed, {FAIL} failed')

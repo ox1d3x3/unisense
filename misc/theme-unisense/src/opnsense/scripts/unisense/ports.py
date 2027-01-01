@@ -21,6 +21,7 @@
 
     Copyright (c) 2026 Ox1d3x3 — BSD 2-Clause (see LICENSE)
 """
+import fcntl
 import glob
 import json
 import os
@@ -312,8 +313,24 @@ def grown(a, b):
     return a - b if a >= b else a
 
 
+class Lock:
+    """a minute's look and the switch never write over each other"""
+    def __enter__(self):
+        os.makedirs(os.path.dirname(STORE), exist_ok=True)
+        self.f = open(os.path.join(os.path.dirname(STORE), '.ports.lock'), 'w')
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+
+    def __exit__(self, *a):
+        self.f.close()
+
+
 def sample(now=None):
     """once a minute, from internet.py"""
+    with Lock():
+        look(now)
+
+
+def look(now):
     now = time.time() if now is None else now
     d = load()
     if d['off']:
@@ -361,12 +378,13 @@ def history(days, now=None):
 
 
 def keep(on):
-    if on:
-        d = load()
-        d['off'] = False
-        save(d)
-    else:
-        save({'off': True})
+    with Lock():
+        if on:
+            d = load()
+            d['off'] = False
+            save(d)
+        else:
+            save({'off': True})
     return {'ok': True, 'on': on}
 
 

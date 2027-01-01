@@ -488,6 +488,9 @@
   transition: opacity .35s linear;
 }
 .usn-link-flow.is-on { opacity: 1; }
+.usn-flowing .usn-link-flow { display: none; }        /* drawn on the canvas instead */
+.usn-flows { position: absolute; top: 0; left: 0; transform-origin: 0 0; pointer-events: none; }
+.usn-topo.is-mobile .usn-flows, .usn:not(.usn-flowing) .usn-flows { display: none; }
 .usn-link-dl { stroke: var(--usn-accent); stroke-dasharray: 14 16; }
 .usn-link-ul { stroke: var(--usn-ok); stroke-dasharray: 6 24; stroke-dashoffset: 9; }
 
@@ -548,7 +551,7 @@
   opacity: 0;
   pointer-events: none;
 }
-.usn-live .usn-tile.is-active .usn-ripple {
+.usn-live .usn-tile.is-active:not(.is-calm) .usn-ripple {
   animation: usn-ripple 1.8s cubic-bezier(.2, 0, 0, 1) infinite;
 }
 @keyframes usn-ripple {

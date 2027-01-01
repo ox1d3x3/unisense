@@ -2386,5 +2386,11 @@
         }
     }, POLL_MS);
     liveSpeeds();
-    setInterval(liveSpeeds, RATE_MS);
+    (function again() {
+        var fx = window.UniSense && window.UniSense.fx;         // Appearance > Fewer live updates
+        setTimeout(function () {
+            liveSpeeds();
+            again();
+        }, fx ? fx.every(RATE_MS) : RATE_MS);
+    }());
 })();

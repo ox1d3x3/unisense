@@ -543,6 +543,9 @@ t "Suricata's alerts: saved on their own, nonsense refused, nothing else touched
 t "…and back on" 'printf "%s\n" "$out" | grep -qx "auto saved true" && grep -q "<autolookup>1</autolookup>" /conf/config.xml' show
 t "device view: anything but an address is refused before configd" 'printf "%s\n" "$out" | sed -n 7p | grep -q "invalid address" && ! grep -q "not-an-address" "$S/configd.log"' show
 t "device view: an address is passed to configd" 'grep -qE "^unisense shield device [\"'\'']?192\.168\.1\.42" "$S/configd.log"' show
+out="$(cd /usr/local/opnsense/mvc && "$PHP" -r 'require_once("script/load_phalcon.php"); $c = new \OPNsense\Unisense\Api\NetworkmapController(); $c->porthistoryAction("9; id"); $c->porthistoryAction("7"); echo json_encode($c->storyAction("aa:bb:cc:00:00:01;id")), json_encode($c->storyAction("aa:bb:cc:00:00:01\n")); $c->storyAction("AA%3Abb:cc:00:00:02");' 2>&1)" || true
+t "port history: one to seven days, anything else is a day" 'grep -qE "^unisense networkmap porthistory [\"'\'']?7" "$S/configd.log" && grep -qE "^unisense networkmap porthistory [\"'\'']?1" "$S/configd.log" && ! grep -q "porthistory.*9" "$S/configd.log"' show
+t "a device's last 24 hours: only a MAC address gets to configd" 'grep -qE "^unisense activity device [\"'\'']?aa:bb:cc:00:00:02" "$S/configd.log" && ! grep -q "activity device.*00:00:01" "$S/configd.log"' show
 
 echo "Shield: the Q-Feeds and CrowdSec add-ons (their own models, read only)"
 cat > "$S/addons.php" <<'PHP'

@@ -39,6 +39,13 @@ or email.
 Plugin Changelog
 ================
 
+1.66.0
+
+* Network Map: the moving traffic is one canvas, half the work for the
+  browser with many devices, and smoother
+* Fewer live updates covers the Wi-Fi page and the live query log too
+* Loading signs keep turning with effects turned down
+
 1.65.0
 
 * Network Map: the way to a device lights up, from its Wi-Fi to the port

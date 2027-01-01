@@ -870,7 +870,7 @@
     }
 
     function updateRates() {
-        var total = { in: 0, out: 0 };
+        var total = { in: 0, out: 0 }, busy = [];
         root.querySelectorAll('[data-mac]').forEach(function (el) {
             var d = S.devices[el.getAttribute('data-mac')];
             var slot = el.querySelector('.usn-tile-rate');
@@ -879,8 +879,15 @@
             }
             var r = deviceRate(d);
             setHtml(slot, S.live ? rateHtml(r, true) : '');
-            el.classList.toggle('is-active', !!S.live && d.online && (r.in + r.out) > 16000);
+            var active = !!S.live && d.online && (r.in + r.out) > 16000;
+            el.classList.toggle('is-active', active);
+            if (active) {
+                busy.push([r.in + r.out, el]);
+            }
         });
+        /* each ripple is a picture of its own for the browser: with many busy devices only the busiest twelve have one */
+        busy.sort(function (a, b) { return b[0] - a[0]; });
+        busy.forEach(function (x, i) { x[1].classList.toggle('is-calm', i >= 12); });
         Object.keys(S.devices).forEach(function (mac) {
             var r = deviceRate(S.devices[mac]);
             total.in += r.in;
@@ -1020,6 +1027,7 @@
             '<div class="usn-stats" data-usn="stats"><div class="usn-stats-tiles" data-usn="stats-tiles"></div>' + inetHtml() + '</div>' +
             '<div class="usn-topo" data-usn="topo" tabindex="0" role="group" aria-label="' + esc(t('mapLabel', 'Network map: drag to move, scroll to zoom')) + '">' +
             '  <div class="usn-world" data-usn="world"><svg class="usn-wires" data-usn="wires" aria-hidden="true"></svg>' +
+            '    <canvas class="usn-flows" data-usn="flows" width="0" height="0" aria-hidden="true"></canvas>' +
             '    <div class="usn-nodes" data-usn="map"></div></div>' +
             '  <div class="usn-pop" data-usn="pop" role="dialog" hidden></div>' +
             '  <div class="usn-zoom" data-usn="zoom">' +
@@ -1216,6 +1224,7 @@
         });
         document.addEventListener('visibilitychange', function () {
             root.classList.toggle('usn-paused', document.hidden);
+            flowsChanged();
         });
         bindCanvas();
         bindPanel();
@@ -1514,35 +1523,155 @@
         }
     }
 
-    /* fwd: dots travel along the path (towards the devices) or back */
-    function drivePath(path, bps, fwd) {
+    /* ------------------------------------------------ the moving traffic
+     * One canvas between the cables and the devices draws every lane. Animating each lane as an
+     * SVG path of its own made the browser restyle and repaint the whole map for every picture
+     * (200 devices kept it busy all the time). Lanes of one direction and speed are one stroke;
+     * what is out of sight is left out; a computer that can't keep up gets every other picture.
+     * Without it (Effects, phones, no live traffic) the lanes are the still dashes of the SVG. */
+    var flow = { lanes: [], sets: [], phase: {}, dirty: true, raf: 0, every: 0, last: 0, ema: 16, half: false, until: 0, skip: false, look: null };
+
+    function flowCanvas() {
+        return root.querySelector('[data-usn="flows"]');
+    }
+
+    function flowing() {
+        return !!(S.live && !S.mobile && !document.hidden && window.Path2D && !reduceMotion() && S.view);
+    }
+
+    /* a lane's speed as one of eight steps, so that many lanes are one stroke */
+    function driveLane(path, bps) {
         var speed = S.live ? flowSpeed(bps) : 0;
         path.classList.toggle('is-on', speed > 0);
-        if (reduceMotion() || typeof path.animate !== 'function') {
-            if (path.__usnAnim) {               // switched off while it ran
-                path.__usnAnim.cancel();
-                path.__usnAnim = null;
+        path.__usnStep = speed > 0 ? Math.max(1, Math.round(speed * 2)) : 0;
+    }
+
+    /* the cables, their state or the view changed: gather again what has to move */
+    function flowsChanged() {
+        flow.dirty = true;
+        var on = flowing();
+        root.classList.toggle('usn-flowing', on);
+        if (on && !flow.raf) {
+            flow.last = 0;
+            flow.raf = requestAnimationFrame(flowFrame);
+        } else if (!on && flow.lanes.length) {
+            flow.lanes = [];
+            flow.sets = [];
+            var c = flowCanvas();
+            if (c) {
+                c.width = c.height = 0;
             }
+        }
+    }
+
+    function laneBox(d) {
+        var n = d.match(/-?[\d.]+/g) || [], b = [1e9, 1e9, -1e9, -1e9];
+        for (var i = 0; i + 1 < n.length; i += 2) {
+            b[0] = Math.min(b[0], +n[i]);
+            b[1] = Math.min(b[1], +n[i + 1]);
+            b[2] = Math.max(b[2], +n[i]);
+            b[3] = Math.max(b[3], +n[i + 1]);
+        }
+        return b;
+    }
+
+    function gatherFlows(c) {
+        var box = canvasEl(), v = S.view, r = Math.min(2, window.devicePixelRatio || 1);
+        var w = box.clientWidth, h = box.clientHeight;
+        var x0 = -v.x / v.k, y0 = -v.y / v.k, x1 = x0 + w / v.k, y1 = y0 + h / v.k;
+        var dim = root.classList.contains('usn-port-focus') ? 0.2 : root.classList.contains('usn-spot') ? 0.45 : 1;
+        var sets = {}, area = [1e9, 1e9, -1e9, -1e9];
+        flow.lanes = [];
+        root.querySelectorAll('.usn-link-flow.is-on').forEach(function (p) {
+            var g = p.parentNode, d = p.getAttribute('d');
+            if (!p.__usnStep || g.classList.contains('is-blocked')) {
+                return;
+            }
+            if (p.__usnD !== d) {
+                p.__usnD = d;
+                p.__usnBox = laneBox(d);
+                p.__usnPath = new Path2D(d);
+            }
+            var b = p.__usnBox;
+            if (b[2] < x0 || b[0] > x1 || b[3] < y0 || b[1] > y1) {
+                return;
+            }
+            area = [Math.min(area[0], b[0]), Math.min(area[1], b[1]), Math.max(area[2], b[2]), Math.max(area[3], b[3])];
+            var down = p.classList.contains('usn-link-dl'), alpha = dim === 1 || g.classList.contains('is-port-hl') ? 1 : dim;
+            var key = (down ? 'd' : 'u') + p.__usnStep + '/' + alpha;
+            var set = sets[key] = sets[key] || { down: down, step: p.__usnStep, alpha: alpha, path: new Path2D() };
+            set.path.addPath(p.__usnPath);
+            flow.lanes.push(key);
+        });
+        flow.sets = Object.keys(sets).map(function (k) { return sets[k]; });
+        /* the canvas is as big as the lanes in sight, not as the map: every pixel of it is work */
+        x0 = Math.max(x0, area[0] - 4);
+        y0 = Math.max(y0, area[1] - 4);
+        var W = Math.max(0, Math.ceil((Math.min(x1, area[2] + 4) - x0) * v.k * r)), H = Math.max(0, Math.ceil((Math.min(y1, area[3] + 4) - y0) * v.k * r));
+        if (c.width !== W || c.height !== H) {
+            c.width = W;
+            c.height = H;
+            c.style.width = W / r + 'px';
+            c.style.height = H / r + 'px';
+        }
+        /* only as many pictures as the fastest lane needs: two pixels a step look smooth, more often is wasted work */
+        var fast = flow.sets.reduce(function (a, s) { return Math.max(a, s.step); }, 1);
+        flow.every = Math.min(50, 2000 / (fast * DOT_GAP / 2 / 0.52 * v.k));
+        flow.scale = r * v.k;
+        flow.at = [-x0 * flow.scale, -y0 * flow.scale];
+        c.style.transform = 'translate(' + x0.toFixed(2) + 'px,' + y0.toFixed(2) + 'px) scale(' + (1 / v.k).toFixed(5) + ')';
+        if (!flow.look) {
+            var ink = function (cls, or) {
+                var e = root.querySelector(cls);
+                return e ? getComputedStyle(e).stroke : or;
+            };
+            flow.look = { dl: ink('.usn-link-dl', '#006fff'), ul: ink('.usn-link-ul', '#38cc65') };
+        }
+    }
+
+    function flowFrame(ts) {
+        flow.raf = 0;
+        var c = flowCanvas();
+        if (!c || !flowing()) {
+            flowsChanged();
             return;
         }
-        if (!path.__usnAnim) {
-            var off = fwd ? [0, -DOT_GAP] : [0, DOT_GAP];
-            path.__usnAnim = path.animate([{ strokeDashoffset: off[0] }, { strokeDashoffset: off[1] }],
-                { duration: 520, iterations: Infinity });
-            path.__usnAnim.pause();
+        var gap = flow.last ? Math.min(100, ts - flow.last) : 16;
+        flow.last = ts;
+        flow.ema += (gap - flow.ema) * 0.08;
+        if (!flow.half && flow.ema > 20) {
+            flow.half = true;
+            flow.until = ts + 8000;
+        } else if (flow.half && ts > flow.until && flow.ema < 18) {
+            flow.half = false;
         }
-        var a = path.__usnAnim;
-        if (speed > 0) {
-            if (typeof a.updatePlaybackRate === 'function') {
-                a.updatePlaybackRate(speed);
-            } else {
-                a.playbackRate = speed;
+        flow.due = (flow.due || 0) + gap;
+        flow.skip = flow.half && !flow.skip || flow.due < flow.every - 6;
+        if (!flow.skip || flow.dirty) {
+            if (flow.dirty) {
+                flow.dirty = false;
+                gatherFlows(c);
             }
-            if (a.playState !== 'running') {
-                a.play();
+            var x = c.getContext('2d');
+            x.setTransform(1, 0, 0, 1, 0, 0);
+            x.clearRect(0, 0, c.width, c.height);
+            x.setTransform(flow.scale, 0, 0, flow.scale, flow.at[0], flow.at[1]);
+            x.lineWidth = 2.4;
+            x.lineCap = 'round';
+            for (var i = 1; i <= 8; i++) {             // a step is half of the slowest speed: 29 px a second
+                flow.phase[i] = ((flow.phase[i] || 0) + flow.due / 520 * DOT_GAP * i / 2) % DOT_GAP;
             }
-        } else if (a.playState === 'running') {
-            a.pause();
+            flow.due = 0;
+            flow.sets.forEach(function (s) {
+                x.globalAlpha = s.alpha;
+                x.strokeStyle = s.down ? flow.look.dl : flow.look.ul;
+                x.setLineDash(s.down ? [14, 16] : [6, 24]);
+                x.lineDashOffset = s.down ? -flow.phase[s.step] : 9 + flow.phase[s.step];
+                x.stroke(s.path);
+            });
+        }
+        if (flow.lanes.length || flow.dirty) {
+            flow.raf = requestAnimationFrame(flowFrame);
         }
     }
 
@@ -1554,11 +1683,12 @@
                     key.indexOf('net:') === 0 ? (perNet[key.slice(4)] || { in: 0, out: 0 }) : total;
             var p = w.querySelectorAll('.usn-link-flow');
             if (p.length === 2) {
-                drivePath(p[0], r.in, true);
-                drivePath(p[1], r.out, false);
+                driveLane(p[0], r.in);
+                driveLane(p[1], r.out);
             }
             w.classList.toggle('is-busy', !!S.live && (r.in + r.out) > 8000 && !w.classList.contains('is-blocked'));
         });
+        flowsChanged();
     }
 
     /* a polyline shifted sideways by off px (left of the direction of travel) */
@@ -2585,7 +2715,7 @@
             }).join('') + '</div>' : '<p class="usn-pop-empty">' + esc(wan ? t('portWanHint', 'Your gateway (modem) is plugged in here.') :
                 p.up ? t('portUnknown', 'Something is plugged in. Pick this port for a device in its panel, or click its cable.') :
                     t('portEmpty', 'Nothing is plugged in here.')) + '</p>') +
-            '<p class="usn-pop-tip">' + esc(slowPort(p) ? t('portSlow', 'This link runs at %s only. Most often that is an old or damaged cable: try another one.').replace('%s', speedText(p.speed)) :
+            '<p class="usn-pop-tip">' + esc(slowPort(p) ? t('portSlow', 'This link runs at %s only. Most often that is an old or damaged cable: try another one. Some computers do this on purpose while they sleep.').replace('%s', speedText(p.speed)) :
                 t('portTip', 'Moved a cable? Click it on the map to pick its new port.')) + '</p>' +
             (window.UniSensePorts ? '<div class="usn-pop-acts"><button type="button" class="usn-pop-btn" data-usn-pop="history"><i class="fa fa-clock-rotate-left" aria-hidden="true"></i>' +
                 esc(t('portHistory', 'Port history')) + '</button></div>' : '');
@@ -2738,6 +2868,7 @@
         if (gw) {
             gw.classList.toggle('is-lit', wan);
         }
+        flowsChanged();
     }
 
     /* the devices between the firewall and this one (itself first), and the port they use */
@@ -3213,6 +3344,7 @@
             return;
         }
         var v = S.view;
+        flowsChanged();
         world.classList.toggle('is-gliding', !!animate && !reduceMotion());
         world.style.transform = 'translate(' + v.x.toFixed(1) + 'px,' + v.y.toFixed(1) + 'px) scale(' + v.k.toFixed(4) + ')';
         /* the dot grid moves and scales with the map */
@@ -3222,7 +3354,7 @@
         clearTimeout(S.viewSave);
         S.viewSave = setTimeout(function () {
             try {
-                window.localStorage.setItem('unisense.netmap.view2', JSON.stringify(S.view));
+                window.localStorage.setItem('unisense.netmap.view2', JSON.stringify(S.aside && S.aside.to === S.view ? S.aside.from : S.view));
             } catch (e) { /* ignore */ }
         }, 400);
     }
@@ -3416,6 +3548,7 @@
                 ul.setAttribute('d', poly(pts, -LANE));
             }
         });
+        flowsChanged();
         if (world && (L.w > parseFloat(world.style.width) || L.h > parseFloat(world.style.height))) {
             world.style.width = L.w + 'px';
             world.style.height = L.h + 'px';
@@ -3805,7 +3938,9 @@
         var edge = window.innerWidth - p.offsetWidth - 20, a = el.getBoundingClientRect(), c = canvasEl().getBoundingClientRect();
         var by = Math.min(a.right - edge, a.left - c.left - 12);       // never out on the left instead
         if (by > 0) {
-            S.view = { x: S.view.x - by, y: S.view.y, k: S.view.k };
+            var was = S.view;
+            S.view = { x: was.x - by, y: was.y, k: was.k };
+            S.aside = { from: S.aside && S.aside.to === was ? S.aside.from : was, to: S.view };
             applyView(true);
         }
     }
@@ -3818,6 +3953,11 @@
             p.classList.remove('is-open');
             p.setAttribute('aria-hidden', 'true');
         }
+        if (S.aside && S.aside.to === S.view) {         // the map was not moved since: back to where it was
+            S.view = S.aside.from;
+            applyView(true);
+        }
+        S.aside = null;
         renderMap();
         var el = mac && root.querySelector('.usn-tile[data-mac="' + mac + '"]');
         if (el) {
@@ -4834,6 +4974,13 @@
         });
     }
 
+    /* the colours of the lanes follow the theme's mode and accent */
+    if (window.MutationObserver) {
+        new MutationObserver(function () {
+            flow.look = null;
+            flow.dirty = true;
+        }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-us-theme', 'style', 'class'] });
+    }
     window.addEventListener('unisense:fx', function () {
         if (S.loaded) {
             updateRates();
@@ -4866,5 +5013,6 @@
     }
 
     /* exposed for tests */
-    window.UniSenseNetworkMap = { guessIcon: guessIcon, inSubnet: inSubnet, state: S, fresh: FRESH, sameName: sameName, privateMac: privateMac };
+    window.UniSenseNetworkMap = { guessIcon: guessIcon, inSubnet: inSubnet, state: S, fresh: FRESH, sameName: sameName, privateMac: privateMac,
+        lanes: function () { return flow.raf ? flow.lanes.length : 0; } };
 })();

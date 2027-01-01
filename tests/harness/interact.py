@@ -659,7 +659,7 @@ def main():
         # the mock's traffic is random and can be idle for a poll: wait for a busy one
         lanes = ripples = 0
         for _ in range(8):
-            lanes = pg.evaluate("[...document.querySelectorAll('.usn-link-flow.is-on')].filter(l => l.__usnAnim && l.__usnAnim.playState === 'running').length")
+            lanes = pg.evaluate("UniSenseNetworkMap.lanes()")
             ripples = pg.locator('.usn-tile.is-active .usn-ripple').count()
             if lanes >= 4 and ripples >= 1:
                 break
@@ -839,7 +839,7 @@ def main():
         pg.click('[data-usn-fold="dev:b4:fb:e4:12:34:56"]'); pg.wait_for_timeout(300)
         check(pg.locator('[data-mac="3c:5a:b4:77:88:99"]').count() == 1, 'and opens it again')
         pg.uncheck('[data-usn="live"]'); pg.wait_for_timeout(200)
-        lanes = pg.evaluate("[...document.querySelectorAll('.usn-link-flow')].filter(l => l.__usnAnim && l.__usnAnim.playState === 'running').length")
+        lanes = pg.evaluate("UniSenseNetworkMap.lanes()")
         check(lanes == 0 and pg.locator('.usn-link-flow.is-on').count() == 0, 'data flow stops with live traffic off')
         pg.check('[data-usn="live"]'); pg.wait_for_timeout(4500)
         check(pg.locator('#mainmenu a[href="/ui/unisense/networkmap"].active').count() == 1, 'menu entry is highlighted')
@@ -3023,6 +3023,8 @@ def main():
                 check(run() == 0 and q.evaluate("document.querySelectorAll('.usn-link-flow.is-on').length") > 0, f'Effects, Light: nothing moves without an end, traffic is still marked {run()}')
                 q.click('[data-us-fx-set=off]'); q.wait_for_timeout(200)
                 check(q.evaluate("getComputedStyle(document.querySelector('.usn-port-glow')).transitionDuration") == '0s', 'Off: no transitions either')
+                spin = q.evaluate("(() => { const d = document.createElement('div'); d.innerHTML = '<i class=\"fa fa-spinner fa-pulse\"></i><span class=\"usn-ripple\" style=\"animation: usn-ripple 1s infinite\"></span>'; document.querySelector('.usn').append(d); const o = [...d.children].map(e => getComputedStyle(e).animationIterationCount + ' ' + getComputedStyle(e).animationDuration); d.remove(); return o; })()")
+                check(spin[0].startswith('infinite') and not spin[0].endswith(' 0s') and spin[1] == '1 0s', f'what says "working on it" still turns {spin}')
                 n = []; q.on('request', lambda r: n.append(r.url) if 'networkmap/rates' in r.url else None)
                 q.click('[data-us-pace]'); q.wait_for_timeout(13000)
                 check(len(n) <= 2, f'Fewer live updates: speeds every 12 seconds instead of 4 ({len(n)} in 13 s)')
@@ -3088,7 +3090,7 @@ def main():
             if not phone and mode == 'dark':
                 q.hover('.usn-tile[data-mac="3c:5a:b4:77:88:99"]'); q.wait_for_timeout(300)
                 check(lit(w='is-port-hint') == [[], ['dev:' + m for m in way], ['igc1']] and not q.evaluate("document.querySelector('.usn').classList.contains('usn-spot')"), f"pointing at a device lights its way: its Wi-Fi, its access point's cable and the port {lit(w='is-port-hint')}")
-            STORIES.clear()
+            STORIES.clear(); view = q.evaluate('JSON.stringify(UniSenseNetworkMap.state.view)')
             q.click('.usn-tile[data-mac="3c:5a:b4:77:88:99"]'); q.wait_for_selector('.usn-story li', timeout=8000); q.wait_for_timeout(500)
             if not phone:
                 check(lit()[:2] == [way, ['dev:' + m for m in way]] and lit()[2][:1] == ['igc1'], f'{mode}: open, its whole way glows {lit()}')
@@ -3100,9 +3102,31 @@ def main():
                 q.wait_for_timeout(4500)
                 check(lit()[0] == way and STORIES == [way[0]], f'it stays lit, and its day is asked for once {STORIES}')
                 q.click('[data-usn-act=close]'); q.mouse.move(5, 5); q.wait_for_timeout(400)
-                check(lit() == [[], [], []], f'closed: everything as before {lit()}')
+                check(lit() == [[], [], []] and q.evaluate('JSON.stringify(UniSenseNetworkMap.state.view)') == view, f'closed: everything as before, the map too {lit()}')
             check(not errs, f'{mode} {size[0]}: no script errors {errs}')
             ctx.close()
+
+        # ---- many devices (1.66): one canvas for the traffic, and only the busiest ripple
+        import server as _many
+        _many.big_box(True); keep = _many.MOCKS['/api/diagnostics/interface/get_arp']; addr = lambda i: '02:00:00:00:%02x:%02x' % (i // 256, i % 256)
+        _many.MOCKS['/api/diagnostics/interface/get_arp'] = [{'mac': addr(i), 'ip': '10.10.1.%d' % (20 + i), 'intf': 'bridge0', 'intf_description': 'LAN', 'permanent': False, 'expired': False, 'manufacturer': 'Maker', 'hostname': f'device-{i}'} for i in range(60)]
+        ctx = b.new_context(viewport={'width': 1700, 'height': 1250}, color_scheme='dark'); q = ctx.new_page(); errs = []
+        q.on('pageerror', lambda e: errs.append(str(e)))
+        q.route('**/api/unisense/networkmap/rates', lambda r, _q=None: r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': True, 'ts': 1, 'interval': 4, 'rates': {}, 'macs': {addr(i): [1e5 * (i + 1), 9e4] for i in range(60)}})))
+        q.goto(f'{base}/networkmap.html'); q.wait_for_function("window.UniSenseNetworkMap && UniSenseNetworkMap.lanes() > 10", timeout=20000); q.wait_for_timeout(600)
+        ink = "(() => { const c = document.querySelector('.usn-flows'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0, h = 0; for (let i = 3; i < d.length; i += 4) { if (d[i]) { n++; h = (h * 31 + i) | 0; } } return [n, h]; })()"
+        a = q.evaluate(ink); q.wait_for_timeout(250); z = q.evaluate(ink)
+        check(a[0] > 2000 and a[1] != z[1], f'the traffic is drawn, and it moves {a} {z}')
+        check(q.locator('.usn-tile.is-active').count() == 60 and q.evaluate("document.getAnimations().filter(a => a.animationName === 'usn-ripple').length") == 12, 'sixty busy devices, twelve ripples')
+        where = "(() => { const c = document.querySelector('.usn-flows').getBoundingClientRect(), w = document.querySelector('.usn-link-base').ownerSVGElement.getBoundingClientRect(), t = document.querySelector('.usn-topo').getBoundingClientRect(); return [c.left >= t.left - 8 && c.right <= t.right + 8 && c.top >= t.top - 8 && c.bottom <= t.bottom + 8, Math.round(c.width), Math.round(c.height)]; })()"
+        check(q.evaluate(where)[0], f'no larger than what is in sight {q.evaluate(where)}')
+        full = q.evaluate("UniSenseNetworkMap.lanes()")
+        for _ in range(4): q.click('[data-usn-zoom=in]')
+        q.wait_for_timeout(600); n = q.evaluate('UniSenseNetworkMap.lanes()')
+        check(0 < n < full and q.evaluate(where)[0], f'zoomed in: lanes out of sight are left out ({n} of {full}) {q.evaluate(where)}')
+        q.uncheck('[data-usn=live]'); q.wait_for_timeout(300); check(q.evaluate('UniSenseNetworkMap.lanes()') == 0 and not q.is_visible('.usn-flows'), 'live traffic off: nothing is drawn any more')
+        check(not errs, f'no script errors {errs}'); ctx.close()
+        _many.MOCKS['/api/diagnostics/interface/get_arp'] = keep; _many.big_box(False)
 
         # ---- firewall updates from the dashboard (1.61): OPNsense's updater, followed by UniSense's window
         from server import Firmware as FW

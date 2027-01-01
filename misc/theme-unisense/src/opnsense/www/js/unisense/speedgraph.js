@@ -201,7 +201,6 @@
         this.c = canvas;
         this.o = opts || {};
         this.window = this.o.window || 90000;
-        this.lag = this.o.lag || 1300;            // a new point slides in from the right edge
         this.pts = [];
         this.max = this.o.max || 1e6;
         this.target = this.o.max || 1e6;
@@ -217,8 +216,13 @@
             self.loop(true);
         };
         this._vis = function () {
+            /* a new point slides in from the right edge: one reading and a bit behind the time */
+            var fx = window.UniSense && window.UniSense.fx;
+            self.lag = self.o.lag || (fx ? fx.every(1000) : 1000) + 300;
             self.loop();
         };
+        this.lag = 1300;
+        this._vis();
         document.addEventListener('visibilitychange', this._vis);
         window.addEventListener('unisense:fx', this._vis);
         if (window.IntersectionObserver) {

@@ -84,11 +84,12 @@ html.us-switching *::after {
 
 // Appearance > Effects. Light: whatever moves without an end runs once and rests; short
 // transitions stay. Off: nothing moves. What only says "working on it" goes on in both.
+$us-working: ".fa-spin, .fa-pulse, .is-vague i, .is-busy-update .fa, .is-busy span, .us-busy";
 html[data-us-fx] {
-  *:not(.fa-spin), *::before, *::after { animation-iteration-count: 1 !important; }
+  *:not(:is(#{$us-working})), *:not(:is(#{$us-working}))::before, *:not(:is(#{$us-working}))::after { animation-iteration-count: 1 !important; }
 }
 html[data-us-fx="off"] {
-  *:not(.fa-spin), *::before, *::after {
+  *:not(:is(#{$us-working})), *:not(:is(#{$us-working}))::before, *:not(:is(#{$us-working}))::after {
     transition-duration: 0s !important;
     transition-delay: 0s !important;
     animation-duration: 0s !important;

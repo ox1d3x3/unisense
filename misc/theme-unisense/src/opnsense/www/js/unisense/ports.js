@@ -127,7 +127,7 @@
                 out.push(['is-warn', p.name, p.label + ' gets damaged packets', x.errs.toLocaleString() + ' ' + over + '. The cable or its plug is the usual cause.']);
             }
             if (x.up && mbit(x.speed) && mbit(x.speed) <= 100) {
-                out.push(['is-warn', p.name, p.label + ' runs at ' + speed(x.speed) + ' only', 'Most often that is an old or damaged cable: try another one.']);
+                out.push(['is-warn', p.name, p.label + ' runs at ' + speed(x.speed) + ' only', 'Most often that is an old or damaged cable: try another one. Some computers do this on purpose while they sleep.']);
             }
         });
         return out.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
