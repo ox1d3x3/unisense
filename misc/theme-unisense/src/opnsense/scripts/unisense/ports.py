@@ -2,7 +2,7 @@
 """
     UniSense Network Map: the firewall's own network ports (configd: "unisense networkmap ports")
 
-    ports.py                JSON: {"ports": [...], "macs": {mac: port}}
+    ports.py                JSON: {"ports": [...], "macs": {mac: port}, "uplinks": [interface], "behind": {address: [network]}}
     ports.py history [days] JSON: what each port did: link, speed, data and errors (1 to 7 days)
     ports.py keep on|off    keep that history, or stop and delete it
 
@@ -23,6 +23,7 @@
 """
 import fcntl
 import glob
+import ipaddress
 import json
 import os
 import re
@@ -38,6 +39,9 @@ STORE = os.path.join(os.environ.get('UNISENSE_DB', '/var/db/unisense'), 'ports.j
 LOG_DIR = os.environ.get('UNISENSE_SYSTEM_LOG_DIR', '/var/log/system')
 IFCONFIG = os.environ.get('UNISENSE_IFCONFIG', '/sbin/ifconfig')
 NETSTAT = os.environ.get('UNISENSE_NETSTAT', '/usr/bin/netstat')
+ROUTE = os.environ.get('UNISENSE_ROUTE', '/sbin/route')
+WAN_TYPES = ('dhcp', 'pppoe', 'pptp', 'l2tp', 'ppp')
+CGNAT = ipaddress.ip_network('100.64.0.0/10')       # a provider's, not yours
 DAY, STEP, HOUR = 86400, 600, 3600
 KEEP = 7 * DAY
 EVENTS_MAX = 2000               # a port that flaps all the time must not fill the disk
@@ -90,14 +94,15 @@ def parse_ifconfig(text):
     return ifs
 
 
-def ppp_ports(path=CONFIG):
+def ppp_ports(path=CONFIG, root=None):
     """PPPoE/PPTP/L2TP interface -> the ports it dials over (from the configuration)"""
     out = {}
-    try:
-        tree = ET.parse(path)
-    except (OSError, ET.ParseError):
-        return out
-    for ppp in tree.getroot().iter('ppp'):
+    if root is None:
+        try:
+            root = ET.parse(path).getroot()
+        except (OSError, ET.ParseError):
+            return out
+    for ppp in root.iter('ppp'):
         dev = (ppp.findtext('if') or '').strip()
         ports = [p for p in (ppp.findtext('ports') or '').split(',') if p.strip()]
         if dev and ports:
@@ -166,6 +171,133 @@ def build(ifs, ppps, addr_tables):
         ports.append({'name': p, 'mac': i['ether'], 'up': i['status'] == 'active',
                       'speed': speed_of(i), 'carries': carries[p]})
     return {'ports': ports, 'macs': macs}
+
+
+# ---------------------------------------------------------------- which side is the Internet
+def config():
+    try:
+        return ET.parse(CONFIG).getroot()
+    except (OSError, ET.ParseError):
+        return None
+
+
+def val(node, tag):
+    return (node.findtext(tag) or '').strip()
+
+
+def private(addr):
+    """an address or a network of a home or a company, not of the Internet or a provider"""
+    try:
+        ip = ipaddress.ip_network(addr, strict=False)
+    except ValueError:
+        return False
+    return ip.is_private and not ip.overlaps(CGNAT) if ip.version == 4 else ip.is_private or ip.is_link_local
+
+
+def gateways(root):
+    """the gateways of the configuration: [{name, if, addr, main (ticked as "Upstream Gateway")}]"""
+    out = []
+    for g in root.findall('OPNsense/Gateways/gateway_item') + root.findall('gateways/gateway_item'):
+        if val(g, 'disabled') not in ('', '0') or not val(g, 'interface'):
+            continue
+        out.append({'name': val(g, 'name'), 'if': val(g, 'interface'), 'addr': val(g, 'gateway'), 'main': val(g, 'defaultgw') not in ('', '0')})
+    return out
+
+
+def static_routes(root):
+    """{gateway name: [networks that are reached through it]}"""
+    out = {}
+    for r in root.findall('staticroutes/route'):
+        if val(r, 'enabled') == '0' or val(r, 'disabled') not in ('', '0') or not val(r, 'gateway'):
+            continue
+        out.setdefault(val(r, 'gateway'), []).extend(x.strip() for x in val(r, 'network').split(',') if x.strip())
+    return out
+
+
+def policy_gateways(root):
+    """the gateways firewall rules send traffic for the Internet to. A rule whose destination is a network
+    of yours only points at a router inside"""
+    alias = {}
+    for a in root.findall('OPNsense/Firewall/Alias/aliases/alias'):
+        alias[val(a, 'name')] = [x for x in val(a, 'content').split() if x]
+    ifs = root.find('interfaces')
+    nets = {el.tag for el in (ifs if ifs is not None else [])} | {'(self)'}
+
+    def home(d):
+        if d in nets or d[-2:] == 'ip' and d[:-2] in nets:
+            return True
+        return private(d) or bool(alias.get(d)) and all(private(x) for x in alias[d])
+
+    out = set()
+    for r in root.findall('filter/rule') + root.findall('OPNsense/Firewall/Filter/rules/rule'):
+        gw = val(r, 'gateway')
+        if not gw or val(r, 'disabled') not in ('', '0') or val(r, 'enabled') == '0':
+            continue
+        d = r.find('destination')
+        to = (val(d, 'network') or val(d, 'address') if d is not None else val(r, 'destination_net')) or 'any'
+        other = d.find('not') is not None if d is not None else val(r, 'destination_not') == '1'
+        if other or not all(home(x.strip()) for x in to.split(',')):
+            out.add(gw)
+    return out
+
+
+def default_devices():
+    """the devices the default route uses now (IPv4, IPv6)"""
+    out = set()
+    for family in ('-inet', '-inet6'):
+        m = re.search(r'^\s*interface:\s*(\S+)', run([ROUTE, '-n', 'get', family, 'default']), re.M)
+        if m:
+            out.add(m.group(1))
+    return out
+
+
+def uplinks(root, now=()):
+    """The interfaces on the Internet's side, by their key (wan, opt3...).
+
+    A gateway alone doesn't say so: a router inside the house that has networks of its own behind it is a
+    gateway too, on a network of yours. An interface is on the Internet's side when it is WAN, gets its
+    address from a provider, or has the default route now; or when one of its gateways could be used for
+    the Internet: ticked as "Upstream Gateway", in a gateway group, used by a firewall rule for the Internet,
+    chosen at the interface, with a public address, or with a static route to a public network. A gateway of
+    none of these, or one that only routes to private networks use, is a router inside. now: the devices of the default route (default_devices())"""
+    ifs = root.find('interfaces') if root is not None else None
+    if ifs is None:
+        return set()
+    found, routed = gateways(root), static_routes(root)
+    grouped = {w for g in root.findall('gateways/gateway_group') for e in g if e.tag.startswith('item') for w in re.split(r'[|,\s]+', e.text or '') if w}
+    ruled = policy_gateways(root)
+    sure, maybe = set(), set()
+    for el in ifs:
+        dev, name = val(el, 'if'), el.tag
+        if not dev or name == 'lo0':
+            continue
+        if name.startswith('wan') or dev in now or val(el, 'ipaddr') in WAN_TYPES or val(el, 'ipaddrv6') in ('dhcp6', 'slaac', '6rd', '6to4'):
+            sure.add(name)
+            continue
+        mine = [g for g in found if g['if'] == name]
+        own = {val(el, 'gateway'), val(el, 'gatewayv6')} - {'', 'none'}       # set at the interface itself
+        if not mine and not own:
+            continue
+        for g in mine or [{'name': n, 'addr': '', 'main': False} for n in own]:
+            if g['main'] or g['name'] in grouped or not all(private(n) for n in routed.get(g['name'], [])) or g['addr'] and g['addr'] != 'dynamic' and not private(g['addr']):
+                sure.add(name)
+            elif g['name'] not in routed and (g['name'] in ruled or g['name'] in own):
+                sure.add(name)
+            else:
+                maybe.add(name)
+    # the only way out there is: then that gateway leads to the Internet, whatever it looks like
+    alive = {el.tag for el in ifs if val(el, 'if') and val(el, 'enable') not in ('', '0')}
+    return sure if sure & alive or sure and not alive else sure | {n for n in maybe if not any(g['name'] in routed for g in found if g['if'] == n)}
+
+
+def routers_inside(root, out):
+    """{address of a router on a network of yours: [the networks behind it]}; out: uplinks()"""
+    routed = static_routes(root) if root is not None else {}
+    res = {}
+    for g in gateways(root) if root is not None else []:
+        if g['if'] not in out and g['addr'] and g['addr'] != 'dynamic':
+            res.setdefault(g['addr'], []).extend(n for n in routed.get(g['name'], []) if n not in res.get(g['addr'], []))
+    return res
 
 
 # ---------------------------------------------------------------- history
@@ -391,7 +523,12 @@ def keep(on):
 def main():
     ifs = parse_ifconfig(run(['/sbin/ifconfig', '-a']))
     tables = {n: run(['/sbin/ifconfig', n, 'addr']) for n in ifs if n.startswith('bridge')}
-    json.dump(build(ifs, ppp_ports(), tables), sys.stdout)
+    root = config()
+    out = build(ifs, ppp_ports(root=root) if root is not None else {}, tables)
+    if root is not None:
+        out['uplinks'] = sorted(uplinks(root, default_devices()))
+        out['behind'] = routers_inside(root, set(out['uplinks']))
+    json.dump(out, sys.stdout)
 
 
 if __name__ == '__main__':

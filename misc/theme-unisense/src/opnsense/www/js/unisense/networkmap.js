@@ -305,6 +305,8 @@
         mobile: false,      // the phone view (a vertical tree)
         group: true,        // devices of several networks in groups (false: one list)
         ports: [],          // the firewall's physical ports, in order: ETH0, ETH1...
+        uplinks: null,      // the interfaces on the Internet's side, as the firewall knows them
+        behind: {},         // address of a router of yours -> the networks behind it
         portMacs: {},       // mac -> port, learned by the bridges
         pop: null,          // the open popover: {kind: 'cable'|'port', key}
         stories: {},        // mac -> its last 24 hours, {at, d}: asked for when its panel opens
@@ -357,11 +359,41 @@
         } catch (e) { /* ignore */ }
     }
 
+    /* on the Internet's side? The firewall's own answer (ports.py, uplinks), which knows a router inside
+       the house from a provider's. Without it: WAN, a provider's address, or the default route */
     function isUplink(ifc) {
+        if (S.uplinks) {
+            return S.uplinks.indexOf(ifc.identifier) !== -1;
+        }
         var lt = String(ifc.link_type || '').toLowerCase();
-        return (Array.isArray(ifc.gateways) && ifc.gateways.length > 0) ||
-            ['dhcp', 'pppoe', 'pptp', 'l2tp', 'ppp'].indexOf(lt) !== -1 ||
-            ifc.identifier === 'wan';
+        return ['dhcp', 'pppoe', 'pptp', 'l2tp', 'ppp'].indexOf(lt) !== -1 || ifc.identifier === 'wan' ||
+            (Array.isArray(ifc.routes) ? ifc.routes.indexOf('default') !== -1 : ifc.gateways.length > 0);
+    }
+
+    function labelFrom(r) {
+        return { uuid: r.uuid, name: String(r.name || ''), icon: String(r.icon || ''), parent: normMac(r.parent) || '',
+            link: String(r.link || ''), port: String(r.port || ''), color: String(r.color || ''), made: String(r.made || '') };
+    }
+
+    /* switches the firewall can't see, added by hand: labels with the network they are in */
+    function placeMade() {
+        Object.keys(S.devices).forEach(function (m) {
+            if (S.devices[m].made && !(S.labels[m] && S.labels[m].made)) {
+                delete S.devices[m];
+            }
+        });
+        Object.keys(S.labels).forEach(function (m) {
+            var net = S.labels[m].made;
+            if (net && (!S.devices[m] || S.devices[m].made)) {
+                S.devices[m] = { mac: m, ips: [], hostname: '', vendor: '', ifname: '', ifid: net, online: true, lease: false, made: true };
+            }
+        });
+    }
+
+    /* the networks behind a router of yours, or null when it is none */
+    function netsBehind(d) {
+        var hit = d.ips.filter(function (ip) { return S.behind[ip]; })[0];
+        return hit ? S.behind[hit] : null;
     }
 
     /* optional DHCP services: only ask the ones present in this GUI's menu */
@@ -422,6 +454,13 @@
                 S.failed = false;
             }
 
+            if (res[9] && Array.isArray(res[9].uplinks)) {
+                S.uplinks = res[9].uplinks.map(String);
+                S.behind = {};
+                Object.keys(res[9].behind || {}).forEach(function (ip) {
+                    S.behind[ip] = Array.isArray(res[9].behind[ip]) ? res[9].behind[ip].map(String) : [];
+                });
+            }
             /* interfaces */
             var ifaces = [];
             var byDevice = {};
@@ -439,6 +478,7 @@
                     mac: normMac(r.macaddr),
                     link_type: r.link_type,
                     gateways: Array.isArray(r.gateways) ? r.gateways : [],
+                    routes: r.routes,
                     identifier: String(r.identifier),
                     vlan: r.vlan_tag || null
                 };
@@ -578,12 +618,12 @@
                 rows(res[6]).forEach(function (r) {
                     var mac = normMac(r && r.mac);
                     if (mac) {
-                        labels[mac] = { uuid: r.uuid, name: String(r.name || ''), icon: String(r.icon || ''), parent: normMac(r.parent) || '',
-                            link: String(r.link || ''), port: String(r.port || ''), color: String(r.color || '') };
+                        labels[mac] = labelFrom(r);
                     }
                 });
                 S.labels = labels;
             }
+            placeMade();
 
             if (res[7] && typeof res[7] === 'object') {
                 S.system = res[7];
@@ -714,15 +754,21 @@
         return w;
     }
 
-    /* what the access points say a device connects through, or '' */
-    function autoParent(mac) {
+    /* its Wi-Fi; for an access point linked over Wi-Fi its radio's, which is the other's device */
+    function wifiLink(mac) {
         var w = wifiOf(mac);
-        if (!w && S.apOf[mac]) {            // an access point linked over Wi-Fi: its radio is the other's device
+        if (!w && S.apOf[mac]) {
             (S.apOf[mac].macs || []).some(function (m) {
                 w = S.wifi[m] && S.wifi[m].now && S.wifi[m].ap !== S.apOf[mac].id ? S.wifi[m] : null;
                 return !!w;
             });
         }
+        return w;
+    }
+
+    /* what the access points say a device connects through, or '' */
+    function autoParent(mac) {
+        var w = wifiLink(mac);
         var c = w ? null : (S.cable || {})[mac];          // plugged in behind it: it knows from its switch
         var node = w ? S.apNode[w.ap] : c ? S.apNode[c.ap] : '';
         return node && node !== mac ? node : '';
@@ -928,7 +974,7 @@
     /* ------------------------------------------------------------- render */
     function label(d) {
         var l = S.labels[d.mac];
-        return (l && l.name) || (S.apOf[d.mac] ? S.apOf[d.mac].name : '') || d.hostname || d.vendor || d.ips[0] || d.mac;
+        return (l && l.name) || (S.apOf[d.mac] ? S.apOf[d.mac].name : '') || d.hostname || d.vendor || d.ips[0] || (d.made ? t('switch', 'Switch') : d.mac);
     }
 
     function iconKey(d) {
@@ -936,7 +982,7 @@
         if (l && l.icon && l.icon !== 'auto' && ICONS[l.icon]) {
             return l.icon;
         }
-        return S.apOf[d.mac] ? 'ap' : guessIcon(d);
+        return S.apOf[d.mac] ? 'ap' : d.made ? 'switch' : netsBehind(d) ? 'router' : guessIcon(d);
     }
 
     function matches(d) {
@@ -953,7 +999,7 @@
         if (!S.query) {
             return true;
         }
-        var hay = [label(d), d.hostname, d.vendor, d.mac, d.ips.join(' '), d.ifname].join(' ').toLowerCase();
+        var hay = [label(d), d.hostname, d.vendor, d.mac, d.ips.join(' '), d.ifname, (netsBehind(d) || []).join(' ')].join(' ').toLowerCase();
         return S.query.split(/\s+/).every(function (w) { return hay.indexOf(w) !== -1; });
     }
 
@@ -1300,7 +1346,7 @@
         if (!box) {
             return;
         }
-        var macs = Object.keys(S.devices);
+        var macs = Object.keys(S.devices).filter(function (m) { return !S.devices[m].made; });
         var online = macs.filter(function (m) { return S.devices[m].online; }).length;
         var lans = S.interfaces.filter(function (i) { return !i.uplink; });
         var gwOk = S.gateways.filter(function (g) {
@@ -1716,7 +1762,7 @@
     }
 
     function lockButton(d, blocked) {
-        if (!S.canBlock) {
+        if (!S.canBlock || d.made) {
             return '';
         }
         var mine = d.mac === S.self;
@@ -1755,7 +1801,9 @@
             var ifc = netOf(d);
             netName = ifc ? ifc.name : t('upstream', 'Other');
         }
-        var meta = [netName, d.ips[0] || '', d.vendor || ''].filter(Boolean).map(esc).join(' · ');
+        var nets = netsBehind(d);
+        var meta = [netName, d.ips[0] || '', d.made ? t('madeBy', 'Added by you') : nets && nets.length ? t('routerFor', 'Router for') + ' ' + (nets.length > 1 ? nets.length + ' ' + t('networks', 'networks').toLowerCase() : nets[0]) :
+            d.vendor || ''].filter(Boolean).map(esc).join(' · ');
         var w = AP && wifiOf(d.mac);
         if (w && w.now) {
             meta = (w.signal ? AP.bars(w.signal, sigText(w)) : '') + [esc(AP.band(w.band)), meta].filter(Boolean).join(' · ');
@@ -1770,10 +1818,10 @@
             ' title="' + esc(label(d)) + '">' +
             '<span class="usn-tile-icon"><i class="fa ' + ICONS[k] + '" aria-hidden="true"></i></span>' +
             '<span class="usn-tile-text"><span class="usn-tile-name"><span class="usn-tile-label">' + esc(label(d)) + '</span>' +
-            '<span class="usn-live-ind' + (d.online ? ' is-on' : '') + '" role="img" aria-label="' +
+            (d.made ? '' : '<span class="usn-live-ind' + (d.online ? ' is-on' : '') + '" role="img" aria-label="' +
             esc(d.online ? t('online', 'Online') : t('offline', 'Offline')) + '">' +
             (d.online && !blocked ? '<span class="usn-ripple" aria-hidden="true"></span>' : '') +
-            '<span class="usn-dot' + (d.online && !blocked ? ' is-on' : '') + '"></span></span>' +
+            '<span class="usn-dot' + (d.online && !blocked ? ' is-on' : '') + '"></span></span>') +
             (blocked ? '<span class="usn-blocked-tag"><i class="fa fa-lock" aria-hidden="true"></i>' + esc(t('blocked', 'Blocked')) + '</span>' : '') +
             (missing ? '<span class="usn-blocked-tag"><i class="fa fa-binoculars" aria-hidden="true"></i>' + esc(t('offline', 'Offline')) + '</span>' :
                 kept ? '<i class="fa fa-binoculars usn-twin-mark" role="img" aria-label="' + esc(t('watchOn', 'You keep watch on it')) + '" title="' + esc(t('watchOn', 'You keep watch on it')) + '"></i>' : '') +
@@ -1781,7 +1829,7 @@
             '</span>' +
             '<span class="usn-tile-meta">' + (blocked ? esc(d.ips[0] || d.mac) : (meta || esc(d.mac))) + '</span></span>' +
             '<span class="usn-tile-rate"></span>' + lockButton(d, blocked) + (fold || '') +
-            (S.usage ? '<span class="usn-tile-use">' + useHtml(d.mac) + '</span>' : '') +
+            (S.usage && !d.made ? '<span class="usn-tile-use">' + useHtml(d.mac) + '</span>' : '') +
             '</div>';
     }
 
@@ -1869,7 +1917,7 @@
         if (mac && autoParent(mac) && (!up || autoParent(mac) === up)) {
             return 'wifi';
         }
-        if (!up && mac && isOwnCable(mac)) {
+        if (!up && mac && (isOwnCable(mac) || S.devices[mac] && S.devices[mac].made)) {
             return 'cable';
         }
         return autoLink(up);
@@ -2048,7 +2096,7 @@
         var groups = S.interfaces.filter(function (i) {
             return !i.uplink && (S.filter === 'all' || S.filter === 'blocked' || i.id === S.filter);
         }).map(function (n) {
-            var all = Object.keys(S.devices).filter(function (m) { return S.devices[m].ifid === n.id; });
+            var all = Object.keys(S.devices).filter(function (m) { return S.devices[m].ifid === n.id && !S.devices[m].made; });
             return { id: 'net:' + n.id, net: n, online: all.filter(function (m) { return S.devices[m].online; }).length,
                 total: all.length, kids: trees.filter(function (k) { return k.d.ifid === n.id; }) };
         }).filter(function (g) { return g.kids.length; });
@@ -3918,7 +3966,9 @@
         }
         renderPanel(true);
         renderMap();
-        loadStory(mac);
+        if (!(S.devices[mac] && S.devices[mac].made)) {
+            loadStory(mac);
+        }
         clearOfPanel(mac);
         var p = panelEl();
         if (p) {
@@ -4015,12 +4065,18 @@
         var net = S.interfaces.filter(function (i) { return i.id === d.ifid; })[0];
         var up = parentOf(mac);
         var lt = linkType(mac, up && S.devices[up] ? up : '');
+        var nets = netsBehind(d);
+        var through = [t('throughThis', 'Through this'), (S.kids[mac] || []).length ? String(countUnder(mac)) + ' ' + esc(t('devices', 'devices').toLowerCase()) : '&mdash;'];
+        var netRow = [t('network', 'Network'), (esc(net ? net.name : d.ifname) || '&mdash;') + (net && net.vlan ? ' <small>VLAN ' + esc(net.vlan) + '</small>' : '')];
+        if (d.made) {
+            return wayHtml(d) + infoRows([netRow, through]) + forgetCard(d);
+        }
         return '<div class="usn-p-chips"><span class="usn-chip usn-chip-' + (d.online ? 'ok' : 'neutral') + '">' +
             esc(d.online ? t('online', 'Online') : t('offline', 'Offline')) + '</span>' +
             (S.blocked[mac] ? '<span class="usn-chip usn-chip-crit"><i class="fa fa-lock"></i> ' + esc(t('blocked', 'Blocked')) + '</span>' : '') +
             '<span class="usn-chip usn-chip-neutral usn-chip-link is-' + lt + '">' + esc(t('link_' + lt, LINK_NAMES[lt])) + '</span></div>' +
-            '<div class="usn-p-rate" data-usn-panel-rate></div><div data-usn="story">' + storyHtml(mac) + '</div>' + apCard(mac) +
-            infoRows(wifiRows(mac).concat([
+            '<div class="usn-p-rate" data-usn-panel-rate></div><div data-usn="story">' + storyHtml(mac) + '</div>' + apCard(mac) + wayHtml(d) +
+            infoRows(wifiRows(mac).concat(nets && nets.length ? [[t('behindIt', 'Networks behind it'), nets.map(esc).join('<br>')]] : [], [
                 [t('ip', 'IP address'), d.ips.length ? d.ips.map(esc).join('<br>') : '&mdash;'],
                 [t('mac', 'MAC address'), '<code>' + esc(mac) + '</code>'],
                 [t('vendor', 'Vendor'), esc(d.vendor) || '&mdash;'],
@@ -4031,11 +4087,7 @@
                     ((S.usage[mac] || {}).first ? ' <small>' + esc(t('since', 'since') + ' ' + new Date(S.usage[mac].first * 1000).toLocaleDateString()) + '</small>' : '') : '&mdash;'],
                 [t('dns24', 'DNS lookups, 24 h'), dnsHtml(d)],
                 [t('hostname', 'Hostname'), esc(d.hostname) || '&mdash;'],
-                [t('network', 'Network'), esc(net ? net.name : d.ifname) || '&mdash;'],
-                [t('via', 'Connected via'), up && S.devices[up] ? '<a href="#" data-usn-goto="' + esc(up) + '">' + esc(label(S.devices[up])) + '</a>' :
-                    esc(t('viaNetwork', 'Directly to') + ' ' + (net ? net.name : t('network', 'the network')))],
-                [t('port', 'Firewall port'), portText(mac)],
-                [t('throughThis', 'Through this'), (S.kids[mac] || []).length ? String(countUnder(mac)) + ' ' + esc(t('devices', 'devices').toLowerCase()) : '&mdash;']
+                netRow, through
             ])) + twinsRow(d) + watchCard(d) + forgetCard(d);
     }
 
@@ -4214,14 +4266,14 @@
 
     /* "Forget this device": for an offline device the user knows is gone (a visitor's phone) */
     function forgetCard(d) {
-        if (d.online) {
+        if (d.online && !d.made) {
             return '';
         }
         var mac = d.mac;
         var l = S.labels[mac];
         var named = !!(l && (l.name || (l.icon && l.icon !== 'auto')));
         var html = '<section class="usn-p-card usn-forget" data-usn="forget"><h4><i class="fa fa-eraser"></i> ' +
-            esc(t('forgetTitle', 'Forget this device')) + '</h4>';
+            esc(d.made ? t('madeRemove', 'Remove this switch') : t('forgetTitle', 'Forget this device')) + '</h4>';
         if (S.blocked[mac]) {
             return html + '<p class="usn-hint">' + esc(t('forgetBlocked', 'It is blocked, so it stays on the map. Allow it first if it is gone for good.')) + '</p></section>';
         }
@@ -4230,8 +4282,8 @@
         }
         if (S.forgetAsk === mac) {
             return html + '<p>' + esc(t('forgetAsk', 'Remove') + ' ' + label(d) + ' ' + t('forgetAsk2', 'from the map?') + ' ' +
-                (named ? t('forgetNamed', 'Its name and icon go too.') + ' ' : '') +
-                t('forgetBack', 'If it ever connects again, it comes back as a new device.')) + '</p>' +
+                (d.made ? t('madeRemoveText', 'What connects through it then connects where the switch did.') : (named ? t('forgetNamed', 'Its name and icon go too.') + ' ' : '') +
+                t('forgetBack', 'If it ever connects again, it comes back as a new device.'))) + '</p>' +
                 '<div class="usn-p-actions"><button type="button" class="btn btn-default" data-usn-act="forget-no">' + esc(t('cancel', 'Cancel')) + '</button>' +
                 '<button type="button" class="btn btn-danger" data-usn-act="forget-yes"><i class="fa fa-eraser"></i> ' + esc(t('forget', 'Forget')) + '</button></div>' +
                 '<div class="usn-dialog-msg" role="alert">' + esc(S.forgetMsg || '') + '</div></section>';
@@ -4360,20 +4412,43 @@
             esc(t('dnsBlocked', 'blocked')) + (tot ? ' (' + Math.round(100 * blk / tot) + '%)' : '') + '</small>') + link;
     }
 
-    function portText(mac) {
-        if (parentOf(mac) && S.devices[parentOf(mac)]) {
-            return '&mdash;';
+    /* how it connects, hop by hop down to the firewall, and how each step is known */
+    var KNOWN = { sure: 'confirmed', hand: 'set by you', old: 'last known', guess: 'not known' };
+
+    function hopOf(m, p) {
+        if (p) {
+            var w = wifiLink(m), auto = autoParent(m) === p && handParent(m) === '', ok = S.apOf[p] && S.apOf[p].ok && S.devices[m].online;
+            if (!auto) {
+                return [t('link_' + linkType(m, p), LINK_NAMES[linkType(m, p)]), 'hand'];
+            }
+            if (!w) {
+                return [t('link_cable', 'Cable'), ok ? 'sure' : 'old'];
+            }
+            return [[t('link_wifi', 'Wi-Fi'), w.ssid, AP ? AP.band(w.band) : '', w.now && w.down ? w.down + ' Mb/s' : ''].filter(Boolean).join(' · '), w.now && ok ? 'sure' : 'old'];
         }
-        var po = portOf(mac);
-        if (!po) {
-            return S.ports.length ? esc(t('portNotDetected', 'not detected')) : '&mdash;';
+        var po = portOf(m);
+        return po ? [po.p.label + ' · ' + po.p.name + (po.p.up && po.p.speed ? ' · ' + speedText(po.p.speed) : ''), po.how === 'set' ? 'hand' : 'sure'] :
+            [t('link_net', LINK_NAMES.net), 'guess'];
+    }
+
+    function wayHtml(d) {
+        var html = '', m = d.mac, seen = {};
+        while (m && !seen[m]) {
+            seen[m] = true;
+            var p = parentOf(m), x;
+            p = p && S.devices[p] && !seen[p] ? p : '';
+            x = hopOf(m, p);
+            html += '<li><i class="fa ' + ICONS[iconKey(S.devices[m])] + '" aria-hidden="true"></i>' + (m === d.mac ? '<b>' + esc(label(d)) + '</b>' :
+                '<a href="#" data-usn-goto="' + esc(m) + '">' + esc(label(S.devices[m])) + '</a>') +
+                '<span class="usn-way-hop is-' + x[1] + '">' + esc(x[0]) + ' <small>' + esc(t('known_' + x[1], KNOWN[x[1]])) + '</small></span></li>';
+            m = p;
         }
-        return esc(po.p.label + ' · ' + po.p.name) + ' <small class="usn-p-how">' + esc(po.how === 'set' ? t('portSet', 'set by you') :
-            po.how === 'learned' ? t('portLearned', 'seen there') : t('portDetected', 'detected')) + '</small>';
+        return '<section class="usn-p-card"><h4><i class="fa fa-route"></i> ' + esc(t('way', 'How it connects')) + '</h4><ol class="usn-way">' + html +
+            '<li><i class="fa fa-shield-halved" aria-hidden="true"></i><b>' + esc(t('firewall', 'Firewall')) + '</b></li></ol></section>';
     }
 
     function countUnder(mac) {
-        return (S.kids[mac] || []).reduce(function (n, m) { return n + 1 + countUnder(m); }, 0);
+        return (S.kids[mac] || []).reduce(function (n, m) { return n + (S.devices[m].made ? 0 : 1) + countUnder(m); }, 0);
     }
 
     function panelSettings(d) {
@@ -4405,7 +4480,7 @@
             '<small class="usn-hint">' + esc(t('linkHint', 'How its wire is drawn. Under an access point it is Wi-Fi, under a switch a cable, otherwise "through the network".')) + '</small></div>' +
             '<div class="usn-dialog-msg" role="alert">' + esc(S.panelMsg || '') + '</div>' +
             '<div class="usn-p-actions">' +
-            (l && (l.name || l.icon) ? '<button type="button" class="btn btn-default" data-usn-act="reset">' + esc(t('reset', 'Reset name and icon')) + '</button>' : '') +
+            (l && (l.name || l.icon) && !d.made ? '<button type="button" class="btn btn-default" data-usn-act="reset">' + esc(t('reset', 'Reset name and icon')) + '</button>' : '') +
             '<button type="button" class="btn btn-primary" data-usn-act="save">' + esc(t('save', 'Save')) + '</button></div></div>';
     }
 
@@ -4592,17 +4667,20 @@
         if (!force && S.panelTab === 'settings') {
             return;
         }
+        if (d.made && S.panelTab !== 'settings') {
+            S.panelTab = 'overview';
+        }
         var k = iconKey(d);
         var up = parentOf(d.mac);
         var lt = linkType(d.mac, up && S.devices[up] ? up : '');
         var tabs = [['overview', 'fa-eye', t('overview', 'Overview')], ['settings', 'fa-gear', t('settings', 'Settings')],
-            ['rules', 'fa-shield-halved', t('rules', 'Rules')], ['manage', 'fa-sliders', t('manage', 'Manage')]];
+            ['rules', 'fa-shield-halved', t('rules', 'Rules')], ['manage', 'fa-sliders', t('manage', 'Manage')]].slice(0, d.made ? 2 : 4);
         var body = S.panelTab === 'settings' ? panelSettings(d) : S.panelTab === 'rules' ? panelRules(d) :
             S.panelTab === 'manage' ? panelManage(d) : panelOverview(d);
         var scroll = p.querySelector('.usn-p-body') ? p.querySelector('.usn-p-body').scrollTop : 0;
         p.innerHTML = '<header class="usn-p-head"><span class="usn-tile-icon"><i class="fa ' + ICONS[k] + '" aria-hidden="true"></i></span>' +
             '<span class="usn-p-title"><b id="usn-p-name">' + esc(label(d)) + '</b><small>' + esc(t('link_' + lt, LINK_NAMES[lt])) +
-            (up && S.devices[up] ? ' · ' + esc(label(S.devices[up])) : '') + ' · ' + esc(d.ips[0] || d.mac) + '</small></span>' +
+            (up && S.devices[up] ? ' · ' + esc(label(S.devices[up])) : '') + ' · ' + esc(d.ips[0] || (d.made ? t('madeBy', 'Added by you') : d.mac)) + '</small></span>' +
             '<button type="button" class="usn-p-close" data-usn-act="close" aria-label="' + esc(t('close', 'Close')) + '"><i class="fa fa-xmark"></i></button></header>' +
             '<nav class="usn-p-tabs" role="tablist">' + tabs.map(function (x) {
                 return '<button type="button" role="tab" data-usn-tab="' + x[0] + '" aria-selected="' + (S.panelTab === x[0]) + '"><i class="fa ' + x[1] + '"></i> ' + esc(x[2]) + '</button>';
@@ -4694,11 +4772,22 @@
                     S.forgetAsk = '';
                     renderPanel(true);
                 } else if (act === 'forget-yes') {
-                    forgetDevice(S.selected);
+                    if (S.devices[S.selected] && S.devices[S.selected].made) {
+                        removeMade(S.selected);
+                    } else {
+                        forgetDevice(S.selected);
+                    }
                 }
             }
         });
         p.addEventListener('change', function (e) {
+            if (e.target.id === 'usn-via') {
+                var nw = p.querySelector('#usn-via-new');
+                nw.hidden = e.target.value !== 'new';
+                if (!nw.hidden) {
+                    nw.focus();
+                }
+            }
             if (e.target.hasAttribute && e.target.hasAttribute('data-usn-watch')) {
                 toggleWatch(e.target.getAttribute('data-usn-watch'), e.target.checked);
             }
@@ -4759,8 +4848,13 @@
         });
         var nKids = kids.filter(function (m) { return parentOf(m) === mac; }).length;
         var open = nKids || infra(mac) === 0;
+        if (net && !net.uplink) {
+            opts += '<option value="new">' + esc(t('viaNew', 'A switch that is not on the map: add it')) + '</option>';
+        }
         return '<div class="form-group usn-via"><label for="usn-via">' + esc(t('via', 'Connected via')) + '</label>' +
             '<select id="usn-via" class="form-control">' + opts + '</select>' +
+            '<input id="usn-via-new" type="text" class="form-control" maxlength="64" autocomplete="off" hidden placeholder="' + esc(t('madeName', 'Name of the switch, like "Office switch"')) +
+            '" aria-label="' + esc(t('madeName', 'Name of the switch')) + '">' +
             '<small class="usn-hint">' + esc(own ? t('viaApHint', 'Its access point says it is connected there. Pick something else only if that is wrong.') : t('viaHint', 'An access point or switch it connects through. The firewall cannot see this, so it is up to you; its wire on the map starts there.')) + '</small></div>' +
             (kids.length ? '<details class="usn-through"' + (open ? ' open' : '') + '><summary>' +
                 esc(t('through', 'Devices connected through this')) + ' <span class="usn-chip">' + nKids + '</span></summary>' +
@@ -4780,17 +4874,17 @@
     function putLabel(mac, patch) {
         var l = S.labels[mac];
         var next = { name: l ? l.name : '', icon: l ? l.icon : '', parent: l ? (l.parent || '') : '', link: l ? (l.link || '') : '',
-            port: l ? (l.port || '') : '', color: l ? (l.color || '') : '' };
+            port: l ? (l.port || '') : '', color: l ? (l.color || '') : '', made: l ? (l.made || '') : '' };
         Object.keys(patch).forEach(function (k) {
             next[k] = patch[k];
         });
         var req;
-        var empty = !next.name && !next.icon && !next.parent && !next.link && !next.port && !next.color;
+        var empty = !next.name && !next.icon && !next.parent && !next.link && !next.port && !next.color && !next.made;
         if (empty) {
             req = l ? postJson('/api/unisense/networkmap/del_device/' + encodeURIComponent(l.uuid), {}) :
                 Promise.resolve({ result: 'deleted' });
         } else {
-            var body = { device: { mac: mac, name: next.name, icon: next.icon, parent: next.parent, link: next.link, port: next.port, color: next.color } };
+            var body = { device: { mac: mac, name: next.name, icon: next.icon, parent: next.parent, link: next.link, port: next.port, color: next.color, made: next.made } };
             req = l ? postJson('/api/unisense/networkmap/set_device/' + encodeURIComponent(l.uuid), body) :
                 postJson('/api/unisense/networkmap/add_device', body);
         }
@@ -4808,11 +4902,46 @@
                     delete S.labels[mac];
                 } else {
                     S.labels[mac] = { uuid: res.uuid || (l && l.uuid) || '', name: next.name, icon: next.icon, parent: next.parent, link: next.link,
-                        port: next.port, color: next.color };
+                        port: next.port, color: next.color, made: next.made };
                 }
+                placeMade();
             }
             return res;
         });
+    }
+
+    /* a switch added by hand goes: what was behind it connects where it did */
+    function removeMade(mac) {
+        var l = S.labels[mac] || {};
+        var todo = Object.keys(S.labels).filter(function (m) { return S.labels[m].parent === mac; }).map(function (m) {
+            return [m, { parent: l.parent || '', port: l.parent ? '' : l.port || '' }];
+        });
+        todo.push([mac, { name: '', icon: '', parent: '', link: '', port: '', color: '', made: '' }]);
+        S.forgetAsk = '';
+        todo.reduce(function (chain, x) {
+            return chain.then(function (ok) {
+                return ok && putLabel(x[0], x[1]).then(function (r) { return !!r && (r.result === 'saved' || r.result === 'deleted'); });
+            });
+        }, Promise.resolve(true)).then(function (ok) {
+            if (ok) {
+                closePanel();
+            } else {
+                S.forgetAsk = mac;
+                S.forgetMsg = t('saveError', 'Could not save the device label.');
+                renderPanel(true);
+            }
+            renderAll();
+        });
+    }
+
+    /* an address for it that no device has: marked as made up (02:...), and free here */
+    function madeMac() {
+        for (;;) {
+            var m = '02:55:4e' + [0, 0, 0].map(function () { return ':' + ('0' + Math.floor(Math.random() * 256).toString(16)).slice(-2); }).join('');
+            if (!S.devices[m] && !S.labels[m]) {
+                return m;
+            }
+        }
     }
 
     /* save the panel's settings; reset: only the name and icon go back to what was detected */
@@ -4848,11 +4977,22 @@
             if (via) {
                 own.parent = normMac(via.value) || '';
             }
+            var added = via && via.value === 'new' ? { name: String(p.querySelector('#usn-via-new').value || '').trim(), icon: 'switch', made: d.ifid, parent: handParent(mac) } : null;
+            if (added && (!added.name || /[<>\x00-\x1f\x7f]/.test(added.name))) {
+                msg(added.name ? t('nameError', 'Use up to 64 characters (no < or >).') : t('madeNoName', 'Give the switch a name.'));
+                return;
+            }
             var lk = p.querySelector('input[name="usn-link"]:checked');
             own.link = lk ? lk.value : '';
             var pt = p.querySelector('#usn-port');
             if (pt) {
                 own.port = own.parent ? '' : pt.value;   // a port only for what plugs into the firewall
+            }
+            if (added) {                                 // it goes into the cable: between this and what it was on
+                own.parent = madeMac();
+                added.port = added.parent ? '' : own.port || '';
+                own.port = '';
+                changes.push([own.parent, added]);
             }
             /* devices ticked (or unticked) under "connected through this" */
             p.querySelectorAll('.usn-through-list input[type="checkbox"]').forEach(function (cb) {
@@ -4866,7 +5006,7 @@
                 }
             });
         }
-        changes.unshift([mac, own]);
+        changes.splice(!reset && added ? 1 : 0, 0, [mac, own]);
         var buttons = p.querySelectorAll('.usn-p-actions .btn');
         buttons.forEach(function (b) { b.disabled = true; });
         /* one after the other: each is a configuration save */
@@ -4901,11 +5041,11 @@
                         rows(data).forEach(function (r) {
                             var m = normMac(r && r.mac);
                             if (m) {
-                                labels[m] = { uuid: r.uuid, name: String(r.name || ''), icon: String(r.icon || ''),
-                                    parent: normMac(r.parent) || '', link: String(r.link || ''), port: String(r.port || ''), color: String(r.color || '') };
+                                labels[m] = labelFrom(r);
                             }
                         });
                         S.labels = labels;
+                        placeMade();
                         renderAll();
                     }
                 });
@@ -5014,5 +5154,6 @@
 
     /* exposed for tests */
     window.UniSenseNetworkMap = { guessIcon: guessIcon, inSubnet: inSubnet, state: S, fresh: FRESH, sameName: sameName, privateMac: privateMac,
+        way: function (m) { return S.devices[m] ? wayHtml(S.devices[m]) : ''; },
         lanes: function () { return flow.raf ? flow.lanes.length : 0; } };
 })();

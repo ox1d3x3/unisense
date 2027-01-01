@@ -151,6 +151,8 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - **Ports that glow**: point at a port on the firewall, or click it, and the port, its cable and every device behind it light up; its card has the speed right now and the last 24 hours
 - **Port history**: what each port did in the last 24 hours or 7 days (lost links, speed, data, damaged packets) and what to try; move the time line to see the firewall as it was then
 - **A device's way and its day**: point at a device and its way to the firewall lights up; open it for its last 24 hours: data by the hour, Wi-Fi signal, when it joined, moved or left
+- **How it connects**: each device's path to the firewall, hop by hop (Wi-Fi network, access point, switch, port and speed), marked *confirmed*, *set by you*, *last known* or *not known*
+- **Switches the firewall can't see** can be added by hand, and **routers inside your network** show the private networks behind them
 - An **Internet strip** at the top: the health grade, live download and upload with a small moving graph, data in the last 24 hours, peak, uptime (hover for the last reboot), connections, packets blocked and outages, each a link
 - **Does your ping jump when somebody downloads?** Click *Latency*: the ping of quiet and of busy minutes over the last 24 hours, and what helps when games lag
 - A live topology you can drag and zoom: Internet (a drawn gateway with live status lights) → the firewall (drawn as a fanless box with a socket for each of its ports) → its devices, left to right, every device with its own wire; devices of several networks come in groups under small headings, or in one list with the network on each card (*Group by network*); phones get a vertical tree

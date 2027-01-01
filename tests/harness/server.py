@@ -748,6 +748,8 @@ def validate_label(dev, own_uuid):
         errs['device.icon'] = 'Unknown icon.'
     if dev.get('parent') and not re.match(r'^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$', str(dev['parent'])):
         errs['device.parent'] = 'Choose a device from the map.'
+    if not re.match(r'^(|[a-z][a-z0-9_]{0,31})$', str(dev.get('made', ''))):
+        errs['device.made'] = 'Choose one of your networks.'
     if not re.match(r'^(|[a-z][a-z0-9_]{0,14}[0-9])$', str(dev.get('port', ''))):
         errs['device.port'] = "Choose one of the firewall's ports."
     if str(dev.get('color', '')) not in ('', 'blue', 'purple', 'teal', 'amber', 'pink', 'green', 'red', 'slate'):
@@ -1067,7 +1069,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({'result': 'failed'})
             LABELS[uid] = {'mac': dev['mac'].lower(), 'name': dev.get('name', ''), 'icon': dev.get('icon', ''),
                            'parent': str(dev.get('parent', '')).lower(), 'link': str(dev.get('link', '')),
-                           'port': str(dev.get('port', '')), 'color': str(dev.get('color', ''))}
+                           'port': str(dev.get('port', '')), 'color': str(dev.get('color', '')), 'made': str(dev.get('made', ''))}
             return self._json({'result': 'saved', 'uuid': uid} if name == 'add_device' else {'result': 'saved'})
         if name == 'saveLayout':
             lay = body.get('layout') if isinstance(body.get('layout'), dict) else {}
@@ -1086,7 +1088,7 @@ class Handler(SimpleHTTPRequestHandler):
             label = None
             for u, v in list(LABELS.items()):
                 if v['mac'] == mac:
-                    label = {k: v[k] for k in ('name', 'icon', 'parent', 'link', 'port', 'color')}
+                    label = {k: v[k] for k in ('name', 'icon', 'parent', 'link', 'port', 'color', 'made')}
                     del LABELS[u]
             FORGOTTEN[mac] = int(time.time())
             return self._json({'result': 'saved', 'mac': mac, 'label': label})
@@ -1095,7 +1097,7 @@ class Handler(SimpleHTTPRequestHandler):
             FORGOTTEN.pop(mac, None)
             lab = body.get('label')
             if isinstance(lab, dict) and not any(v['mac'] == mac for v in LABELS.values()):
-                LABELS[str(uuid.uuid4())] = dict({k: str(lab.get(k, '')) for k in ('name', 'icon', 'parent', 'link', 'port', 'color')}, mac=mac)
+                LABELS[str(uuid.uuid4())] = dict({k: str(lab.get(k, '')) for k in ('name', 'icon', 'parent', 'link', 'port', 'color', 'made')}, mac=mac)
             return self._json({'result': 'saved', 'mac': mac})
         if name == 'del_device':
             if arg in LABELS:

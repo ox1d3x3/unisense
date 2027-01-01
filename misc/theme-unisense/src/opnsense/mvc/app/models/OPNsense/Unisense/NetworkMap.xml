@@ -1,6 +1,6 @@
 <model>
     <mount>//OPNsense/unisense/networkmap</mount>
-    <version>1.5.0</version>
+    <version>1.6.0</version>
     <description>UniSense network map device labels (name, icon, connected through, link, port, cable colour)</description>
     <items>
         <devices>
@@ -41,6 +41,12 @@
                     <Mask>/^(|blue|purple|teal|amber|pink|green|red|slate)$/</Mask>
                     <ValidationMessage>Choose one of the cable colours.</ValidationMessage>
                 </color>
+                <!-- a switch the firewall can't see, added by hand: the interface (lan, opt1...) whose network it is in.
+                     Its MAC address is made up. Empty: a real device -->
+                <made type="TextField">
+                    <Mask>/^(|[a-z][a-z0-9_]{0,31})$/</Mask>
+                    <ValidationMessage>Choose one of your networks.</ValidationMessage>
+                </made>
             </device>
         </devices>
         <!-- devices the user forgot (one-time visitors): "mac@when", comma separated; one that connects again is shown again -->

@@ -131,7 +131,7 @@
         ]).then(function (r) {
             var labels = {};
             rows(r[1]).forEach(function (l) {
-                if (l && l.mac && l.name) {
+                if (l && l.mac && l.name && !l.made) {      // not a switch added by hand on the map
                     labels[String(l.mac).toLowerCase()] = l.name;
                 }
             });

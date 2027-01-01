@@ -314,7 +314,7 @@ def names_for(root):
     nm = root.find('OPNsense/unisense/networkmap') if root is not None else None
     for d in (nm.findall('devices/device') if nm is not None else []):
         mac = hostnames.clean_mac(sh.text(d, 'mac'))
-        if mac and sh.text(d, 'name'):
+        if mac and sh.text(d, 'name') and not sh.text(d, 'made'):        # not a switch added by hand
             known[mac] = sh.text(d, 'name')
     devices = seen if isinstance(seen, dict) else {}
     recent = sorted((m for m in devices if isinstance(devices[m], dict)), key=lambda m: (-num(devices[m].get('last')), m))

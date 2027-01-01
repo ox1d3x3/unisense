@@ -39,6 +39,14 @@ or email.
 Plugin Changelog
 ================
 
+1.68.0
+
+* Network Map: a network with a router of yours on it is no longer taken for
+  the Internet side (issue 2); Shield and device profiles follow the same rule
+* Network Map: routers inside show the private networks behind them
+* Network Map: switches the firewall can't see can be added by hand
+* Network Map: a device's whole path to the firewall, and how each step is known
+
 1.67.0
 
 * Speed & Ping: shows your own shaper rules and why they don't keep the ping

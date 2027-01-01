@@ -132,6 +132,48 @@ t('nothing to read: empty', ports.build({}, {}, {}) == {'ports': [], 'macs': {}}
 loop = ports.parse_ifconfig("bridge1: flags=1 mtu 1500\n\tmember: bridge2 flags=0\nbridge2: flags=1 mtu 1500\n\tmember: bridge1 flags=0\n")
 t('a loop of bridges ends', ports.build(loop, {}, {}) == {'ports': [], 'macs': {}})
 
+# ---------------------------------------------------------------- which side is the Internet (issue 2)
+import xml.etree.ElementTree as ET  # noqa: E402
+
+
+def net(ifs, gws='', more=''):
+    """ifs: {key: (device, address)}; the reporter's: PPPoE WAN, LAN, family, IoT, guests"""
+    return ET.fromstring('<opnsense><interfaces>%s</interfaces><OPNsense><Gateways>%s</Gateways></OPNsense>%s</opnsense>' % (
+        ''.join('<%s><enable>1</enable><if>%s</if><ipaddr>%s</ipaddr></%s>' % (k, d, a, k) for k, (d, a) in ifs.items()),
+        ''.join('<gateway_item uuid="%d"><disabled>0</disabled><name>%s</name><interface>%s</interface><gateway>%s</gateway><defaultgw>%s</defaultgw></gateway_item>' % (i, *g) for i, g in enumerate(gws)), more))
+
+
+HOME = {'wan': ('pppoe0', 'pppoe'), 'lan': ('igc1', '10.0.0.1'), 'opt1': ('igc1_vlan20', '10.0.20.1'), 'opt2': ('igc1_vlan30', '10.0.30.1')}
+ROUTER = [('OPENWRT', 'opt1', '10.0.20.2', '0')]
+VIA = '<staticroutes><route uuid="r"><network>10.50.0.0/24</network><gateway>OPENWRT</gateway><enabled>%s</enabled></route><route uuid="q"><network>10.60.0.0/16</network><gateway>OPENWRT</gateway><enabled>1</enabled></route></staticroutes>'
+up = lambda r, now=('pppoe0',): ports.uplinks(r, set(now))  # noqa: E731
+r = net(HOME, ROUTER, VIA % '1')
+t("a router inside the house is a gateway, not the Internet", up(r) == {'wan'}, up(r))
+t('... with the networks behind it', ports.routers_inside(r, {'wan'}) == {'10.0.20.2': ['10.50.0.0/24', '10.60.0.0/16']}, ports.routers_inside(r, {'wan'}))
+t('... without a route that is switched off', ports.routers_inside(net(HOME, ROUTER, VIA % '0'), {'wan'}) == {'10.0.20.2': ['10.60.0.0/16']})
+t('... also when the routes come another way (OSPF) and there are none here', up(net(HOME, ROUTER)) == {'wan'})
+t('... and when the gateway is set at the interface too', up(net({**HOME, 'opt1': ('igc1_vlan20', '10.0.20.1</ipaddr><gateway>OPENWRT</gateway><ipaddr>')}, ROUTER, VIA % '1')) == {'wan'})
+RULE = '<filter><rule><gateway>OPENWRT</gateway><destination>%s</destination></rule></filter>'
+t('... and when a firewall rule sends one of your own networks there', up(net(HOME, ROUTER, RULE % '<address>10.50.0.0/24</address>')) == {'wan'} and up(net(HOME, ROUTER, RULE % '<network>opt2</network>')) == {'wan'})
+t('... but not when a rule sends everything there', up(net(HOME, ROUTER, RULE % '<any>1</any>')) == {'wan', 'opt1'} and up(net(HOME, ROUTER, RULE % '<address>10.50.0.0/24</address><not>1</not>')) == {'wan', 'opt1'})
+t('... a rule that is switched off says nothing', up(net(HOME, ROUTER, (RULE % '<any>1</any>').replace('<rule>', '<rule><disabled>1</disabled>'))) == {'wan'})
+t("... a group's description is not a member", up(net(HOME, ROUTER, '<gateways><gateway_group><name>G</name><item>WAN_PPPOE|1</item><descr>not OPENWRT</descr></gateway_group></gateways>')) == {'wan'})
+t('... and with default gateway switching on', up(net(HOME, ROUTER, '<system><gw_switch_default>1</gw_switch_default></system>')) == {'wan'})
+WAN2 = {**HOME, 'opt3': ('igc2', '192.168.8.2')}
+for what, gw, more in (('ticked as Upstream Gateway', ('LTE', 'opt3', '192.168.8.1', '1'), ''), ('with a public address', ('LTE', 'opt3', '9.9.9.9', '0'), ''), ("with a provider's shared address", ('LTE', 'opt3', '100.64.3.1', '0'), ''),
+                       ('in a gateway group', ('LTE', 'opt3', '192.168.8.1', '0'), '<gateways><gateway_group><name>FAILOVER</name><item>WAN_PPPOE|1|address</item><item>LTE|2|address</item></gateway_group></gateways>'),
+                       ('chosen at the interface itself', ('LTE', 'opt3', '192.168.8.1', '0'), 'IF'),
+                       ('with a route to a public network', ('LTE', 'opt3', '192.168.8.1', '0'), '<staticroutes><route><network>9.9.9.9/32</network><gateway>LTE</gateway></route></staticroutes>'),
+                       ('used by a firewall rule', ('LTE', 'opt3', '192.168.8.1', '0'), '<filter><rule><gateway>LTE</gateway></rule></filter>'),
+                       ('used by a rule for all but your networks', ('LTE', 'opt3', '192.168.8.1', '0'), '<OPNsense><Firewall><Alias><aliases><alias><name>HOME</name><content>10.0.0.0/8\n192.168.0.0/16</content></alias></aliases></Alias><Filter><rules><rule><enabled>1</enabled><gateway>LTE</gateway><destination_net>HOME</destination_net><destination_not>1</destination_not></rule></rules></Filter></Firewall></OPNsense>')):
+    one = net(WAN2, [gw], more) if more != 'IF' else net({**WAN2, 'opt3': ('igc2', '192.168.8.2</ipaddr><gateway>LTE</gateway><ipaddr>')}, [gw])
+    t('a second connection stays the Internet: ' + what, up(one) == {'wan', 'opt3'}, up(one))
+t('... and when the default route uses it now', up(net(WAN2, [('LTE', 'opt3', '192.168.8.1', '0')]), ('igc2',)) == {'wan', 'opt3'})
+t('the only way out, on an interface of another name, behind another router', up(net({'lan': ('igc1', '10.0.0.1'), 'opt1': ('igc0', '192.168.1.2')}, [('ISP', 'opt1', '192.168.1.1', '0')]), ()) == {'opt1'})
+t('a gateway that is switched off says nothing', up(ET.fromstring(ET.tostring(net(WAN2, [('LTE', 'opt3', '192.168.8.1', '1')]), 'unicode').replace('<disabled>0', '<disabled>1'))) == {'wan'})
+t('the older place of the gateways', up(ET.fromstring(ET.tostring(net(WAN2), 'unicode').replace('</opnsense>', '<gateways><gateway_item><interface>opt3</interface><gateway>192.168.8.1</gateway><name>LTE</name><defaultgw>1</defaultgw></gateway_item></gateways></opnsense>'))) == {'wan', 'opt3'})
+t('no configuration: nothing is claimed', ports.uplinks(None) == set() and ports.routers_inside(None, set()) == {})
+
 # ---------------------------------------------------------------- the history
 import os  # noqa: E402
 import shutil  # noqa: E402

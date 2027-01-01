@@ -1025,6 +1025,20 @@
   box-shadow: inset 0 -2px 0 #3a3e45;
 }
 .usn-pop-sock.is-up { box-shadow: inset 0 -2px 0 #44d36b; }
+/* how it connects: one line down to the firewall, each step with how it is known */
+.usn-way { position: relative; margin: 0; padding: 0; list-style: none; }
+.usn-way li { position: relative; display: grid; grid-template-columns: 24px 1fr; column-gap: 8px; align-items: center; padding-bottom: 12px; }
+.usn-way li:last-child { padding-bottom: 0; }
+.usn-way li > .fa { width: 24px; color: var(--usn-text-2); text-align: center; }
+.usn-way li:not(:last-child)::before { content: ""; position: absolute; left: 11px; top: 22px; bottom: 2px; width: 2px; border-radius: 1px; background: var(--usn-line-2); }
+.usn-way b, .usn-way a { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.usn-way-hop { grid-column: 2; color: var(--usn-text-2); font-size: 12px; overflow-wrap: anywhere; }
+.usn-way-hop small { display: inline-block; margin-left: 4px; color: var(--usn-text-3); font-size: 11.5px; }
+.usn-way-hop small::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
+.usn-way-hop.is-sure small { color: var(--usn-ok-text); }
+.usn-way-hop.is-hand small { color: var(--usn-accent); }
+.usn-via #usn-via-new { margin-top: 8px; }
+.usn-via #usn-via-new[hidden] { display: none; }
 .usn-story { --uch-h: 84px; }
 .usn-story .uch-tip span:last-child { white-space: nowrap; }
 .usn-story-sig { margin: 10px 0 0; color: var(--usn-text-2); font-size: 12.5px; line-height: 1.45; }

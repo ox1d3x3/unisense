@@ -230,6 +230,10 @@ def run(work):
     t('the firewall itself (permanent) is left out', '00:0d:b9:00:00:01' not in n, n)
     t('only your own networks: the ISP side (WAN) is left out', '00:1e:58:00:00:03' not in n, n)
     t('inside interfaces from the config', P.inside_interfaces() == {'igc1'}, P.inside_interfaces())
+    inside = P.sh.ET.fromstring('<opnsense><interfaces><wan><enable>1</enable><if>pppoe0</if><ipaddr>pppoe</ipaddr></wan><opt1><enable>1</enable><if>igc1_vlan20</if><ipaddr>10.0.20.1</ipaddr>'
+                                '<gateway>OPENWRT</gateway></opt1></interfaces><OPNsense><Gateways><gateway_item><name>OPENWRT</name><interface>opt1</interface><gateway>10.0.20.2</gateway></gateway_item>'
+                                '</Gateways></OPNsense><staticroutes><route><network>10.50.0.0/24</network><gateway>OPENWRT</gateway></route></staticroutes></opnsense>')
+    t('a network with a router of yours on it is still yours (issue 2)', P.inside_interfaces(inside) == {'igc1_vlan20'} and P.sh.wan_devices(inside) == {'pppoe0'}, P.inside_interfaces(inside))
     t('no interfaces known: nothing is left out', '00:1e:58:00:00:03' in P.neighbours(inside=set()))
     t('link-local and incomplete entries are left out', all('fe80' not in i for s in n.values() for i in s) and
       not any('10.10.0.99' in s for s in n.values()))

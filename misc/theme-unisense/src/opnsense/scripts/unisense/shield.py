@@ -798,15 +798,11 @@ def ext_name(table):
 
 
 def wan_devices(root):
-    """the devices of the WAN-type interfaces (a gateway, or DHCP/PPPoE addressing)"""
-    out = set()
+    """the devices of the interfaces on the Internet's side (ports.uplinks: a router inside the house is none)"""
+    import ports
     ifs = root.find('interfaces') if root is not None else None
-    for el in (ifs if ifs is not None else []):
-        dev = text(el, 'if')
-        if dev and (el.tag.startswith('wan') or text(el, 'gateway') or text(el, 'gatewayv6') or
-                    text(el, 'ipaddr') in ('dhcp', 'pppoe', 'pptp', 'l2tp')):
-            out.add(dev)
-    return out
+    keys = ports.uplinks(root, ports.default_devices()) if ifs is not None else set()
+    return {text(el, 'if') for el in (ifs if ifs is not None else []) if el.tag in keys and text(el, 'if')}
 
 
 def parse_rules(text, wan=None):

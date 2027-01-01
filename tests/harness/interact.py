@@ -976,7 +976,7 @@ def main():
         check(pg.locator('[data-usn-wire="dev:7c:2e:0d:de:ad:01"].is-cable').count() == 1, 'with its own wire from there, drawn as a cable as chosen')
         check('ps5' in pg.inner_text('[data-mac="7c:2e:0d:de:ad:01"]'), 'its name and icon are untouched')
         pg.click('[data-usn-tab="overview"]'); pg.wait_for_timeout(200)
-        check('u6-lite' in pg.inner_text('.usn-panel .usn-info') and 'Cable' in pg.inner_text('.usn-panel'), 'the overview says what it connects through, and how')
+        check('u6-lite' in pg.inner_text('.usn-way') and 'Cable' in pg.inner_text('.usn-way'), 'the overview says what it connects through, and how')
         pg.click('.usn-panel [data-usn-goto]'); pg.wait_for_timeout(300)
         check('b4:fb:e4:12:34:56' in pg.inner_text('.usn-panel'), 'and jumps to it')
         pg.click('[data-usn-tab="manage"]'); pg.wait_for_timeout(200)
@@ -1319,6 +1319,8 @@ def main():
         pg.click(f'.usn-tile[data-mac="{PX}"]'); pg.wait_for_selector('.usn-panel.is-open'); pg.wait_for_timeout(300)
         txt = pg.inner_text('.usn-panel')
         check('Home · 5 GHz · channel 36' in txt and '-63 dBm' in txt and '866' in txt and 'Upstairs AP' in txt, 'its panel: network, band, channel, signal, link speed, access point')
+        hops = lambda: pg.eval_on_selector_all('.usn-way li', "l => l.map(x => x.innerText.replace(/\\s+/g, ' ').trim())")
+        h = hops(); check(len(h) == 3 and 'Wi-Fi · Home · 5 GHz · 866 Mb/s confirmed' in h[0] and h[1].startswith('Upstairs AP'), f'how it connects: the access point confirms it {h}')
         pg.click('[data-usn-tab="settings"]'); pg.wait_for_timeout(200)
         sel = pg.evaluate("() => { const s = document.querySelector('#usn-via'); return [s.value, s.options[0].textContent]; }")
         check(sel == ['', 'Automatic (Upstairs AP)'], f'"Connected via" is automatic {sel}')
@@ -1369,6 +1371,9 @@ def main():
             _H.APS['wifi'][m]['now'] = False
         pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(1500)
         check(up(pg, PS) == AP, 'an access point that is off keeps its devices for now')
+        pg.click(f'.usn-tile[data-mac="{PS}"]'); pg.wait_for_selector('.usn-way'); pg.wait_for_timeout(300)
+        h = hops(); check(len(h) == 3 and 'last known' in h[0], f'... and the way there is only the last known one {h}')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
         _H.APS['skew'] = -7200
         pg.click('[data-usn="refresh"]'); pg.wait_for_timeout(1500)
         check(up(pg, PS) == AP, 'also when this device\'s clock is two hours ahead of the firewall\'s')
@@ -3148,6 +3153,82 @@ def main():
         q.uncheck('[data-usn=live]'); q.wait_for_timeout(300); check(q.evaluate('UniSenseNetworkMap.lanes()') == 0 and not q.is_visible('.usn-flows'), 'live traffic off: nothing is drawn any more')
         check(not errs, f'no script errors {errs}'); ctx.close()
         _many.MOCKS['/api/diagnostics/interface/get_arp'] = keep; _many.big_box(False)
+
+        # ---- a router inside the house, and a switch nobody can see (1.68, issue 2)
+        import server as _net
+        was = _net.MOCKS['/api/interfaces/overview/interfaces_info']
+        PI, AP, PS, LAP = '192.168.20.11', 'b4:fb:e4:12:34:56', '7c:2e:0d:de:ad:01', '3c:5a:b4:77:88:99'
+        rowsw = json.loads(json.dumps(was if isinstance(was, dict) else json.loads(was)))
+        for r in rowsw['rows']:
+            if r['identifier'] == 'opt1':
+                r['gateways'] = [PI]; r['routes'] = ['192.168.20.0/24', '10.50.0.0/24', '10.60.0.0/16']
+            if r['identifier'] == 'wan':
+                r['routes'] = ['default']
+        labs, ports = json.loads(json.dumps(_net.LABELS)), dict(_net.PORTS)
+        try:
+            _net.MOCKS['/api/interfaces/overview/interfaces_info'] = rowsw
+            for known in (False, True):
+                _net.PORTS.update({'uplinks': ['wan'], 'behind': {PI: ['10.50.0.0/24', '10.60.0.0/16']}} if known else {})
+                ctx = b.new_context(viewport={'width': 1500, 'height': 1200}); q = ctx.new_page(); errs = []
+                q.on('pageerror', lambda e: errs.append(str(e)))
+                q.goto(f'{base}/networkmap.html'); q.wait_for_selector('.usn-tile', timeout=20000); q.wait_for_timeout(1500)
+                check('IOT' in q.inner_text('[data-usn="filters"]') and 'IOT' in q.inner_text('[data-usn="stats-tiles"]'), 'a VLAN with a router of yours on it stays one of your networks' + ('' if known else ', also without the firewall\'s own word'), q.inner_text('[data-usn="filters"]'))
+                if not known:
+                    ctx.close()
+            pi = q.evaluate("ip => [...document.querySelectorAll('.usn-tile')].filter(x => x.textContent.includes(ip)).map(x => [x.dataset.mac, x.querySelector('.usn-tile-meta').textContent, x.querySelector('.usn-tile-icon i').className])[0]", PI)
+            check(pi and 'Router for 2 networks' in pi[1] and 'route' in pi[2], 'the router is drawn as one, with the networks behind it', pi)
+            q.click(f'.usn-tile[data-mac="{pi[0]}"] .usn-tile-name'); q.wait_for_selector('.usn-panel.is-open'); q.wait_for_timeout(400)
+            txt = q.inner_text('.usn-panel'); check('10.50.0.0/24' in txt and '10.60.0.0/16' in txt and 'How it connects' in txt and 'VLAN 20' in txt, '... named in its panel', txt)
+            # a switch between the console and the firewall
+            tile = lambda m: q.click(f'.usn-tile[data-mac="{m}"] .usn-tile-name')
+            n0 = q.inner_text('[data-usn="stats-tiles"]')
+            q.click('.usn-p-close'); q.wait_for_timeout(400); tile(PS); q.click('[data-usn-tab="settings"]')
+            check(not q.is_visible('#usn-via-new'), 'the field for a new switch is out of the way')
+            q.select_option('#usn-via', 'new'); q.click('[data-usn-act="save"]')
+            check('name' in q.inner_text('.usn-dialog-msg').lower() and len(_net.LABELS) == len(labs), 'without a name nothing is saved', q.inner_text('.usn-dialog-msg'))
+            q.fill('#usn-via-new', 'Office switch'); q.click('[data-usn-act="save"]'); q.wait_for_timeout(1500)
+            sw = [v for v in _net.LABELS.values() if v.get('made')]
+            check(len(sw) == 1 and sw[0]['name'] == 'Office switch' and sw[0]['made'] == 'lan' and sw[0]['icon'] == 'switch', 'a switch is added', sw)
+            SW = sw[0]['mac']
+            check(q.get_attribute(f'.usn-tile[data-mac="{PS}"]', 'data-usn-up') == SW, '... and the console hangs off it')
+            check(not q.locator(f'.usn-tile[data-mac="{SW}"] .usn-lock, .usn-tile[data-mac="{SW}"] .usn-live-ind, .usn-tile[data-mac="{SW}"] .usn-tile-use').count() and 'Added by you' in q.inner_text(f'.usn-tile[data-mac="{SW}"]'), '... it makes no claim to be online, and can\'t be blocked', q.inner_text(f'.usn-tile[data-mac="{SW}"]'))
+            check(q.inner_text('[data-usn="stats-tiles"]') == n0, '... and is not counted as a device', [q.inner_text('[data-usn="stats-tiles"]'), n0])
+            q.click('[data-usn-tab="overview"]'); q.wait_for_timeout(300)
+            way = lambda: q.eval_on_selector_all('.usn-way li', "l => l.map(x => x.innerText.replace(/\\s+/g, ' ').trim())")
+            w = way(); check(len(w) == 3 and 'set by you' in w[0] and w[1].startswith('Office switch') and 'ETH1' in w[1] and 'confirmed' in w[1] and w[2] == 'Firewall', 'its way, hop by hop, with how each is known', w)
+            q.click('.usn-way a'); q.wait_for_timeout(400)
+            check(q.inner_text('#usn-p-name') == 'Office switch' and q.locator('.usn-p-tabs button').count() == 2, 'the switch has a panel of its own, without what makes no sense for it', q.inner_text('.usn-panel'))
+            # two access points, one linked to the other over Wi-Fi; a network over two ports; a device on the Internet's side
+            seen = q.evaluate("""([ap, nas, ps]) => { const M = UniSenseNetworkMap, S = M.state, keep = [S.aps, S.apOf, S.apNode, S.wifi, S.ports];
+                const a = { id: 'a', ok: true, name: 'A', macs: [ap] }, c = { id: 'c', ok: true, name: 'C', macs: [nas, '02:00:00:00:00:99'] };
+                S.aps = [a, c]; S.apOf = { [ap]: a, [nas]: c }; S.apNode = { a: ap, c: nas }; S.wifi = { '02:00:00:00:00:99': { now: true, ap: 'a', ssid: 'Mesh', band: '5', t: 0 } };
+                S.ports = S.ports.map(p => Object.assign({}, p, { carries: p.name === 'igc0' ? p.carries : ['igc1'] }));
+                const wan = Object.keys(S.devices).filter(m => S.devices[m].ifid === 'wan')[0];
+                const out = [nas, ap, wan].map(m => { const x = document.createElement('div'); x.innerHTML = M.way(m); return [...x.querySelectorAll('li')].map(l => l.textContent); });
+                [S.aps, S.apOf, S.apNode, S.wifi, S.ports] = keep; return out; }""", [AP, 'f0:2f:74:44:55:66', PS])
+            check('Mesh' in seen[0][0] and 'confirmed' in seen[0][0] and 'Cable' not in seen[0][0], 'an access point linked over Wi-Fi says so', seen[0])
+            check('not known' in seen[1][0], 'a network over several ports: which one is not known', seen[1])
+            check(len(seen[2]) == 2 and 'ETH0' in seen[2][0], 'a device on the Internet side has its way too', seen[2])
+            p2 = ctx.new_page(); p2.goto(f'{base}/shield.html#profiles'); p2.wait_for_selector('[data-upr="new"]', timeout=20000); p2.wait_for_timeout(1500)
+            p2.click('[data-upr="new"]'); p2.wait_for_timeout(700)
+            check('mahabubs-macbook' in p2.inner_text('body') and 'Office switch' not in p2.inner_text('body'), 'a switch added by hand is not offered for a profile'); p2.close()
+            # another device on it, from its side; then it goes
+            q.click('[data-usn-tab="settings"]'); q.check(f'.usn-through-list input[value="f0:2f:74:44:55:66"]'); q.click('[data-usn-act="save"]'); q.wait_for_timeout(1500)
+            check(q.get_attribute('.usn-tile[data-mac="f0:2f:74:44:55:66"]', 'data-usn-up') == SW, 'more devices can be ticked on it')
+            q.reload(); q.wait_for_selector(f'.usn-tile[data-mac="{SW}"]', timeout=20000); q.wait_for_timeout(1000)
+            check(q.get_attribute(f'.usn-tile[data-mac="{PS}"]', 'data-usn-up') == SW, 'after a reload it is all still there')
+            tile(SW); q.wait_for_timeout(400); q.click('[data-usn-act="forget"]'); check('Remove Office switch' in q.inner_text('.usn-forget'), 'it asks before it removes it', q.inner_text('.usn-forget'))
+            q.click('[data-usn-act="forget-yes"]'); q.wait_for_timeout(2000)
+            check(not q.locator(f'.usn-tile[data-mac="{SW}"]').count() and q.get_attribute(f'.usn-tile[data-mac="{PS}"]', 'data-usn-up') == '' and not any(v.get('parent') == SW or v['mac'] == SW for v in _net.LABELS.values()) and SW not in _net.FORGOTTEN, 'removed: the devices connect where it did, nothing is left behind', _net.LABELS)
+            check(not errs, 'no script errors', errs); ctx.close()
+            ctx = b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True, color_scheme='dark'); q = ctx.new_page()
+            q.goto(f'{base}/networkmap.html'); q.wait_for_selector(f'.usn-tile[data-mac="{LAP}"]', timeout=20000); q.wait_for_timeout(1000)
+            q.click(f'.usn-tile[data-mac="{LAP}"] .usn-tile-name'); q.wait_for_selector('.usn-way'); q.wait_for_timeout(500)
+            check(q.evaluate("() => { const p = document.querySelector('.usn-panel .usn-p-body'); return p.scrollWidth <= p.clientWidth + 1; }"), 'on a phone the way fits')
+            q.locator('.usn-way').scroll_into_view_if_needed(); ctx.close()
+        finally:
+            _net.MOCKS['/api/interfaces/overview/interfaces_info'] = was
+            _net.LABELS.clear(); _net.LABELS.update(labs); _net.PORTS.clear(); _net.PORTS.update(ports)
 
         # ---- firewall updates from the dashboard (1.61): OPNsense's updater, followed by UniSense's window
         from server import Firmware as FW

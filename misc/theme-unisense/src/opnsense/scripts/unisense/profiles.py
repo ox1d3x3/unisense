@@ -237,21 +237,12 @@ def run(cmd):
         return ''
 
 
-WAN_TYPES = ('dhcp', 'dhcp6', 'pppoe', 'pptp', 'l2tp', 'slaac')
-
-
 def inside_interfaces(root=None):
-    """the devices of your own networks (LAN, VLANs, Wi-Fi...): not WAN, nor any interface with
-    an upstream gateway or an address from the provider. Empty: unknown, keep everything."""
+    """the devices of your own networks (LAN, VLANs, Wi-Fi...): all but the Internet's side, as Shield and
+    the Network Map see it. Empty: unknown, keep everything."""
     root = sh.config_root() if root is None else root
-    res = set()
-    for node in (list(root.find('interfaces')) if root is not None and root.find('interfaces') is not None else []):
-        dev = sh.text(node, 'if')
-        if not dev or node.tag == 'wan' or node.tag.startswith('wan') or sh.text(node, 'gateway') or \
-                sh.text(node, 'gatewayv6') or sh.text(node, 'ipaddr') in WAN_TYPES:
-            continue
-        res.add(dev)
-    return res
+    out = sh.wan_devices(root)
+    return {sh.text(node, 'if') for node in (list(root.find('interfaces')) if root is not None and root.find('interfaces') is not None else [])} - out - {''}
 
 
 def neighbours(inside=None):

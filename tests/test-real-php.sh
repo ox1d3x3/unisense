@@ -545,6 +545,8 @@ t "device view: anything but an address is refused before configd" 'printf "%s\n
 t "device view: an address is passed to configd" 'grep -qE "^unisense shield device [\"'\'']?192\.168\.1\.42" "$S/configd.log"' show
 out="$(cd /usr/local/opnsense/mvc && "$PHP" -r 'require_once("script/load_phalcon.php"); $c = new \OPNsense\Unisense\Api\NetworkmapController(); $c->porthistoryAction("9; id"); $c->porthistoryAction("7"); echo json_encode($c->storyAction("aa:bb:cc:00:00:01;id")), json_encode($c->storyAction("aa:bb:cc:00:00:01\n")); $c->storyAction("AA%3Abb:cc:00:00:02");' 2>&1)" || true
 t "port history: one to seven days, anything else is a day" 'grep -qE "^unisense networkmap porthistory [\"'\'']?7" "$S/configd.log" && grep -qE "^unisense networkmap porthistory [\"'\'']?1" "$S/configd.log" && ! grep -q "porthistory.*9" "$S/configd.log"' show
+out="$(cd /usr/local/opnsense/mvc && "$PHP" -r 'require_once("script/load_phalcon.php"); foreach (["opt1", "", "<b>x"] as $net) { $m = new \OPNsense\Unisense\NetworkMap(); $d = $m->devices->device->Add(); $d->setNodes(["mac" => "02:55:4e:00:00:01", "name" => "Office switch", "icon" => "switch", "made" => $net]); echo (string)$d->made, "|", count($m->performValidation()), "\n"; }' 2>&1)"
+t "a switch added by hand is saved with its network, and only with a network" '[ "$(printf "%s\n" "$out" | head -2 | tr "\n" " ")" = "opt1|0 |0 " ] && printf "%s\n" "$out" | tail -1 | grep -q "|1$"' show
 t "a device's last 24 hours: only a MAC address gets to configd" 'grep -qE "^unisense activity device [\"'\'']?aa:bb:cc:00:00:02" "$S/configd.log" && ! grep -q "activity device.*00:00:01" "$S/configd.log"' show
 
 echo "Shield: the Q-Feeds and CrowdSec add-ons (their own models, read only)"
